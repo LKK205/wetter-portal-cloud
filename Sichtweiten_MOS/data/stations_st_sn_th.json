@@ -1,0 +1,2450 @@
+[
+  {
+    "station_id": "P0358",
+    "station_name": "ABLASS",
+    "bundesland": "Sachsen",
+    "lat": 51.22,
+    "lon": 12.95,
+    "elev_m": 150.0
+  },
+  {
+    "station_id": "N5939",
+    "station_name": "ADORF",
+    "bundesland": "Sachsen",
+    "lat": 50.32,
+    "lon": 12.27,
+    "elev_m": 450.0
+  },
+  {
+    "station_id": "O510",
+    "station_name": "ALTGERINGSWALDE",
+    "bundesland": "Sachsen",
+    "lat": 51.08,
+    "lon": 12.93,
+    "elev_m": 296.0
+  },
+  {
+    "station_id": "N4377",
+    "station_name": "ANNABERG_BUCHHOLZ",
+    "bundesland": "Sachsen",
+    "lat": 50.58,
+    "lon": 13.0,
+    "elev_m": 630.0
+  },
+  {
+    "station_id": "10575",
+    "station_name": "AUE",
+    "bundesland": "Sachsen",
+    "lat": 50.6,
+    "lon": 12.72,
+    "elev_m": 391.0
+  },
+  {
+    "station_id": "O863",
+    "station_name": "AUE",
+    "bundesland": "Sachsen",
+    "lat": 50.58,
+    "lon": 12.72,
+    "elev_m": 387.0
+  },
+  {
+    "station_id": "N4535",
+    "station_name": "BAD DUEBEN",
+    "bundesland": "Sachsen",
+    "lat": 51.6,
+    "lon": 12.58,
+    "elev_m": 89.0
+  },
+  {
+    "station_id": "K4408",
+    "station_name": "BAD GOTTLEUBA",
+    "bundesland": "Sachsen",
+    "lat": 50.85,
+    "lon": 13.93,
+    "elev_m": 380.0
+  },
+  {
+    "station_id": "O025",
+    "station_name": "BAD MUSKAU",
+    "bundesland": "Sachsen",
+    "lat": 51.57,
+    "lon": 14.7,
+    "elev_m": 125.0
+  },
+  {
+    "station_id": "K3382",
+    "station_name": "BAUTZEN",
+    "bundesland": "Sachsen",
+    "lat": 51.17,
+    "lon": 14.47,
+    "elev_m": 207.0
+  },
+  {
+    "station_id": "O141",
+    "station_name": "BELGERSHAIN",
+    "bundesland": "Sachsen",
+    "lat": 51.23,
+    "lon": 12.55,
+    "elev_m": 150.0
+  },
+  {
+    "station_id": "O598",
+    "station_name": "BERTSDORF-HOERNITZ",
+    "bundesland": "Sachsen",
+    "lat": 50.9,
+    "lon": 14.75,
+    "elev_m": 270.0
+  },
+  {
+    "station_id": "N3264",
+    "station_name": "BISCHOFSWERDA",
+    "bundesland": "Sachsen",
+    "lat": 51.13,
+    "lon": 14.18,
+    "elev_m": 300.0
+  },
+  {
+    "station_id": "N6257",
+    "station_name": "BORNA",
+    "bundesland": "Sachsen",
+    "lat": 51.15,
+    "lon": 12.47,
+    "elev_m": 135.0
+  },
+  {
+    "station_id": "O182",
+    "station_name": "BOXBERG",
+    "bundesland": "Sachsen",
+    "lat": 51.4,
+    "lon": 14.57,
+    "elev_m": 125.0
+  },
+  {
+    "station_id": "N4464",
+    "station_name": "BRAUNSDORF",
+    "bundesland": "Sachsen",
+    "lat": 50.88,
+    "lon": 13.02,
+    "elev_m": 300.0
+  },
+  {
+    "station_id": "O372",
+    "station_name": "BURKAUER BERG",
+    "bundesland": "Sachsen",
+    "lat": 51.17,
+    "lon": 14.12,
+    "elev_m": 328.0
+  },
+  {
+    "station_id": "10574",
+    "station_name": "CARLSFELD",
+    "bundesland": "Sachsen",
+    "lat": 50.43,
+    "lon": 12.62,
+    "elev_m": 897.0
+  },
+  {
+    "station_id": "10577",
+    "station_name": "CHEMNITZ",
+    "bundesland": "Sachsen",
+    "lat": 50.78,
+    "lon": 12.87,
+    "elev_m": 418.0
+  },
+  {
+    "station_id": "O708",
+    "station_name": "CRIMMITSCHAU-MANNICH",
+    "bundesland": "Sachsen",
+    "lat": 50.82,
+    "lon": 12.3,
+    "elev_m": 327.0
+  },
+  {
+    "station_id": "P0129",
+    "station_name": "DELITZSCH-SELBEN",
+    "bundesland": "Sachsen",
+    "lat": 51.5,
+    "lon": 12.38,
+    "elev_m": 150.0
+  },
+  {
+    "station_id": "O842",
+    "station_name": "DEUTSCHNEUDORF-BRUED",
+    "bundesland": "Sachsen",
+    "lat": 50.62,
+    "lon": 13.48,
+    "elev_m": 688.0
+  },
+  {
+    "station_id": "O660",
+    "station_name": "DIPPOLDISWALDE-REIN.",
+    "bundesland": "Sachsen",
+    "lat": 50.92,
+    "lon": 13.72,
+    "elev_m": 365.0
+  },
+  {
+    "station_id": "P0291",
+    "station_name": "DOEBELN",
+    "bundesland": "Sachsen",
+    "lat": 51.07,
+    "lon": 13.07,
+    "elev_m": 210.0
+  },
+  {
+    "station_id": "N4426",
+    "station_name": "DOERNTHAL",
+    "bundesland": "Sachsen",
+    "lat": 50.73,
+    "lon": 13.33,
+    "elev_m": 558.0
+  },
+  {
+    "station_id": "O013",
+    "station_name": "DORFCHEMNITZ",
+    "bundesland": "Sachsen",
+    "lat": 50.67,
+    "lon": 12.83,
+    "elev_m": 300.0
+  },
+  {
+    "station_id": "O458",
+    "station_name": "DRESDEN-HOSTERWITZ",
+    "bundesland": "Sachsen",
+    "lat": 51.02,
+    "lon": 13.85,
+    "elev_m": 114.0
+  },
+  {
+    "station_id": "O451",
+    "station_name": "DRESDEN-PILLNITZ",
+    "bundesland": "Sachsen",
+    "lat": 51.0,
+    "lon": 13.88,
+    "elev_m": 115.0
+  },
+  {
+    "station_id": "10487",
+    "station_name": "DRESDEN-STADT",
+    "bundesland": "Sachsen",
+    "lat": 51.05,
+    "lon": 13.73,
+    "elev_m": 113.0
+  },
+  {
+    "station_id": "O457",
+    "station_name": "DRESDEN-STREHLEN",
+    "bundesland": "Sachsen",
+    "lat": 51.02,
+    "lon": 13.77,
+    "elev_m": 119.0
+  },
+  {
+    "station_id": "10488",
+    "station_name": "DRESDEN/FLUGHAFEN",
+    "bundesland": "Sachsen",
+    "lat": 51.13,
+    "lon": 13.75,
+    "elev_m": 230.0
+  },
+  {
+    "station_id": "O580",
+    "station_name": "DUERRHENNERSDORF",
+    "bundesland": "Sachsen",
+    "lat": 51.07,
+    "lon": 14.62,
+    "elev_m": 332.0
+  },
+  {
+    "station_id": "N4123",
+    "station_name": "EIBENSTOCK(TALSP.)",
+    "bundesland": "Sachsen",
+    "lat": 50.53,
+    "lon": 12.6,
+    "elev_m": 546.0
+  },
+  {
+    "station_id": "O120",
+    "station_name": "EILENBURG",
+    "bundesland": "Sachsen",
+    "lat": 51.47,
+    "lon": 12.67,
+    "elev_m": 105.0
+  },
+  {
+    "station_id": "O980",
+    "station_name": "ELSTER, BAD-SOHL",
+    "bundesland": "Sachsen",
+    "lat": 50.27,
+    "lon": 12.27,
+    "elev_m": 560.0
+  },
+  {
+    "station_id": "O993",
+    "station_name": "ERLBACH-EUBABRUNN",
+    "bundesland": "Sachsen",
+    "lat": 50.3,
+    "lon": 12.38,
+    "elev_m": 565.0
+  },
+  {
+    "station_id": "10578",
+    "station_name": "FICHTELBERG",
+    "bundesland": "Sachsen",
+    "lat": 50.43,
+    "lon": 12.95,
+    "elev_m": 1213.0
+  },
+  {
+    "station_id": "O625",
+    "station_name": "FRANKENBERG-ALTENHAI",
+    "bundesland": "Sachsen",
+    "lat": 50.88,
+    "lon": 13.03,
+    "elev_m": 326.0
+  },
+  {
+    "station_id": "K4402",
+    "station_name": "FREIBERG",
+    "bundesland": "Sachsen",
+    "lat": 50.93,
+    "lon": 13.33,
+    "elev_m": 380.0
+  },
+  {
+    "station_id": "O348",
+    "station_name": "GARSEBACH BEI MEISSE",
+    "bundesland": "Sachsen",
+    "lat": 51.13,
+    "lon": 13.43,
+    "elev_m": 157.0
+  },
+  {
+    "station_id": "10499",
+    "station_name": "GOERLITZ",
+    "bundesland": "Sachsen",
+    "lat": 51.17,
+    "lon": 14.95,
+    "elev_m": 237.0
+  },
+  {
+    "station_id": "X452",
+    "station_name": "GOERLITZ",
+    "bundesland": "Sachsen",
+    "lat": 51.17,
+    "lon": 14.95,
+    "elev_m": 238.0
+  },
+  {
+    "station_id": "K4420",
+    "station_name": "GREIZ-DOELAU",
+    "bundesland": "Sachsen",
+    "lat": 50.62,
+    "lon": 12.17,
+    "elev_m": 270.0
+  },
+  {
+    "station_id": "N4513",
+    "station_name": "GRIMMA",
+    "bundesland": "Sachsen",
+    "lat": 51.23,
+    "lon": 12.72,
+    "elev_m": 150.0
+  },
+  {
+    "station_id": "O322",
+    "station_name": "GRIMMA-KLEINBOTHEN",
+    "bundesland": "Sachsen",
+    "lat": 51.18,
+    "lon": 12.77,
+    "elev_m": 134.0
+  },
+  {
+    "station_id": "O099",
+    "station_name": "HAEHNICHEN-TREBUS",
+    "bundesland": "Sachsen",
+    "lat": 51.33,
+    "lon": 14.83,
+    "elev_m": 163.0
+  },
+  {
+    "station_id": "O951",
+    "station_name": "HEINERSGRUEN",
+    "bundesland": "Sachsen",
+    "lat": 50.4,
+    "lon": 11.98,
+    "elev_m": 561.0
+  },
+  {
+    "station_id": "O248",
+    "station_name": "HEYDA BEI RIESA",
+    "bundesland": "Sachsen",
+    "lat": 51.27,
+    "lon": 13.37,
+    "elev_m": 132.0
+  },
+  {
+    "station_id": "10495",
+    "station_name": "HOYERSWERDA",
+    "bundesland": "Sachsen",
+    "lat": 51.45,
+    "lon": 14.25,
+    "elev_m": 116.0
+  },
+  {
+    "station_id": "N3619",
+    "station_name": "HOYERSWERDA",
+    "bundesland": "Sachsen",
+    "lat": 51.43,
+    "lon": 14.25,
+    "elev_m": 135.0
+  },
+  {
+    "station_id": "P0289",
+    "station_name": "KAEBSCHUETZTAL",
+    "bundesland": "Sachsen",
+    "lat": 51.17,
+    "lon": 13.38,
+    "elev_m": 150.0
+  },
+  {
+    "station_id": "N3608",
+    "station_name": "KAMENZ",
+    "bundesland": "Sachsen",
+    "lat": 51.28,
+    "lon": 14.12,
+    "elev_m": 157.0
+  },
+  {
+    "station_id": "O974",
+    "station_name": "KLINGENTHAL-KAMERUN",
+    "bundesland": "Sachsen",
+    "lat": 50.37,
+    "lon": 12.48,
+    "elev_m": 730.0
+  },
+  {
+    "station_id": "O057",
+    "station_name": "KLITSCHEN BEI TORGAU",
+    "bundesland": "Sachsen",
+    "lat": 51.52,
+    "lon": 12.92,
+    "elev_m": 85.0
+  },
+  {
+    "station_id": "O384",
+    "station_name": "KUBSCHUETZ,KR.BAUTZ.",
+    "bundesland": "Sachsen",
+    "lat": 51.17,
+    "lon": 14.5,
+    "elev_m": 232.0
+  },
+  {
+    "station_id": "P0123",
+    "station_name": "LAUCHA",
+    "bundesland": "Sachsen",
+    "lat": 51.12,
+    "lon": 14.65,
+    "elev_m": 240.0
+  },
+  {
+    "station_id": "10471",
+    "station_name": "LEIPZIG",
+    "bundesland": "Sachsen",
+    "lat": 51.32,
+    "lon": 12.42,
+    "elev_m": 141.0
+  },
+  {
+    "station_id": "10469",
+    "station_name": "LEIPZIG/SCHKEUDITZ",
+    "bundesland": "Sachsen",
+    "lat": 51.42,
+    "lon": 12.23,
+    "elev_m": 141.0
+  },
+  {
+    "station_id": "10591",
+    "station_name": "LICHTENHAIN",
+    "bundesland": "Sachsen",
+    "lat": 50.93,
+    "lon": 14.22,
+    "elev_m": 321.0
+  },
+  {
+    "station_id": "O805",
+    "station_name": "LICHTENTANNE",
+    "bundesland": "Sachsen",
+    "lat": 50.68,
+    "lon": 12.43,
+    "elev_m": 353.0
+  },
+  {
+    "station_id": "N7182",
+    "station_name": "LOEBAU",
+    "bundesland": "Sachsen",
+    "lat": 51.1,
+    "lon": 14.68,
+    "elev_m": 249.0
+  },
+  {
+    "station_id": "O566",
+    "station_name": "LOHMEN/SACHSEN",
+    "bundesland": "Sachsen",
+    "lat": 50.98,
+    "lon": 13.98,
+    "elev_m": 195.0
+  },
+  {
+    "station_id": "10579",
+    "station_name": "MARIENBERG",
+    "bundesland": "Sachsen",
+    "lat": 50.65,
+    "lon": 13.15,
+    "elev_m": 639.0
+  },
+  {
+    "station_id": "O862",
+    "station_name": "MARIENHOEHE",
+    "bundesland": "Sachsen",
+    "lat": 50.6,
+    "lon": 12.38,
+    "elev_m": 486.0
+  },
+  {
+    "station_id": "O204",
+    "station_name": "MARKRANSTAEDT-GROSSL",
+    "bundesland": "Sachsen",
+    "lat": 51.32,
+    "lon": 12.17,
+    "elev_m": 118.0
+  },
+  {
+    "station_id": "K3384",
+    "station_name": "MEISSEN",
+    "bundesland": "Sachsen",
+    "lat": 51.15,
+    "lon": 13.45,
+    "elev_m": 225.0
+  },
+  {
+    "station_id": "P0295",
+    "station_name": "NIESKY",
+    "bundesland": "Sachsen",
+    "lat": 51.28,
+    "lon": 14.85,
+    "elev_m": 165.0
+  },
+  {
+    "station_id": "O536",
+    "station_name": "NOSSEN",
+    "bundesland": "Sachsen",
+    "lat": 51.05,
+    "lon": 13.3,
+    "elev_m": 308.0
+  },
+  {
+    "station_id": "P0482",
+    "station_name": "OLBERNHAU",
+    "bundesland": "Sachsen",
+    "lat": 50.65,
+    "lon": 13.33,
+    "elev_m": 460.0
+  },
+  {
+    "station_id": "P0290",
+    "station_name": "OPPACH",
+    "bundesland": "Sachsen",
+    "lat": 51.07,
+    "lon": 14.52,
+    "elev_m": 350.0
+  },
+  {
+    "station_id": "10480",
+    "station_name": "OSCHATZ",
+    "bundesland": "Sachsen",
+    "lat": 51.3,
+    "lon": 13.08,
+    "elev_m": 150.0
+  },
+  {
+    "station_id": "O499",
+    "station_name": "OSTRITZ",
+    "bundesland": "Sachsen",
+    "lat": 51.03,
+    "lon": 14.93,
+    "elev_m": 213.0
+  },
+  {
+    "station_id": "N3254",
+    "station_name": "OTTENDORF-OKRILLA",
+    "bundesland": "Sachsen",
+    "lat": 51.18,
+    "lon": 13.83,
+    "elev_m": 180.0
+  },
+  {
+    "station_id": "O305",
+    "station_name": "PEGAU",
+    "bundesland": "Sachsen",
+    "lat": 51.17,
+    "lon": 12.27,
+    "elev_m": 128.0
+  },
+  {
+    "station_id": "N3257",
+    "station_name": "PIRNA",
+    "bundesland": "Sachsen",
+    "lat": 50.95,
+    "lon": 13.93,
+    "elev_m": 123.0
+  },
+  {
+    "station_id": "10569",
+    "station_name": "PLAUEN",
+    "bundesland": "Sachsen",
+    "lat": 50.48,
+    "lon": 12.13,
+    "elev_m": 386.0
+  },
+  {
+    "station_id": "M500",
+    "station_name": "PONITZ",
+    "bundesland": "Sachsen",
+    "lat": 50.85,
+    "lon": 12.42,
+    "elev_m": 222.0
+  },
+  {
+    "station_id": "O461",
+    "station_name": "PULSNITZ",
+    "bundesland": "Sachsen",
+    "lat": 51.2,
+    "lon": 14.02,
+    "elev_m": 270.0
+  },
+  {
+    "station_id": "O888",
+    "station_name": "RASCHAU",
+    "bundesland": "Sachsen",
+    "lat": 50.52,
+    "lon": 12.83,
+    "elev_m": 507.0
+  },
+  {
+    "station_id": "P0366",
+    "station_name": "REICHENBACH",
+    "bundesland": "Sachsen",
+    "lat": 51.13,
+    "lon": 14.8,
+    "elev_m": 249.0
+  },
+  {
+    "station_id": "N3462",
+    "station_name": "RIESA",
+    "bundesland": "Sachsen",
+    "lat": 51.3,
+    "lon": 13.25,
+    "elev_m": 140.0
+  },
+  {
+    "station_id": "N4248",
+    "station_name": "ROCHLITZ",
+    "bundesland": "Sachsen",
+    "lat": 51.05,
+    "lon": 12.82,
+    "elev_m": 185.0
+  },
+  {
+    "station_id": "O795",
+    "station_name": "ROSENTHAL-BIELATAL",
+    "bundesland": "Sachsen",
+    "lat": 50.83,
+    "lon": 14.07,
+    "elev_m": 460.0
+  },
+  {
+    "station_id": "P0432",
+    "station_name": "ROSSAU",
+    "bundesland": "Sachsen",
+    "lat": 51.0,
+    "lon": 13.1,
+    "elev_m": 320.0
+  },
+  {
+    "station_id": "O725",
+    "station_name": "SANKT EGIDIEN-KUHSCH",
+    "bundesland": "Sachsen",
+    "lat": 50.8,
+    "lon": 12.63,
+    "elev_m": 321.0
+  },
+  {
+    "station_id": "O252",
+    "station_name": "SCHOENBORN",
+    "bundesland": "Sachsen",
+    "lat": 51.32,
+    "lon": 13.72,
+    "elev_m": 174.0
+  },
+  {
+    "station_id": "O268",
+    "station_name": "SCHOENTEICHEN-CUNNER",
+    "bundesland": "Sachsen",
+    "lat": 51.32,
+    "lon": 14.05,
+    "elev_m": 166.0
+  },
+  {
+    "station_id": "O039",
+    "station_name": "SCHOENWOELKAU-BRINNI",
+    "bundesland": "Sachsen",
+    "lat": 51.52,
+    "lon": 12.43,
+    "elev_m": 101.0
+  },
+  {
+    "station_id": "O454",
+    "station_name": "SEIFERSDORF",
+    "bundesland": "Sachsen",
+    "lat": 51.15,
+    "lon": 13.9,
+    "elev_m": 243.0
+  },
+  {
+    "station_id": "O484",
+    "station_name": "SOHLAND/SPREE",
+    "bundesland": "Sachsen",
+    "lat": 51.07,
+    "lon": 14.43,
+    "elev_m": 290.0
+  },
+  {
+    "station_id": "O251",
+    "station_name": "STRAUCH",
+    "bundesland": "Sachsen",
+    "lat": 51.37,
+    "lon": 13.58,
+    "elev_m": 128.0
+  },
+  {
+    "station_id": "O877",
+    "station_name": "STUETZENGRUEN-HUNDSH",
+    "bundesland": "Sachsen",
+    "lat": 50.55,
+    "lon": 12.57,
+    "elev_m": 604.0
+  },
+  {
+    "station_id": "O882",
+    "station_name": "TANNENBERG",
+    "bundesland": "Sachsen",
+    "lat": 50.62,
+    "lon": 12.93,
+    "elev_m": 532.0
+  },
+  {
+    "station_id": "N3533",
+    "station_name": "TORGAU",
+    "bundesland": "Sachsen",
+    "lat": 51.58,
+    "lon": 13.0,
+    "elev_m": 80.0
+  },
+  {
+    "station_id": "O868",
+    "station_name": "TREUEN",
+    "bundesland": "Sachsen",
+    "lat": 50.55,
+    "lon": 12.28,
+    "elev_m": 465.0
+  },
+  {
+    "station_id": "X035",
+    "station_name": "UNTERREYSSEN",
+    "bundesland": "Sachsen",
+    "lat": 51.33,
+    "lon": 13.25,
+    "elev_m": 70.0
+  },
+  {
+    "station_id": "O215",
+    "station_name": "WALDSTEINBERG",
+    "bundesland": "Sachsen",
+    "lat": 51.3,
+    "lon": 12.58,
+    "elev_m": 136.0
+  },
+  {
+    "station_id": "O950",
+    "station_name": "WEISCHLITZ-HEINERSGR",
+    "bundesland": "Sachsen",
+    "lat": 50.38,
+    "lon": 12.0,
+    "elev_m": 517.0
+  },
+  {
+    "station_id": "N7314",
+    "station_name": "WEISSWASSER",
+    "bundesland": "Sachsen",
+    "lat": 51.5,
+    "lon": 14.62,
+    "elev_m": 155.0
+  },
+  {
+    "station_id": "O543",
+    "station_name": "WILSDRUFF-MOHORN",
+    "bundesland": "Sachsen",
+    "lat": 51.02,
+    "lon": 13.47,
+    "elev_m": 288.0
+  },
+  {
+    "station_id": "P0292",
+    "station_name": "WURZEN",
+    "bundesland": "Sachsen",
+    "lat": 51.37,
+    "lon": 12.73,
+    "elev_m": 124.0
+  },
+  {
+    "station_id": "O459",
+    "station_name": "ZELLWALD",
+    "bundesland": "Sachsen",
+    "lat": 51.03,
+    "lon": 13.27,
+    "elev_m": 301.0
+  },
+  {
+    "station_id": "10582",
+    "station_name": "ZINNWALD-G.",
+    "bundesland": "Sachsen",
+    "lat": 50.73,
+    "lon": 13.75,
+    "elev_m": 877.0
+  },
+  {
+    "station_id": "N1120",
+    "station_name": "ZITTAU",
+    "bundesland": "Sachsen",
+    "lat": 50.9,
+    "lon": 14.82,
+    "elev_m": 235.0
+  },
+  {
+    "station_id": "N4162",
+    "station_name": "ZWICKAU",
+    "bundesland": "Sachsen",
+    "lat": 50.68,
+    "lon": 12.47,
+    "elev_m": 347.0
+  },
+  {
+    "station_id": "N4191",
+    "station_name": "ZWOENITZ",
+    "bundesland": "Sachsen",
+    "lat": 50.65,
+    "lon": 12.82,
+    "elev_m": 500.0
+  },
+  {
+    "station_id": "N6566",
+    "station_name": "ALTENBRAK",
+    "bundesland": "Sachsen-Anhalt",
+    "lat": 51.73,
+    "lon": 10.93,
+    "elev_m": 300.0
+  },
+  {
+    "station_id": "N5872",
+    "station_name": "BAD DUERRENBERG",
+    "bundesland": "Sachsen-Anhalt",
+    "lat": 51.3,
+    "lon": 12.08,
+    "elev_m": 103.0
+  },
+  {
+    "station_id": "N553",
+    "station_name": "BADEWITZ BEI ZERBST",
+    "bundesland": "Sachsen-Anhalt",
+    "lat": 52.02,
+    "lon": 12.17,
+    "elev_m": 82.0
+  },
+  {
+    "station_id": "N158",
+    "station_name": "BALLERSTEDT",
+    "bundesland": "Sachsen-Anhalt",
+    "lat": 52.73,
+    "lon": 11.72,
+    "elev_m": 35.0
+  },
+  {
+    "station_id": "K3182",
+    "station_name": "BERNBURG/SAALE",
+    "bundesland": "Sachsen-Anhalt",
+    "lat": 51.83,
+    "lon": 11.72,
+    "elev_m": 81.0
+  },
+  {
+    "station_id": "N548",
+    "station_name": "BERNBURG/SAALE",
+    "bundesland": "Sachsen-Anhalt",
+    "lat": 51.82,
+    "lon": 11.72,
+    "elev_m": 84.0
+  },
+  {
+    "station_id": "N815",
+    "station_name": "BIBRA, BAD-ALTENRODA",
+    "bundesland": "Sachsen-Anhalt",
+    "lat": 51.23,
+    "lon": 11.58,
+    "elev_m": 267.0
+  },
+  {
+    "station_id": "K3362",
+    "station_name": "BITTERFELD",
+    "bundesland": "Sachsen-Anhalt",
+    "lat": 51.63,
+    "lon": 12.32,
+    "elev_m": 80.0
+  },
+  {
+    "station_id": "P0576",
+    "station_name": "BLANKENBURG / HARZ",
+    "bundesland": "Sachsen-Anhalt",
+    "lat": 51.82,
+    "lon": 10.95,
+    "elev_m": 220.0
+  },
+  {
+    "station_id": "N305",
+    "station_name": "BOESDORF",
+    "bundesland": "Sachsen-Anhalt",
+    "lat": 52.42,
+    "lon": 11.08,
+    "elev_m": 68.0
+  },
+  {
+    "station_id": "N315",
+    "station_name": "BORN",
+    "bundesland": "Sachsen-Anhalt",
+    "lat": 52.37,
+    "lon": 11.47,
+    "elev_m": 66.0
+  },
+  {
+    "station_id": "N435",
+    "station_name": "BOTTMERSDORF-KLEIN G",
+    "bundesland": "Sachsen-Anhalt",
+    "lat": 52.02,
+    "lon": 11.42,
+    "elev_m": 83.0
+  },
+  {
+    "station_id": "10453",
+    "station_name": "BROCKEN",
+    "bundesland": "Sachsen-Anhalt",
+    "lat": 51.8,
+    "lon": 10.62,
+    "elev_m": 1142.0
+  },
+  {
+    "station_id": "N500",
+    "station_name": "BUEHNE-RIMBECK",
+    "bundesland": "Sachsen-Anhalt",
+    "lat": 52.0,
+    "lon": 10.63,
+    "elev_m": 100.0
+  },
+  {
+    "station_id": "N7622",
+    "station_name": "BURG B.MAGDEBURG",
+    "bundesland": "Sachsen-Anhalt",
+    "lat": 52.28,
+    "lon": 11.82,
+    "elev_m": 40.0
+  },
+  {
+    "station_id": "N366",
+    "station_name": "BURG-BLUMENTHAL",
+    "bundesland": "Sachsen-Anhalt",
+    "lat": 52.32,
+    "lon": 11.83,
+    "elev_m": 39.0
+  },
+  {
+    "station_id": "10457",
+    "station_name": "COCHSTEDT",
+    "bundesland": "Sachsen-Anhalt",
+    "lat": 51.85,
+    "lon": 11.42,
+    "elev_m": 162.0
+  },
+  {
+    "station_id": "N272",
+    "station_name": "DEMKER",
+    "bundesland": "Sachsen-Anhalt",
+    "lat": 52.52,
+    "lon": 11.85,
+    "elev_m": 36.0
+  },
+  {
+    "station_id": "N4639",
+    "station_name": "DESSAU",
+    "bundesland": "Sachsen-Anhalt",
+    "lat": 51.85,
+    "lon": 12.25,
+    "elev_m": 60.0
+  },
+  {
+    "station_id": "N104",
+    "station_name": "DIESDORF",
+    "bundesland": "Sachsen-Anhalt",
+    "lat": 52.75,
+    "lon": 10.88,
+    "elev_m": 65.0
+  },
+  {
+    "station_id": "P0359",
+    "station_name": "DORNA",
+    "bundesland": "Sachsen-Anhalt",
+    "lat": 51.77,
+    "lon": 12.7,
+    "elev_m": 106.0
+  },
+  {
+    "station_id": "N398",
+    "station_name": "DREWITZ BEI BURG",
+    "bundesland": "Sachsen-Anhalt",
+    "lat": 52.22,
+    "lon": 12.17,
+    "elev_m": 80.0
+  },
+  {
+    "station_id": "N563",
+    "station_name": "DUEBEN",
+    "bundesland": "Sachsen-Anhalt",
+    "lat": 51.93,
+    "lon": 12.38,
+    "elev_m": 95.0
+  },
+  {
+    "station_id": "N9413",
+    "station_name": "EILSLEBEN",
+    "bundesland": "Sachsen-Anhalt",
+    "lat": 52.15,
+    "lon": 11.22,
+    "elev_m": 140.0
+  },
+  {
+    "station_id": "N891",
+    "station_name": "ELSTER-SAALE-KANAL",
+    "bundesland": "Sachsen-Anhalt",
+    "lat": 51.35,
+    "lon": 12.18,
+    "elev_m": 115.0
+  },
+  {
+    "station_id": "N855",
+    "station_name": "FREYBURG/UNSTRUT-ZEU",
+    "bundesland": "Sachsen-Anhalt",
+    "lat": 51.23,
+    "lon": 11.83,
+    "elev_m": 140.0
+  },
+  {
+    "station_id": "10359",
+    "station_name": "GARDELEGEN",
+    "bundesland": "Sachsen-Anhalt",
+    "lat": 52.52,
+    "lon": 11.38,
+    "elev_m": 47.0
+  },
+  {
+    "station_id": "10365",
+    "station_name": "GENTHIN",
+    "bundesland": "Sachsen-Anhalt",
+    "lat": 52.38,
+    "lon": 12.17,
+    "elev_m": 35.0
+  },
+  {
+    "station_id": "N268",
+    "station_name": "GRIEBEN",
+    "bundesland": "Sachsen-Anhalt",
+    "lat": 52.42,
+    "lon": 11.97,
+    "elev_m": 38.0
+  },
+  {
+    "station_id": "N4414",
+    "station_name": "HALBERSTADT",
+    "bundesland": "Sachsen-Anhalt",
+    "lat": 51.9,
+    "lon": 11.05,
+    "elev_m": 110.0
+  },
+  {
+    "station_id": "N6935",
+    "station_name": "HALDENSLEBEN",
+    "bundesland": "Sachsen-Anhalt",
+    "lat": 52.28,
+    "lon": 11.43,
+    "elev_m": 50.0
+  },
+  {
+    "station_id": "10466",
+    "station_name": "HALLE",
+    "bundesland": "Sachsen-Anhalt",
+    "lat": 51.52,
+    "lon": 11.95,
+    "elev_m": 96.0
+  },
+  {
+    "station_id": "F9435",
+    "station_name": "HALLE DIESELSTR. HKW",
+    "bundesland": "Sachsen-Anhalt",
+    "lat": 51.47,
+    "lon": 12.0,
+    "elev_m": 105.0
+  },
+  {
+    "station_id": "10458",
+    "station_name": "HARZGERODE",
+    "bundesland": "Sachsen-Anhalt",
+    "lat": 51.65,
+    "lon": 11.13,
+    "elev_m": 404.0
+  },
+  {
+    "station_id": "N6553",
+    "station_name": "HASSELFELDE(WASSW.)",
+    "bundesland": "Sachsen-Anhalt",
+    "lat": 51.72,
+    "lon": 10.82,
+    "elev_m": 485.0
+  },
+  {
+    "station_id": "N532",
+    "station_name": "HECKLINGEN-GROSS BOE",
+    "bundesland": "Sachsen-Anhalt",
+    "lat": 51.88,
+    "lon": 11.47,
+    "elev_m": 104.0
+  },
+  {
+    "station_id": "N6435",
+    "station_name": "HETTSTEDT",
+    "bundesland": "Sachsen-Anhalt",
+    "lat": 51.65,
+    "lon": 11.52,
+    "elev_m": 159.0
+  },
+  {
+    "station_id": "P0362",
+    "station_name": "IHLEWITZ",
+    "bundesland": "Sachsen-Anhalt",
+    "lat": 51.63,
+    "lon": 11.68,
+    "elev_m": 159.0
+  },
+  {
+    "station_id": "N443",
+    "station_name": "IRXLEBEN",
+    "bundesland": "Sachsen-Anhalt",
+    "lat": 52.18,
+    "lon": 11.45,
+    "elev_m": 122.0
+  },
+  {
+    "station_id": "N566",
+    "station_name": "JESSNITZ",
+    "bundesland": "Sachsen-Anhalt",
+    "lat": 51.68,
+    "lon": 12.3,
+    "elev_m": 74.0
+  },
+  {
+    "station_id": "N671",
+    "station_name": "KEMBERG-RADIS",
+    "bundesland": "Sachsen-Anhalt",
+    "lat": 51.77,
+    "lon": 12.52,
+    "elev_m": 94.0
+  },
+  {
+    "station_id": "N214",
+    "station_name": "KOECKTE",
+    "bundesland": "Sachsen-Anhalt",
+    "lat": 52.52,
+    "lon": 11.13,
+    "elev_m": 59.0
+  },
+  {
+    "station_id": "N463",
+    "station_name": "KOENIGSBORN",
+    "bundesland": "Sachsen-Anhalt",
+    "lat": 52.13,
+    "lon": 11.78,
+    "elev_m": 52.0
+  },
+  {
+    "station_id": "N652",
+    "station_name": "KOETHEN (ANHALT)",
+    "bundesland": "Sachsen-Anhalt",
+    "lat": 51.75,
+    "lon": 12.02,
+    "elev_m": 76.0
+  },
+  {
+    "station_id": "N924",
+    "station_name": "KREIPITZSCH",
+    "bundesland": "Sachsen-Anhalt",
+    "lat": 51.1,
+    "lon": 11.72,
+    "elev_m": 246.0
+  },
+  {
+    "station_id": "N769",
+    "station_name": "LAUCHSTAEDT, BAD",
+    "bundesland": "Sachsen-Anhalt",
+    "lat": 51.38,
+    "lon": 11.88,
+    "elev_m": 118.0
+  },
+  {
+    "station_id": "N6813",
+    "station_name": "LINDAU/SACHS.-ANHALT",
+    "bundesland": "Sachsen-Anhalt",
+    "lat": 52.03,
+    "lon": 12.1,
+    "elev_m": 75.0
+  },
+  {
+    "station_id": "10361",
+    "station_name": "MAGDEBURG",
+    "bundesland": "Sachsen-Anhalt",
+    "lat": 52.12,
+    "lon": 11.58,
+    "elev_m": 79.0
+  },
+  {
+    "station_id": "N731",
+    "station_name": "MANSFELD-ANNARODE",
+    "bundesland": "Sachsen-Anhalt",
+    "lat": 51.55,
+    "lon": 11.4,
+    "elev_m": 321.0
+  },
+  {
+    "station_id": "N632",
+    "station_name": "MEHRINGEN/ASL",
+    "bundesland": "Sachsen-Anhalt",
+    "lat": 51.73,
+    "lon": 11.52,
+    "elev_m": 107.0
+  },
+  {
+    "station_id": "N5417",
+    "station_name": "NAUMBURG/SAALE",
+    "bundesland": "Sachsen-Anhalt",
+    "lat": 51.15,
+    "lon": 11.8,
+    "elev_m": 135.0
+  },
+  {
+    "station_id": "N587",
+    "station_name": "NAUNDORF BEI SEYDA",
+    "bundesland": "Sachsen-Anhalt",
+    "lat": 51.92,
+    "lon": 12.88,
+    "elev_m": 100.0
+  },
+  {
+    "station_id": "N616",
+    "station_name": "OBERHARZ AM BROCKEN",
+    "bundesland": "Sachsen-Anhalt",
+    "lat": 51.67,
+    "lon": 10.88,
+    "elev_m": 504.0
+  },
+  {
+    "station_id": "P0364",
+    "station_name": "OBHAUSEN",
+    "bundesland": "Sachsen-Anhalt",
+    "lat": 51.38,
+    "lon": 11.65,
+    "elev_m": 190.0
+  },
+  {
+    "station_id": "N6695",
+    "station_name": "OSCHERSLEBEN/BODE",
+    "bundesland": "Sachsen-Anhalt",
+    "lat": 52.02,
+    "lon": 11.23,
+    "elev_m": 80.0
+  },
+  {
+    "station_id": "10565",
+    "station_name": "OSTERFELD",
+    "bundesland": "Sachsen-Anhalt",
+    "lat": 51.08,
+    "lon": 11.93,
+    "elev_m": 246.0
+  },
+  {
+    "station_id": "N520",
+    "station_name": "PABSTORF",
+    "bundesland": "Sachsen-Anhalt",
+    "lat": 52.03,
+    "lon": 10.97,
+    "elev_m": 112.0
+  },
+  {
+    "station_id": "N642",
+    "station_name": "PLOETZKAU/SAALE",
+    "bundesland": "Sachsen-Anhalt",
+    "lat": 51.72,
+    "lon": 11.68,
+    "elev_m": 95.0
+  },
+  {
+    "station_id": "K3187",
+    "station_name": "QUEDLINBURG",
+    "bundesland": "Sachsen-Anhalt",
+    "lat": 51.78,
+    "lon": 11.15,
+    "elev_m": 123.0
+  },
+  {
+    "station_id": "N620",
+    "station_name": "QUEDLINBURG",
+    "bundesland": "Sachsen-Anhalt",
+    "lat": 51.8,
+    "lon": 11.13,
+    "elev_m": 142.0
+  },
+  {
+    "station_id": "N6357",
+    "station_name": "QUERFURT",
+    "bundesland": "Sachsen-Anhalt",
+    "lat": 51.38,
+    "lon": 11.58,
+    "elev_m": 190.0
+  },
+  {
+    "station_id": "N748",
+    "station_name": "QUERFURT-LODERSL.",
+    "bundesland": "Sachsen-Anhalt",
+    "lat": 51.38,
+    "lon": 11.53,
+    "elev_m": 204.0
+  },
+  {
+    "station_id": "N013",
+    "station_name": "ROSSLA",
+    "bundesland": "Sachsen-Anhalt",
+    "lat": 51.5,
+    "lon": 11.33,
+    "elev_m": 100.0
+  },
+  {
+    "station_id": "N8232",
+    "station_name": "SALZWEDEL",
+    "bundesland": "Sachsen-Anhalt",
+    "lat": 52.87,
+    "lon": 11.15,
+    "elev_m": 23.0
+  },
+  {
+    "station_id": "N5791",
+    "station_name": "SANGERHAUSEN",
+    "bundesland": "Sachsen-Anhalt",
+    "lat": 51.48,
+    "lon": 11.32,
+    "elev_m": 185.0
+  },
+  {
+    "station_id": "N511",
+    "station_name": "SARGSTEDT",
+    "bundesland": "Sachsen-Anhalt",
+    "lat": 51.93,
+    "lon": 10.98,
+    "elev_m": 170.0
+  },
+  {
+    "station_id": "N440",
+    "station_name": "SCHACKENSLEBEN",
+    "bundesland": "Sachsen-Anhalt",
+    "lat": 52.2,
+    "lon": 11.42,
+    "elev_m": 95.0
+  },
+  {
+    "station_id": "N601",
+    "station_name": "SCHIERKE",
+    "bundesland": "Sachsen-Anhalt",
+    "lat": 51.77,
+    "lon": 10.65,
+    "elev_m": 609.0
+  },
+  {
+    "station_id": "N199",
+    "station_name": "SCHOLLENE",
+    "bundesland": "Sachsen-Anhalt",
+    "lat": 52.67,
+    "lon": 12.18,
+    "elev_m": 29.0
+  },
+  {
+    "station_id": "N182",
+    "station_name": "SCHWARZHOLZ",
+    "bundesland": "Sachsen-Anhalt",
+    "lat": 52.75,
+    "lon": 11.98,
+    "elev_m": 30.0
+  },
+  {
+    "station_id": "N750",
+    "station_name": "SEEGEBIET MANSFELDER",
+    "bundesland": "Sachsen-Anhalt",
+    "lat": 51.53,
+    "lon": 11.68,
+    "elev_m": 154.0
+  },
+  {
+    "station_id": "10261",
+    "station_name": "SEEHAUSEN",
+    "bundesland": "Sachsen-Anhalt",
+    "lat": 52.88,
+    "lon": 11.73,
+    "elev_m": 21.0
+  },
+  {
+    "station_id": "N7868",
+    "station_name": "STENDAL",
+    "bundesland": "Sachsen-Anhalt",
+    "lat": 52.57,
+    "lon": 11.88,
+    "elev_m": 34.0
+  },
+  {
+    "station_id": "N714",
+    "station_name": "SUEDHARZ-DIETERSDORF",
+    "bundesland": "Sachsen-Anhalt",
+    "lat": 51.53,
+    "lon": 11.05,
+    "elev_m": 440.0
+  },
+  {
+    "station_id": "10356",
+    "station_name": "UMMENDORF",
+    "bundesland": "Sachsen-Anhalt",
+    "lat": 52.17,
+    "lon": 11.18,
+    "elev_m": 162.0
+  },
+  {
+    "station_id": "N567",
+    "station_name": "VOCKERODE",
+    "bundesland": "Sachsen-Anhalt",
+    "lat": 51.87,
+    "lon": 12.35,
+    "elev_m": 70.0
+  },
+  {
+    "station_id": "N543",
+    "station_name": "WALTERNIENBURG-RONNE",
+    "bundesland": "Sachsen-Anhalt",
+    "lat": 51.97,
+    "lon": 11.92,
+    "elev_m": 52.0
+  },
+  {
+    "station_id": "N426",
+    "station_name": "WEISSENFELS-WENGELSD",
+    "bundesland": "Sachsen-Anhalt",
+    "lat": 51.27,
+    "lon": 12.05,
+    "elev_m": 92.0
+  },
+  {
+    "station_id": "N9610",
+    "station_name": "WEIßENFELS",
+    "bundesland": "Sachsen-Anhalt",
+    "lat": 51.2,
+    "lon": 11.97,
+    "elev_m": 100.0
+  },
+  {
+    "station_id": "10454",
+    "station_name": "WERNIGERODE",
+    "bundesland": "Sachsen-Anhalt",
+    "lat": 51.85,
+    "lon": 10.77,
+    "elev_m": 234.0
+  },
+  {
+    "station_id": "N135",
+    "station_name": "WINTERFELD-SALLENTHI",
+    "bundesland": "Sachsen-Anhalt",
+    "lat": 52.77,
+    "lon": 11.25,
+    "elev_m": 35.0
+  },
+  {
+    "station_id": "10474",
+    "station_name": "WITTENBERG",
+    "bundesland": "Sachsen-Anhalt",
+    "lat": 51.88,
+    "lon": 12.63,
+    "elev_m": 105.0
+  },
+  {
+    "station_id": "N977",
+    "station_name": "ZEITZ",
+    "bundesland": "Sachsen-Anhalt",
+    "lat": 51.07,
+    "lon": 12.13,
+    "elev_m": 170.0
+  },
+  {
+    "station_id": "N345",
+    "station_name": "ZIELITZ",
+    "bundesland": "Sachsen-Anhalt",
+    "lat": 52.3,
+    "lon": 11.67,
+    "elev_m": 52.0
+  },
+  {
+    "station_id": "N793",
+    "station_name": "ZOERBIG",
+    "bundesland": "Sachsen-Anhalt",
+    "lat": 51.6,
+    "lon": 12.18,
+    "elev_m": 97.0
+  },
+  {
+    "station_id": "M357",
+    "station_name": "ALPERSTEDT",
+    "bundesland": "Thüringen",
+    "lat": 51.1,
+    "lon": 11.05,
+    "elev_m": 158.0
+  },
+  {
+    "station_id": "N5528",
+    "station_name": "ARNSTADT",
+    "bundesland": "Thüringen",
+    "lat": 50.85,
+    "lon": 10.97,
+    "elev_m": 267.0
+  },
+  {
+    "station_id": "10460",
+    "station_name": "ARTERN",
+    "bundesland": "Thüringen",
+    "lat": 51.37,
+    "lon": 11.28,
+    "elev_m": 164.0
+  },
+  {
+    "station_id": "K3406",
+    "station_name": "BAD FRANKENHAUSEN/KY",
+    "bundesland": "Thüringen",
+    "lat": 51.35,
+    "lon": 11.1,
+    "elev_m": 130.0
+  },
+  {
+    "station_id": "M965",
+    "station_name": "BAD LOBENSTEIN",
+    "bundesland": "Thüringen",
+    "lat": 50.45,
+    "lon": 11.63,
+    "elev_m": 500.0
+  },
+  {
+    "station_id": "N9228",
+    "station_name": "BAD SALZUNGEN",
+    "bundesland": "Thüringen",
+    "lat": 50.8,
+    "lon": 10.22,
+    "elev_m": 290.0
+  },
+  {
+    "station_id": "N5570",
+    "station_name": "BAD TENNSTEDT",
+    "bundesland": "Thüringen",
+    "lat": 51.15,
+    "lon": 10.83,
+    "elev_m": 175.0
+  },
+  {
+    "station_id": "M439",
+    "station_name": "BERKA, BAD (FLUGPLAT",
+    "bundesland": "Thüringen",
+    "lat": 50.9,
+    "lon": 11.27,
+    "elev_m": 303.0
+  },
+  {
+    "station_id": "M805",
+    "station_name": "BIRX",
+    "bundesland": "Thüringen",
+    "lat": 50.53,
+    "lon": 10.05,
+    "elev_m": 745.0
+  },
+  {
+    "station_id": "P0577",
+    "station_name": "BLEICHERODE",
+    "bundesland": "Thüringen",
+    "lat": 51.43,
+    "lon": 10.6,
+    "elev_m": 270.0
+  },
+  {
+    "station_id": "M565",
+    "station_name": "BOBECK",
+    "bundesland": "Thüringen",
+    "lat": 50.9,
+    "lon": 11.8,
+    "elev_m": 344.0
+  },
+  {
+    "station_id": "G402",
+    "station_name": "BOESLEBEN",
+    "bundesland": "Thüringen",
+    "lat": 50.83,
+    "lon": 11.07,
+    "elev_m": 360.0
+  },
+  {
+    "station_id": "G401",
+    "station_name": "BOLLBERG",
+    "bundesland": "Thüringen",
+    "lat": 50.88,
+    "lon": 11.72,
+    "elev_m": 228.0
+  },
+  {
+    "station_id": "M524",
+    "station_name": "BOXBERG",
+    "bundesland": "Thüringen",
+    "lat": 50.88,
+    "lon": 10.65,
+    "elev_m": 348.0
+  },
+  {
+    "station_id": "M557",
+    "station_name": "BUCHA",
+    "bundesland": "Thüringen",
+    "lat": 50.87,
+    "lon": 11.5,
+    "elev_m": 310.0
+  },
+  {
+    "station_id": "G403",
+    "station_name": "BURKERSDORF",
+    "bundesland": "Thüringen",
+    "lat": 50.65,
+    "lon": 11.88,
+    "elev_m": 441.0
+  },
+  {
+    "station_id": "M473",
+    "station_name": "CROSSEN/ELSTER-NICKE",
+    "bundesland": "Thüringen",
+    "lat": 50.98,
+    "lon": 12.0,
+    "elev_m": 272.0
+  },
+  {
+    "station_id": "M348",
+    "station_name": "DACHWIG",
+    "bundesland": "Thüringen",
+    "lat": 51.07,
+    "lon": 10.87,
+    "elev_m": 173.0
+  },
+  {
+    "station_id": "G406",
+    "station_name": "DOBITSCHEN",
+    "bundesland": "Thüringen",
+    "lat": 50.93,
+    "lon": 12.32,
+    "elev_m": 248.0
+  },
+  {
+    "station_id": "G407",
+    "station_name": "DORNBURG",
+    "bundesland": "Thüringen",
+    "lat": 51.0,
+    "lon": 11.67,
+    "elev_m": 242.0
+  },
+  {
+    "station_id": "M640",
+    "station_name": "DREI GLEICHEN-MUEHLB",
+    "bundesland": "Thüringen",
+    "lat": 50.87,
+    "lon": 10.82,
+    "elev_m": 286.0
+  },
+  {
+    "station_id": "G408",
+    "station_name": "EHRENHAIN",
+    "bundesland": "Thüringen",
+    "lat": 50.95,
+    "lon": 12.52,
+    "elev_m": 220.0
+  },
+  {
+    "station_id": "10540",
+    "station_name": "EISENACH",
+    "bundesland": "Thüringen",
+    "lat": 51.0,
+    "lon": 10.37,
+    "elev_m": 312.0
+  },
+  {
+    "station_id": "N9357",
+    "station_name": "EISENACH",
+    "bundesland": "Thüringen",
+    "lat": 50.98,
+    "lon": 10.37,
+    "elev_m": 240.0
+  },
+  {
+    "station_id": "M031",
+    "station_name": "ELLRICH-WERNA",
+    "bundesland": "Thüringen",
+    "lat": 51.58,
+    "lon": 10.72,
+    "elev_m": 235.0
+  },
+  {
+    "station_id": "10554",
+    "station_name": "ERFURT",
+    "bundesland": "Thüringen",
+    "lat": 50.98,
+    "lon": 10.97,
+    "elev_m": 315.0
+  },
+  {
+    "station_id": "G409",
+    "station_name": "ERFURT LVG",
+    "bundesland": "Thüringen",
+    "lat": 51.0,
+    "lon": 11.05,
+    "elev_m": 192.0
+  },
+  {
+    "station_id": "P0560",
+    "station_name": "ERFURT-STADT",
+    "bundesland": "Thüringen",
+    "lat": 50.98,
+    "lon": 11.03,
+    "elev_m": 200.0
+  },
+  {
+    "station_id": "M281",
+    "station_name": "ETZLEBEN",
+    "bundesland": "Thüringen",
+    "lat": 51.27,
+    "lon": 11.18,
+    "elev_m": 134.0
+  },
+  {
+    "station_id": "M938",
+    "station_name": "FRANKENBLICK-MENGERS",
+    "bundesland": "Thüringen",
+    "lat": 50.38,
+    "lon": 11.13,
+    "elev_m": 508.0
+  },
+  {
+    "station_id": "M833",
+    "station_name": "FRAUENWALD",
+    "bundesland": "Thüringen",
+    "lat": 50.58,
+    "lon": 10.87,
+    "elev_m": 768.0
+  },
+  {
+    "station_id": "M259",
+    "station_name": "FREIENBESSINGEN",
+    "bundesland": "Thüringen",
+    "lat": 51.23,
+    "lon": 10.77,
+    "elev_m": 296.0
+  },
+  {
+    "station_id": "G410",
+    "station_name": "FRIEMAR",
+    "bundesland": "Thüringen",
+    "lat": 50.98,
+    "lon": 10.78,
+    "elev_m": 288.0
+  },
+  {
+    "station_id": "M700",
+    "station_name": "GEISA",
+    "bundesland": "Thüringen",
+    "lat": 50.72,
+    "lon": 9.95,
+    "elev_m": 280.0
+  },
+  {
+    "station_id": "10567",
+    "station_name": "GERA",
+    "bundesland": "Thüringen",
+    "lat": 50.88,
+    "lon": 12.13,
+    "elev_m": 311.0
+  },
+  {
+    "station_id": "M575",
+    "station_name": "GERAER BERG",
+    "bundesland": "Thüringen",
+    "lat": 50.9,
+    "lon": 12.03,
+    "elev_m": 305.0
+  },
+  {
+    "station_id": "M799",
+    "station_name": "GOETTENDORF",
+    "bundesland": "Thüringen",
+    "lat": 50.67,
+    "lon": 12.08,
+    "elev_m": 390.0
+  },
+  {
+    "station_id": "N9349",
+    "station_name": "GOTHA",
+    "bundesland": "Thüringen",
+    "lat": 50.93,
+    "lon": 10.67,
+    "elev_m": 321.0
+  },
+  {
+    "station_id": "N3685",
+    "station_name": "GRAEFENTONNA",
+    "bundesland": "Thüringen",
+    "lat": 51.07,
+    "lon": 10.73,
+    "elev_m": 207.0
+  },
+  {
+    "station_id": "G413",
+    "station_name": "GROSSENSTEIN",
+    "bundesland": "Thüringen",
+    "lat": 50.92,
+    "lon": 12.22,
+    "elev_m": 281.0
+  },
+  {
+    "station_id": "P0057",
+    "station_name": "GROSSER BEERBERG",
+    "bundesland": "Thüringen",
+    "lat": 50.67,
+    "lon": 10.75,
+    "elev_m": 980.0
+  },
+  {
+    "station_id": "M691",
+    "station_name": "HARTH-POELLNITZ NEUN",
+    "bundesland": "Thüringen",
+    "lat": 50.77,
+    "lon": 11.98,
+    "elev_m": 340.0
+  },
+  {
+    "station_id": "G414",
+    "station_name": "HAUFELD",
+    "bundesland": "Thüringen",
+    "lat": 50.82,
+    "lon": 11.27,
+    "elev_m": 421.0
+  },
+  {
+    "station_id": "M146",
+    "station_name": "HELBEDUENDORF-KEULA",
+    "bundesland": "Thüringen",
+    "lat": 51.33,
+    "lon": 10.53,
+    "elev_m": 431.0
+  },
+  {
+    "station_id": "P0578",
+    "station_name": "HERMSDORF / THUER.",
+    "bundesland": "Thüringen",
+    "lat": 50.88,
+    "lon": 11.85,
+    "elev_m": 345.0
+  },
+  {
+    "station_id": "N9117",
+    "station_name": "HILDBURGHAUSEN",
+    "bundesland": "Thüringen",
+    "lat": 50.43,
+    "lon": 10.72,
+    "elev_m": 370.0
+  },
+  {
+    "station_id": "P0361",
+    "station_name": "HOCHHEIM",
+    "bundesland": "Thüringen",
+    "lat": 51.02,
+    "lon": 10.65,
+    "elev_m": 321.0
+  },
+  {
+    "station_id": "M403",
+    "station_name": "HOERSCHEL",
+    "bundesland": "Thüringen",
+    "lat": 51.02,
+    "lon": 10.22,
+    "elev_m": 300.0
+  },
+  {
+    "station_id": "M412",
+    "station_name": "HOERSELBERG-HAINICH-",
+    "bundesland": "Thüringen",
+    "lat": 51.02,
+    "lon": 10.52,
+    "elev_m": 290.0
+  },
+  {
+    "station_id": "N5346",
+    "station_name": "ILMENAU",
+    "bundesland": "Thüringen",
+    "lat": 50.68,
+    "lon": 10.9,
+    "elev_m": 498.0
+  },
+  {
+    "station_id": "M651",
+    "station_name": "ILMTAL-DIENSTEDT",
+    "bundesland": "Thüringen",
+    "lat": 50.8,
+    "lon": 11.17,
+    "elev_m": 325.0
+  },
+  {
+    "station_id": "M552",
+    "station_name": "JENA (STERNWARTE)",
+    "bundesland": "Thüringen",
+    "lat": 50.93,
+    "lon": 11.58,
+    "elev_m": 155.0
+  },
+  {
+    "station_id": "K4204",
+    "station_name": "JENA/STERNWARTE",
+    "bundesland": "Thüringen",
+    "lat": 50.93,
+    "lon": 11.58,
+    "elev_m": 155.0
+  },
+  {
+    "station_id": "M945",
+    "station_name": "JUDENBACH-NEUENBAU",
+    "bundesland": "Thüringen",
+    "lat": 50.43,
+    "lon": 11.23,
+    "elev_m": 738.0
+  },
+  {
+    "station_id": "G416",
+    "station_name": "KALTENEBER",
+    "bundesland": "Thüringen",
+    "lat": 51.32,
+    "lon": 10.18,
+    "elev_m": 476.0
+  },
+  {
+    "station_id": "10546",
+    "station_name": "KALTENNORDHEIM",
+    "bundesland": "Thüringen",
+    "lat": 50.63,
+    "lon": 10.15,
+    "elev_m": 487.0
+  },
+  {
+    "station_id": "M846",
+    "station_name": "KATZHUETTE",
+    "bundesland": "Thüringen",
+    "lat": 50.55,
+    "lon": 11.03,
+    "elev_m": 450.0
+  },
+  {
+    "station_id": "G417",
+    "station_name": "KINDELBRUECK",
+    "bundesland": "Thüringen",
+    "lat": 51.25,
+    "lon": 11.1,
+    "elev_m": 190.0
+  },
+  {
+    "station_id": "G418",
+    "station_name": "KIRCHENGEL",
+    "bundesland": "Thüringen",
+    "lat": 51.28,
+    "lon": 10.92,
+    "elev_m": 326.0
+  },
+  {
+    "station_id": "M620",
+    "station_name": "KLEINER INSELBERG",
+    "bundesland": "Thüringen",
+    "lat": 50.85,
+    "lon": 10.48,
+    "elev_m": 732.0
+  },
+  {
+    "station_id": "G419",
+    "station_name": "KUTZLEBEN",
+    "bundesland": "Thüringen",
+    "lat": 51.2,
+    "lon": 10.87,
+    "elev_m": 216.0
+  },
+  {
+    "station_id": "10449",
+    "station_name": "LEINEFELDE",
+    "bundesland": "Thüringen",
+    "lat": 51.38,
+    "lon": 10.32,
+    "elev_m": 356.0
+  },
+  {
+    "station_id": "M774",
+    "station_name": "LEUBSDORF",
+    "bundesland": "Thüringen",
+    "lat": 50.7,
+    "lon": 11.85,
+    "elev_m": 420.0
+  },
+  {
+    "station_id": "K4244",
+    "station_name": "LOBENSTEIN",
+    "bundesland": "Thüringen",
+    "lat": 50.45,
+    "lon": 11.63,
+    "elev_m": 500.0
+  },
+  {
+    "station_id": "M732",
+    "station_name": "MARTINRODA",
+    "bundesland": "Thüringen",
+    "lat": 50.73,
+    "lon": 10.88,
+    "elev_m": 430.0
+  },
+  {
+    "station_id": "P0288",
+    "station_name": "MEERANE",
+    "bundesland": "Thüringen",
+    "lat": 50.85,
+    "lon": 12.45,
+    "elev_m": 250.0
+  },
+  {
+    "station_id": "10548",
+    "station_name": "MEININGEN",
+    "bundesland": "Thüringen",
+    "lat": 50.57,
+    "lon": 10.38,
+    "elev_m": 450.0
+  },
+  {
+    "station_id": "M480",
+    "station_name": "MEUSELWITZ",
+    "bundesland": "Thüringen",
+    "lat": 51.05,
+    "lon": 12.3,
+    "elev_m": 173.0
+  },
+  {
+    "station_id": "N6197",
+    "station_name": "MEUSELWITZ",
+    "bundesland": "Thüringen",
+    "lat": 51.05,
+    "lon": 12.3,
+    "elev_m": 174.0
+  },
+  {
+    "station_id": "G420",
+    "station_name": "MOENCHPFIFFEL",
+    "bundesland": "Thüringen",
+    "lat": 51.38,
+    "lon": 11.38,
+    "elev_m": 135.0
+  },
+  {
+    "station_id": "M405",
+    "station_name": "MOORGRUND-GRAEFENDOR",
+    "bundesland": "Thüringen",
+    "lat": 50.83,
+    "lon": 10.25,
+    "elev_m": 283.0
+  },
+  {
+    "station_id": "N5432",
+    "station_name": "MUEHLHAUSEN",
+    "bundesland": "Thüringen",
+    "lat": 51.2,
+    "lon": 10.5,
+    "elev_m": 190.0
+  },
+  {
+    "station_id": "M225",
+    "station_name": "MÜHLHAUSEN-GÖRMAR",
+    "bundesland": "Thüringen",
+    "lat": 51.22,
+    "lon": 10.48,
+    "elev_m": 190.0
+  },
+  {
+    "station_id": "10557",
+    "station_name": "NEUHAUS A.R.",
+    "bundesland": "Thüringen",
+    "lat": 50.5,
+    "lon": 11.13,
+    "elev_m": 845.0
+  },
+  {
+    "station_id": "M998",
+    "station_name": "NEUHAUS-SCHIERSCHNIT",
+    "bundesland": "Thüringen",
+    "lat": 50.33,
+    "lon": 11.23,
+    "elev_m": 383.0
+  },
+  {
+    "station_id": "P0513",
+    "station_name": "NEUKIRCHEN",
+    "bundesland": "Thüringen",
+    "lat": 51.07,
+    "lon": 10.33,
+    "elev_m": 227.0
+  },
+  {
+    "station_id": "N5755",
+    "station_name": "NORDHAUSEN",
+    "bundesland": "Thüringen",
+    "lat": 51.52,
+    "lon": 10.8,
+    "elev_m": 247.0
+  },
+  {
+    "station_id": "G421",
+    "station_name": "OBERWEISSBACH",
+    "bundesland": "Thüringen",
+    "lat": 50.58,
+    "lon": 11.13,
+    "elev_m": 682.0
+  },
+  {
+    "station_id": "P0104",
+    "station_name": "OF-POST D4",
+    "bundesland": "Thüringen",
+    "lat": 50.4,
+    "lon": 10.7,
+    "elev_m": 441.0
+  },
+  {
+    "station_id": "M299",
+    "station_name": "OLBERSLEBEN",
+    "bundesland": "Thüringen",
+    "lat": 51.15,
+    "lon": 11.33,
+    "elev_m": 160.0
+  },
+  {
+    "station_id": "N992",
+    "station_name": "OSTERFELD",
+    "bundesland": "Thüringen",
+    "lat": 51.02,
+    "lon": 11.93,
+    "elev_m": 298.0
+  },
+  {
+    "station_id": "P0293",
+    "station_name": "POESSNECK",
+    "bundesland": "Thüringen",
+    "lat": 50.67,
+    "lon": 11.55,
+    "elev_m": 250.0
+  },
+  {
+    "station_id": "K3414",
+    "station_name": "RASTENBERG",
+    "bundesland": "Thüringen",
+    "lat": 51.18,
+    "lon": 11.42,
+    "elev_m": 200.0
+  },
+  {
+    "station_id": "P0514",
+    "station_name": "RAUSCHWITZ",
+    "bundesland": "Thüringen",
+    "lat": 51.0,
+    "lon": 11.77,
+    "elev_m": 318.0
+  },
+  {
+    "station_id": "M056",
+    "station_name": "REINHOLTERODE",
+    "bundesland": "Thüringen",
+    "lat": 51.42,
+    "lon": 10.18,
+    "elev_m": 336.0
+  },
+  {
+    "station_id": "M879",
+    "station_name": "REMPTENDORF",
+    "bundesland": "Thüringen",
+    "lat": 50.53,
+    "lon": 11.67,
+    "elev_m": 495.0
+  },
+  {
+    "station_id": "M765",
+    "station_name": "ROCKENDORF",
+    "bundesland": "Thüringen",
+    "lat": 50.68,
+    "lon": 11.52,
+    "elev_m": 280.0
+  },
+  {
+    "station_id": "M909",
+    "station_name": "ROEMHILD-SUELZDORF",
+    "bundesland": "Thüringen",
+    "lat": 50.42,
+    "lon": 10.48,
+    "elev_m": 330.0
+  },
+  {
+    "station_id": "N5250",
+    "station_name": "RUDOLSTADT",
+    "bundesland": "Thüringen",
+    "lat": 50.73,
+    "lon": 11.37,
+    "elev_m": 193.0
+  },
+  {
+    "station_id": "N9328",
+    "station_name": "RUHLA",
+    "bundesland": "Thüringen",
+    "lat": 50.9,
+    "lon": 10.37,
+    "elev_m": 470.0
+  },
+  {
+    "station_id": "N5184",
+    "station_name": "SAALFELD",
+    "bundesland": "Thüringen",
+    "lat": 50.65,
+    "lon": 11.38,
+    "elev_m": 235.0
+  },
+  {
+    "station_id": "P0515",
+    "station_name": "SCHILBACH",
+    "bundesland": "Thüringen",
+    "lat": 50.5,
+    "lon": 11.87,
+    "elev_m": 539.0
+  },
+  {
+    "station_id": "10564",
+    "station_name": "SCHLEIZ",
+    "bundesland": "Thüringen",
+    "lat": 50.57,
+    "lon": 11.8,
+    "elev_m": 501.0
+  },
+  {
+    "station_id": "M888",
+    "station_name": "SCHLEIZ",
+    "bundesland": "Thüringen",
+    "lat": 50.55,
+    "lon": 11.78,
+    "elev_m": 528.0
+  },
+  {
+    "station_id": "M834",
+    "station_name": "SCHLEUSINGEN",
+    "bundesland": "Thüringen",
+    "lat": 50.52,
+    "lon": 10.77,
+    "elev_m": 399.0
+  },
+  {
+    "station_id": "G422",
+    "station_name": "SCHLOSSVIPPACH, KREI",
+    "bundesland": "Thüringen",
+    "lat": 51.1,
+    "lon": 11.15,
+    "elev_m": 174.0
+  },
+  {
+    "station_id": "M721",
+    "station_name": "SCHMALKALDEN",
+    "bundesland": "Thüringen",
+    "lat": 50.73,
+    "lon": 10.47,
+    "elev_m": 330.0
+  },
+  {
+    "station_id": "N9126",
+    "station_name": "SCHMIEDEFELD/RSTG.",
+    "bundesland": "Thüringen",
+    "lat": 50.62,
+    "lon": 10.82,
+    "elev_m": 720.0
+  },
+  {
+    "station_id": "M772",
+    "station_name": "SCHMIERITZ-WELTWITZ",
+    "bundesland": "Thüringen",
+    "lat": 50.73,
+    "lon": 11.83,
+    "elev_m": 340.0
+  },
+  {
+    "station_id": "10552",
+    "station_name": "SCHMUECKE",
+    "bundesland": "Thüringen",
+    "lat": 50.65,
+    "lon": 10.77,
+    "elev_m": 937.0
+  },
+  {
+    "station_id": "M756",
+    "station_name": "SCHWARZBURG",
+    "bundesland": "Thüringen",
+    "lat": 50.63,
+    "lon": 11.18,
+    "elev_m": 277.0
+  },
+  {
+    "station_id": "P0127",
+    "station_name": "SOELLMNITZ",
+    "bundesland": "Thüringen",
+    "lat": 50.95,
+    "lon": 12.15,
+    "elev_m": 311.0
+  },
+  {
+    "station_id": "N5601",
+    "station_name": "SOEMMERDA",
+    "bundesland": "Thüringen",
+    "lat": 51.17,
+    "lon": 11.13,
+    "elev_m": 140.0
+  },
+  {
+    "station_id": "K3404",
+    "station_name": "SONDERSHAUSEN",
+    "bundesland": "Thüringen",
+    "lat": 51.37,
+    "lon": 10.9,
+    "elev_m": 201.0
+  },
+  {
+    "station_id": "10558",
+    "station_name": "SONNEBERG",
+    "bundesland": "Thüringen",
+    "lat": 50.38,
+    "lon": 11.18,
+    "elev_m": 626.0
+  },
+  {
+    "station_id": "G423",
+    "station_name": "STRAUSSFURT, KREIS S",
+    "bundesland": "Thüringen",
+    "lat": 51.17,
+    "lon": 10.97,
+    "elev_m": 186.0
+  },
+  {
+    "station_id": "M301",
+    "station_name": "SUEDEICHSFELD-WENDEH",
+    "bundesland": "Thüringen",
+    "lat": 51.17,
+    "lon": 10.25,
+    "elev_m": 290.0
+  },
+  {
+    "station_id": "N9154",
+    "station_name": "SUHL",
+    "bundesland": "Thüringen",
+    "lat": 50.62,
+    "lon": 10.67,
+    "elev_m": 505.0
+  },
+  {
+    "station_id": "N5537",
+    "station_name": "TAMBACH-DIETHARZ",
+    "bundesland": "Thüringen",
+    "lat": 50.8,
+    "lon": 10.62,
+    "elev_m": 470.0
+  },
+  {
+    "station_id": "M488",
+    "station_name": "TEGKWITZ",
+    "bundesland": "Thüringen",
+    "lat": 50.98,
+    "lon": 12.33,
+    "elev_m": 193.0
+  },
+  {
+    "station_id": "M927",
+    "station_name": "VEILSDORF",
+    "bundesland": "Thüringen",
+    "lat": 50.42,
+    "lon": 10.82,
+    "elev_m": 397.0
+  },
+  {
+    "station_id": "M520",
+    "station_name": "WALTERSHAUSEN",
+    "bundesland": "Thüringen",
+    "lat": 50.9,
+    "lon": 10.55,
+    "elev_m": 353.0
+  },
+  {
+    "station_id": "X048",
+    "station_name": "WASUNGEN",
+    "bundesland": "Thüringen",
+    "lat": 50.67,
+    "lon": 10.37,
+    "elev_m": 275.0
+  },
+  {
+    "station_id": "10555",
+    "station_name": "WEIMAR",
+    "bundesland": "Thüringen",
+    "lat": 50.98,
+    "lon": 11.32,
+    "elev_m": 264.0
+  },
+  {
+    "station_id": "M448",
+    "station_name": "WEIMAR-SCHOENDORF",
+    "bundesland": "Thüringen",
+    "lat": 51.02,
+    "lon": 11.35,
+    "elev_m": 325.0
+  }
+]

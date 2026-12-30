@@ -1,0 +1,15 @@
+# Lokale Caches & generierte Ausgaben (liegen im Google Drive Cloud-Cache, nicht in Git)
+Sichtweiten_MOS/cache/
+Sichtweiten_MOS/output/
+
+# Persönliche lokale Dateien & Konfigurationen (nie in Git hochladen!)
+Sichtweiten_MOS/data/portal_notes.json
+Sichtweiten_MOS/data/cloud_sync_config.json
+
+# Python & macOS Artefakte
+__pycache__/
+*.py[cod]
+*.tmp.*
+.DS_Store
+.venv/
+venv/

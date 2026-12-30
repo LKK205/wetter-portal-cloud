@@ -1,0 +1,545 @@
+#!/usr/bin/env python3
+"""
+Vollautomatischer Cloud-Preload-Worker für GitHub Actions (Google Drive via rclone).
+
+Lädt die jeweils neuesten vollständigen 00Z / 06Z / 12Z / 18Z Läufe aller vier
+Wettermodelle (ICON-D2, ICON-EU, ECMWF AIFS, DWD AICON) inkl. aller Parameter
+(Böen im 2h-Schnellmodus, vorberechnete EPS-Statistiken) parallel (DWD || ECMWF),
+überspringt bereits auf Google Drive vorhandene Läufe und räumt ältere Läufe
+automatisch unterhalb des Speicherlimits (Standard: 14 GB) auf.
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import json
+import os
+import pathlib
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from typing import Any, Dict, List, Optional, Sequence, Tuple
+
+SCRIPT_DIR = pathlib.Path(__file__).resolve().parent
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+
+os.environ.setdefault("MPLBACKEND", "Agg")
+os.environ.setdefault("MPLCONFIGDIR", "/tmp/mpl_cloud_cache")
+
+import aicon_engine
+import aifs_engine
+import icon_d2_engine
+import icon_eu_engine
+
+# Im Cloud-Runner lokales Limit hochsetzen (Aufräumen erfolgt direkt nach Upload pro Modell)
+for _m in (icon_d2_engine, icon_eu_engine, aifs_engine, aicon_engine):
+    if hasattr(_m, "MAX_CACHE_BYTES"):
+        setattr(_m, "MAX_CACHE_BYTES", 14 * 1024 * 1024 * 1024)
+    if hasattr(_m, "SOFT_CACHE_BYTES"):
+        setattr(_m, "SOFT_CACHE_BYTES", 13 * 1024 * 1024 * 1024)
+    if hasattr(_m, "MAX_CACHE_MB"):
+        setattr(_m, "MAX_CACHE_MB", 14336)
+
+ALL_MODELS = ("icon_d2", "icon_eu", "aifs", "aicon")
+MANIFEST_VERSION = 1
+
+
+def find_rclone_binary() -> Optional[str]:
+    for cand in (
+        shutil.which("rclone"),
+        "/opt/homebrew/bin/rclone",
+        "/usr/local/bin/rclone",
+        "/usr/bin/rclone",
+    ):
+        if cand and pathlib.Path(cand).is_file():
+            return cand
+    return None
+
+
+def _run_rclone(args: Sequence[str], check: bool = True, timeout: int = 1800) -> subprocess.CompletedProcess[str]:
+    rclone_bin = find_rclone_binary()
+    if not rclone_bin:
+        raise RuntimeError("rclone wurde nicht gefunden.")
+    cmd = [rclone_bin, *args]
+    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    if check and proc.returncode != 0:
+        err = (proc.stderr or proc.stdout or "").strip()
+        raise RuntimeError(f"rclone fehlgeschlagen ({proc.returncode}): {err[-600:]}")
+    return proc
+
+
+def load_remote_manifest(remote: str) -> Dict[str, Any]:
+    empty: Dict[str, Any] = {
+        "version": MANIFEST_VERSION,
+        "updated_utc": "",
+        "models": {m: [] for m in ALL_MODELS},
+    }
+    try:
+        proc = _run_rclone(["cat", f"{remote.rstrip('/')}/manifest.json"], check=False, timeout=45)
+        if proc.returncode != 0 or not proc.stdout.strip():
+            return empty
+        data = json.loads(proc.stdout)
+        if not isinstance(data, dict):
+            return empty
+        models = data.get("models")
+        if not isinstance(models, dict):
+            models = {}
+        out_models: Dict[str, List[Dict[str, Any]]] = {}
+        for m in ALL_MODELS:
+            raw_list = models.get(m, [])
+            out_models[m] = [x for x in raw_list if isinstance(x, dict) and x.get("slug")] if isinstance(raw_list, list) else []
+        return {
+            "version": MANIFEST_VERSION,
+            "updated_utc": str(data.get("updated_utc") or ""),
+            "models": out_models,
+        }
+    except Exception as exc:
+        print(f"[Cloud] Hinweis: Remote-Manifest nicht lesbar ({exc}) – starte frisch.", flush=True)
+        return empty
+
+
+def save_remote_manifest(remote: str, manifest: Dict[str, Any]) -> None:
+    manifest["version"] = MANIFEST_VERSION
+    manifest["updated_utc"] = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    payload = json.dumps(manifest, indent=2, ensure_ascii=False)
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json", delete=False) as tf:
+        tf.write(payload)
+        tmp_path = tf.name
+    try:
+        _run_rclone(
+            ["copyto", tmp_path, f"{remote.rstrip('/')}/manifest.json"],
+            check=True,
+            timeout=60,
+        )
+    finally:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+
+
+def _dir_stats(path: pathlib.Path) -> Tuple[float, int]:
+    total = 0
+    files = 0
+    if path.exists():
+        for fp in path.rglob("*"):
+            if fp.is_file() and not fp.name.endswith(icon_d2_engine._TEMP_CACHE_SUFFIXES):
+                try:
+                    total += fp.stat().st_size
+                    files += 1
+                except OSError:
+                    pass
+    return round(total / (1024 * 1024), 1), files
+
+
+def select_latest_cycle_run(avail_runs: Sequence[str], allowed_cycles: Sequence[int]) -> Optional[str]:
+    """Wählt den neuesten vollständigen Lauf aus, dessen UTC-Stunde in allowed_cycles liegt."""
+    allowed_set = {int(c) % 24 for c in allowed_cycles}
+    for rid in avail_runs:
+        try:
+            rdt = icon_d2_engine.parse_run_dt(rid)
+            if rdt.hour in allowed_set:
+                return rid
+        except Exception:
+            continue
+    return avail_runs[0] if avail_runs else None
+
+
+def _wait_engine_preload(label: str, engine: Any, poll_s: float = 4.0) -> Dict[str, Any]:
+    last_log = 0.0
+    while True:
+        st = dict(engine.preload_status)
+        now = time.time()
+        if now - last_log >= 15.0 or not st.get("running"):
+            print(
+                f"  [{label}] {st.get('done', 0)}/{st.get('total', 0)} · {st.get('current_item', '')} ({st.get('elapsed_s', 0)} s)",
+                flush=True,
+            )
+            last_log = now
+        if not st.get("running"):
+            if st.get("error"):
+                raise RuntimeError(f"{label}: {st['error']}")
+            return st
+        time.sleep(poll_s)
+
+
+def _manifest_has_run(manifest: Dict[str, Any], model: str, slug: str) -> bool:
+    for entry in manifest.get("models", {}).get(model, []):
+        if entry.get("slug") == slug and entry.get("status") == "complete":
+            return True
+    return False
+
+
+def _upsert_manifest_run(manifest: Dict[str, Any], model: str, entry: Dict[str, Any]) -> None:
+    entries = [
+        e for e in manifest.setdefault("models", {}).setdefault(model, [])
+        if e.get("slug") != entry.get("slug")
+    ]
+    entries.append(entry)
+    entries.sort(key=lambda e: str(e.get("slug") or ""), reverse=True)
+    manifest["models"][model] = entries
+
+
+def prune_remote_runs(
+    remote: str,
+    manifest: Dict[str, Any],
+    keep_runs_per_model: int,
+    max_drive_gb: float,
+    dry_run: bool = False,
+) -> List[str]:
+    """Entfernt ältere Läufe auf Google Drive, zuerst nach keep_runs_per_model,
+    danach nach Gesamtgröße (max_drive_gb), behält aber immer mind. 1 Lauf je Modell."""
+    removed: List[str] = []
+    remote_clean = remote.rstrip("/")
+
+    # 1) Pro Modell auf keep_runs_per_model begrenzen
+    for model in ALL_MODELS:
+        entries = sorted(
+            manifest.get("models", {}).get(model, []),
+            key=lambda e: str(e.get("slug") or ""),
+            reverse=True,
+        )
+        keep = entries[: max(1, keep_runs_per_model)]
+        drop = entries[max(1, keep_runs_per_model) :]
+        for item in drop:
+            slug = str(item["slug"])
+            target = f"{remote_clean}/cache/{model}/{slug}"
+            print(f"[Cloud-Cleanup] Lösche alten Lauf ({model}): {slug} ({item.get('size_mb', '?')} MB)", flush=True)
+            if not dry_run:
+                _run_rclone(["purge", target], check=False, timeout=180)
+            removed.append(f"{model}/{slug}")
+        manifest["models"][model] = keep
+
+    # 2) Globales Speicherlimit (z. B. 14 GB für 16-GB-Google-Drive) einhalten
+    max_mb = float(max_drive_gb) * 1024.0
+    while True:
+        all_items: List[Tuple[str, Dict[str, Any]]] = []
+        total_mb = 0.0
+        for model in ALL_MODELS:
+            entries = manifest.get("models", {}).get(model, [])
+            for e in entries:
+                total_mb += float(e.get("size_mb") or 0.0)
+            # Nur löschen, wenn noch mindestens 1 neuerer Lauf dieses Modells verbleibt
+            if len(entries) > 1:
+                for e in entries[1:]:
+                    all_items.append((model, e))
+        if total_mb <= max_mb or not all_items:
+            break
+        all_items.sort(key=lambda pair: str(pair[1].get("slug") or ""))
+        old_model, old_entry = all_items[0]
+        slug = str(old_entry["slug"])
+        target = f"{remote_clean}/cache/{old_model}/{slug}"
+        print(
+            f"[Cloud-Cleanup] Limit {total_mb:.0f}/{max_mb:.0f} MB -> lösche {old_model}/{slug}",
+            flush=True,
+        )
+        if not dry_run:
+            _run_rclone(["purge", target], check=False, timeout=180)
+        manifest["models"][old_model] = [
+            e for e in manifest["models"][old_model] if e.get("slug") != slug
+        ]
+        removed.append(f"{old_model}/{slug}")
+
+    return removed
+
+
+def run_cloud_preload(
+    base_dir: pathlib.Path,
+    rclone_remote: str,
+    models: Sequence[str],
+    cycles: Sequence[int],
+    det_step_h: int = 3,
+    eps_step_h: int = 6,
+    eu_horizon: str = "120h",
+    aifs_horizon: str = "180h",
+    gust_fast: bool = True,
+    keep_runs_per_model: int = 4,
+    max_drive_gb: float = 14.0,
+    force: bool = False,
+    dry_run: bool = False,
+    cleanup_local_after_upload: bool = True,
+) -> Dict[str, Any]:
+    t_start = time.time()
+    d2_eng = icon_d2_engine.IconD2Engine(base_dir)
+    eu_eng = icon_eu_engine.IconEuEngine(base_dir)
+    aifs_eng = aifs_engine.AifsEngine(base_dir, eu_engine=eu_eng)
+    aicon_eng = aicon_engine.AiconEngine(base_dir, eu_engine=eu_eng)
+
+    manifest = load_remote_manifest(rclone_remote) if not dry_run else {
+        "version": MANIFEST_VERSION,
+        "updated_utc": "",
+        "models": {m: [] for m in ALL_MODELS},
+    }
+    manifest_lock = threading.Lock()
+    summary: Dict[str, Any] = {"uploaded": [], "skipped": [], "errors": []}
+
+    def _process_model(model: str) -> None:
+        t0 = time.time()
+        try:
+            if model == "icon_d2":
+                avail = d2_eng.list_complete_runs(force=True, limit=8)
+                run_id = select_latest_cycle_run(avail, cycles)
+                if not run_id:
+                    raise RuntimeError("Kein vollständiger ICON-D2-Lauf gefunden.")
+                slug = icon_d2_engine.run_to_slug(run_id)
+                with manifest_lock:
+                    already = _manifest_has_run(manifest, model, slug)
+                if already and not force:
+                    print(f"[ICON-D2] Lauf {run_id}Z bereits im Cloud-Cache -> übersprungen.", flush=True)
+                    with manifest_lock:
+                        summary["skipped"].append(f"{model}/{slug}")
+                    return
+                det_params = [k for k, v in icon_d2_engine.PARAM_CONFIG.items() if not v.get("derived_from")]
+                eps_params = [
+                    k for k, v in icon_d2_engine.PARAM_CONFIG.items()
+                    if not v.get("derived_from") and v.get("eps_supported", True)
+                ]
+                print(f"[ICON-D2] Lade Lauf {run_id}Z (Det {det_step_h}h, EPS {eps_step_h}h, gust_fast={gust_fast})…", flush=True)
+                res = d2_eng.start_preload_job(
+                    run_id=run_id,
+                    scope="custom",
+                    custom_det=det_params,
+                    custom_eps=eps_params,
+                    det_step_h=det_step_h,
+                    eps_step_h=eps_step_h,
+                    gust_fast=gust_fast,
+                )
+                if not res.get("ok"):
+                    raise RuntimeError(res.get("error", "Start fehlgeschlagen"))
+                _wait_engine_preload("ICON-D2", d2_eng)
+                local_dir = d2_eng._run_dir(run_id)
+
+            elif model == "icon_eu":
+                avail = eu_eng.list_complete_runs(force=True, limit=8)
+                run_id = select_latest_cycle_run(avail, cycles)
+                if not run_id:
+                    raise RuntimeError("Kein vollständiger ICON-EU-Lauf gefunden.")
+                slug = icon_d2_engine.run_to_slug(run_id)
+                with manifest_lock:
+                    already = _manifest_has_run(manifest, model, slug)
+                if already and not force:
+                    print(f"[ICON-EU] Lauf {run_id}Z bereits im Cloud-Cache -> übersprungen.", flush=True)
+                    with manifest_lock:
+                        summary["skipped"].append(f"{model}/{slug}")
+                    return
+                det_params = [k for k, v in icon_eu_engine.EU_PARAM_CONFIG.items() if not v.get("derived_from")]
+                eps_params = [
+                    k for k, v in icon_eu_engine.EU_PARAM_CONFIG.items()
+                    if not v.get("derived_from") and v.get("eps_supported", True)
+                ]
+                print(f"[ICON-EU] Lade Lauf {run_id}Z (Det {det_step_h}h, EPS {eps_step_h}h/{eu_horizon}, gust_fast={gust_fast})…", flush=True)
+                res = eu_eng.start_preload_job(
+                    run_id=run_id,
+                    scope="custom",
+                    custom_det=det_params,
+                    custom_eps=eps_params,
+                    det_step_h=det_step_h,
+                    eps_step_h=eps_step_h,
+                    eps_horizon=eu_horizon,
+                    gust_fast=gust_fast,
+                )
+                if not res.get("ok"):
+                    raise RuntimeError(res.get("error", "Start fehlgeschlagen"))
+                _wait_engine_preload("ICON-EU", eu_eng)
+                local_dir = eu_eng._run_dir(run_id)
+
+            elif model == "aifs":
+                avail = aifs_eng.list_complete_runs(force=True, limit=6)
+                run_id = select_latest_cycle_run(avail, cycles)
+                if not run_id:
+                    raise RuntimeError("Kein vollständiger ECMWF-AIFS-Lauf gefunden.")
+                slug = icon_d2_engine.run_to_slug(run_id)
+                with manifest_lock:
+                    already = _manifest_has_run(manifest, model, slug)
+                if already and not force:
+                    print(f"[AIFS] Lauf {run_id}Z bereits im Cloud-Cache -> übersprungen.", flush=True)
+                    with manifest_lock:
+                        summary["skipped"].append(f"{model}/{slug}")
+                    return
+                det_params = [k for k, v in aifs_engine.AIFS_PARAM_CONFIG.items() if not v.get("derived_from")]
+                eps_params = [
+                    k for k, v in aifs_engine.AIFS_PARAM_CONFIG.items()
+                    if not v.get("derived_from") and v.get("eps_supported", True)
+                ]
+                print(f"[AIFS] Lade Lauf {run_id}Z (Det 6h, EPS {eps_step_h}h/{aifs_horizon})…", flush=True)
+                res = aifs_eng.start_preload_job(
+                    run_id=run_id,
+                    scope="custom",
+                    custom_det=det_params,
+                    custom_eps=eps_params,
+                    det_step_h=6,
+                    eps_step_h=eps_step_h,
+                    eps_horizon=aifs_horizon,
+                )
+                if not res.get("ok"):
+                    raise RuntimeError(res.get("error", "Start fehlgeschlagen"))
+                _wait_engine_preload("AIFS", aifs_eng)
+                local_dir = aifs_eng._run_dir(run_id)
+
+            elif model == "aicon":
+                avail = aicon_eng.list_complete_runs(force=True, limit=6)
+                run_id = select_latest_cycle_run(avail, cycles)
+                if not run_id:
+                    raise RuntimeError("Kein vollständiger DWD-AICON-Lauf gefunden.")
+                slug = icon_d2_engine.run_to_slug(run_id)
+                with manifest_lock:
+                    already = _manifest_has_run(manifest, model, slug)
+                if already and not force:
+                    print(f"[AICON] Lauf {run_id}Z bereits im Cloud-Cache -> übersprungen.", flush=True)
+                    with manifest_lock:
+                        summary["skipped"].append(f"{model}/{slug}")
+                    return
+                det_params = [k for k, v in aicon_engine.AICON_PARAM_CONFIG.items() if not v.get("derived_from")]
+                print(f"[AICON] Lade Lauf {run_id}Z (Det {det_step_h}h, alle Parameter)…", flush=True)
+                res = aicon_eng.start_preload_job(
+                    run_id=run_id,
+                    scope="custom",
+                    custom_det=det_params,
+                    det_step_h=det_step_h,
+                )
+                if not res.get("ok"):
+                    raise RuntimeError(res.get("error", "Start fehlgeschlagen"))
+                _wait_engine_preload("AICON", aicon_eng)
+                local_dir = aicon_eng._run_dir(run_id)
+            else:
+                raise ValueError(f"Unbekanntes Modell: {model}")
+
+            size_mb, n_files = _dir_stats(local_dir)
+            dl_s = round(time.time() - t0, 1)
+            print(f"[{model.upper()}] Fertig geladen: {n_files} Dateien ({size_mb} MB) in {dl_s} s.", flush=True)
+
+            if not dry_run:
+                t_up = time.time()
+                remote_target = f"{rclone_remote.rstrip('/')}/cache/{model}/{slug}"
+                _run_rclone(
+                    [
+                        "copy",
+                        str(local_dir),
+                        remote_target,
+                        "--transfers", "8",
+                        "--checkers", "16",
+                        "--fast-list",
+                        "--exclude", "*.tmp.*",
+                    ],
+                    check=True,
+                    timeout=1800,
+                )
+                print(f"[{model.upper()}] Upload nach Google Drive fertig in {time.time() - t_up:.1f} s.", flush=True)
+
+                entry = {
+                    "run_id": run_id,
+                    "slug": slug,
+                    "size_mb": size_mb,
+                    "files": n_files,
+                    "det_step_h": 6 if model == "aifs" else det_step_h,
+                    "eps_step_h": 0 if model == "aicon" else eps_step_h,
+                    "gust_fast": bool(gust_fast) if model in ("icon_d2", "icon_eu") else False,
+                    "updated_utc": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                    "status": "complete",
+                }
+                with manifest_lock:
+                    _upsert_manifest_run(manifest, model, entry)
+                    save_remote_manifest(rclone_remote, manifest)
+                    summary["uploaded"].append(f"{model}/{slug} ({size_mb} MB)")
+
+                if cleanup_local_after_upload and local_dir.exists():
+                    shutil.rmtree(local_dir, ignore_errors=True)
+            else:
+                with manifest_lock:
+                    summary["uploaded"].append(f"{model}/{slug} ({size_mb} MB, dry-run)")
+        except Exception as exc:
+            print(f"[{model.upper()}] FEHLER: {exc}", file=sys.stderr, flush=True)
+            with manifest_lock:
+                summary["errors"].append(f"{model}: {exc}")
+
+    # DWD-Strang (seriell gegen DWD-Throttling) und ECMWF-Strang (parallel!)
+    dwd_models = [m for m in models if m in ("icon_d2", "icon_eu", "aicon")]
+    ecmwf_models = [m for m in models if m == "aifs"]
+
+    def _run_seq(mlist: Sequence[str]) -> None:
+        for m in mlist:
+            _process_model(m)
+
+    threads: List[threading.Thread] = []
+    if dwd_models:
+        threads.append(threading.Thread(target=_run_seq, args=(dwd_models,), daemon=False))
+    if ecmwf_models:
+        threads.append(threading.Thread(target=_run_seq, args=(ecmwf_models,), daemon=False))
+
+    for th in threads:
+        th.start()
+    for th in threads:
+        th.join()
+
+    # Altdaten auf Google Drive bereinigen & finales Manifest sichern
+    if not dry_run:
+        removed = prune_remote_runs(
+            rclone_remote,
+            manifest,
+            keep_runs_per_model=keep_runs_per_model,
+            max_drive_gb=max_drive_gb,
+            dry_run=dry_run,
+        )
+        if removed:
+            save_remote_manifest(rclone_remote, manifest)
+        summary["removed"] = removed
+
+    summary["elapsed_s"] = round(time.time() - t_start, 1)
+    print(f"\n[Cloud-Preload] Abgeschlossen in {summary['elapsed_s']} s: {json.dumps(summary, ensure_ascii=False)}", flush=True)
+    return summary
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Cloud-Preload-Worker für Google Drive (via rclone).")
+    parser.add_argument("--rclone-remote", default=os.environ.get("RCLONE_REMOTE", "gdrive:ForecastCache"))
+    parser.add_argument("--models", default="icon_d2,icon_eu,aifs,aicon", help="Komma-getrennte Modellliste.")
+    parser.add_argument("--cycles", default="00,06,12,18", help="Erlaubte UTC-Laufstunden (Standard: 00,06,12,18).")
+    parser.add_argument("--det-step", type=int, default=3)
+    parser.add_argument("--eps-step", type=int, default=6)
+    parser.add_argument("--eu-horizon", default="120h")
+    parser.add_argument("--aifs-horizon", default="180h")
+    parser.add_argument("--exact-gust", action="store_true", help="Exakte 1h-Böen statt 2h-Schnellmodus laden.")
+    parser.add_argument("--keep-runs", type=int, default=4, help="Anzahl Läufe pro Modell auf Google Drive.")
+    parser.add_argument("--max-drive-gb", type=float, default=14.0, help="Maximaler Speicher auf Google Drive in GB.")
+    parser.add_argument("--force", action="store_true", help="Auch bereits vorhandene Läufe neu hochladen.")
+    parser.add_argument("--dry-run", action="store_true", help="Nur laden, nichts per rclone hochladen.")
+    parser.add_argument("--keep-local", action="store_true", help="Lokale Dateien nach Upload nicht löschen.")
+    args = parser.parse_args()
+
+    models = [m.strip() for m in args.models.split(",") if m.strip() in ALL_MODELS]
+    cycles = [int(c.strip()) for c in args.cycles.split(",") if c.strip().isdigit()]
+    if not models:
+        print("Keine gültigen Modelle angegeben.", file=sys.stderr)
+        return 2
+    if not cycles:
+        cycles = [0, 6, 12, 18]
+
+    res = run_cloud_preload(
+        base_dir=SCRIPT_DIR,
+        rclone_remote=args.rclone_remote,
+        models=models,
+        cycles=cycles,
+        det_step_h=args.det_step,
+        eps_step_h=args.eps_step,
+        eu_horizon=args.eu_horizon,
+        aifs_horizon=args.aifs_horizon,
+        gust_fast=not args.exact_gust,
+        keep_runs_per_model=args.keep_runs,
+        max_drive_gb=args.max_drive_gb,
+        force=args.force,
+        dry_run=args.dry_run,
+        cleanup_local_after_upload=not args.keep_local,
+    )
+    # Nur fehlgeschlagen, wenn KEIN Modell hochgeladen/übersprungen wurde und Fehler auftraten
+    if res["errors"] and not res["uploaded"] and not res["skipped"]:
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

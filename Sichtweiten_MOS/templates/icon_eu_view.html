@@ -1,0 +1,3129 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>ICON-EU Europa – Wetter-Prognose (5 Tage, Hauptlauf &amp; 40 Member)</title>
+<style>
+  :root {
+    --bg: #f4f6f9;
+    --panel: #ffffff;
+    --border: #d9e0e8;
+    --text: #1c2733;
+    --muted: #5c6b7a;
+    --accent: #0f62fe;
+    --accent-soft: #e8f0fe;
+    --shadow: 0 2px 10px rgba(15, 30, 50, 0.08);
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    line-height: 1.4;
+  }
+  .top-nav { background: #091e32; border-bottom: 1px solid rgba(255,255,255,0.12); color: #fff; }
+  .top-nav-inner { max-width: 1520px; margin: 0 auto; padding: 0 20px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; min-height: 44px; }
+  .nav-brand {
+    display: inline-flex; align-items: center; gap: 7px;
+    font-weight: 700; font-size: 0.92rem; letter-spacing: -0.01em; color: #fff; margin-right: 8px; white-space: nowrap;
+  }
+  .nav-brand svg { width: 17px; height: 17px; color: #60a5fa; flex-shrink: 0; }
+  .nav-links { display: flex; flex-wrap: wrap; gap: 2px; }
+  .nav-links a {
+    display: inline-flex; align-items: center; gap: 6px;
+    color: rgba(255,255,255,0.76);
+    text-decoration: none;
+    font-size: 0.83rem;
+    font-weight: 550;
+    padding: 11px 12px;
+    border-bottom: 2px solid transparent;
+    transition: color 0.15s, border-color 0.15s, background 0.15s;
+    white-space: nowrap;
+  }
+  .nav-links a:hover { color: #fff; background: rgba(255,255,255,0.06); }
+  .nav-links a.active { color: #fff; border-bottom-color: #60a5fa; background: rgba(255,255,255,0.07); }
+  .nav-tag {
+    font-size: 0.69rem; font-weight: 600; padding: 1px 5px; border-radius: 4px;
+    background: rgba(255,255,255,0.12); color: rgba(255,255,255,0.82); font-variant-numeric: tabular-nums;
+  }
+  .nav-links a.active .nav-tag { background: rgba(96,165,250,0.24); color: #dbeafe; }
+  header { background: linear-gradient(120deg, #0d2b45 0%, #174b68 100%); color: #fff; padding: 13px 20px; box-shadow: var(--shadow); }
+  .header-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; max-width: 1520px; margin: 0 auto; }
+  header h1 { margin: 0; font-size: 1.18rem; font-weight: 650; letter-spacing: -0.01em; }
+  .subtitle { margin-top: 2px; font-size: 0.81rem; color: rgba(255,255,255,0.82); }
+  .header-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .preload-select {
+    font: inherit; font-size: 0.81rem; padding: 6px 8px; border-radius: 9px;
+    border: 1px solid rgba(255,255,255,0.35); background: rgba(255,255,255,0.14); color: #fff; cursor: pointer;
+  }
+  .preload-select option { color: #1c2733; background: #fff; }
+  .hdr-btn {
+    display: inline-flex; align-items: center; gap: 6px;
+    background: rgba(255,255,255,0.95); color: #0d2b45; border: 1px solid rgba(255,255,255,0.65);
+    border-radius: 8px; padding: 6px 12px; font-size: 0.81rem; font-weight: 600; cursor: pointer;
+  }
+  .hdr-btn svg { width: 14px; height: 14px; flex-shrink: 0; }
+  .hdr-btn:hover:not(:disabled) { background: #e8f1fb; }
+  .hdr-btn:disabled { opacity: 0.68; cursor: wait; }
+  .hdr-btn.secondary { background: rgba(255,255,255,0.18); color: #fff; border-color: rgba(255,255,255,0.35); }
+  .hdr-btn.secondary:hover:not(:disabled) { background: rgba(255,255,255,0.28); }
+  .progress-bar-wrap {
+    display: none; max-width: 1520px; margin: 12px auto 0; padding: 10px 14px; border-radius: 10px;
+    background: #eef4fc; border: 1px solid #bfdbfe; color: #163a63; font-size: 0.82rem; flex-direction: column; gap: 6px;
+  }
+  .progress-bar-wrap.show { display: flex; }
+  .progress-top { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; }
+  .progress-track { width: 100%; height: 8px; border-radius: 999px; background: #dbeafe; overflow: hidden; }
+  .progress-fill { height: 100%; width: 0%; background: linear-gradient(90deg, #2563eb, #0ea5e9); border-radius: 999px; transition: width 0.25s; }
+  .banner {
+    display: none; max-width: 1520px; margin: 12px auto 0; padding: 9px 14px; border-radius: 10px;
+    font-size: 0.83rem; border: 1px solid var(--border); background: #eef4fc; color: #163a63;
+  }
+  .banner.show { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .banner.ok { background: #e9f7ee; border-color: #a9dfc0; color: #165a34; }
+  .banner.warn { background: #fff7e6; border-color: #ffd591; color: #7a4600; }
+  .banner.err { background: #fdecec; border-color: #f5b7b1; color: #7f1d1d; }
+  .banner-close { border: none; background: transparent; color: inherit; font-size: 1rem; cursor: pointer; padding: 0 4px; }
+  .container { max-width: 1520px; margin: 14px auto; padding: 0 16px 28px; display: flex; flex-direction: column; gap: 14px; }
+  .controls {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 12px 16px;
+    box-shadow: var(--shadow); display: flex; flex-direction: column; gap: 10px;
+  }
+  .ctrl-line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; justify-content: space-between; }
+  .ctrl-divider { height: 1px; background: var(--border); opacity: 0.75; }
+  /* Hierarchisches Parameter-Menü (Hauptthema + Unterpunkte + Cache-Status) */
+  .topic-tabs {
+    display: inline-flex; flex-wrap: wrap; align-items: center; gap: 3px; padding: 3px;
+    background: #eef2f7; border: 1px solid var(--border); border-radius: 9px;
+  }
+  .topic-tab {
+    display: inline-flex; align-items: center; gap: 6px; padding: 5px 11px; border-radius: 6px;
+    border: 1px solid transparent; background: transparent; color: var(--muted); font-size: 0.82rem; font-weight: 550;
+    transition: background 0.14s, color 0.14s, border-color 0.14s, box-shadow 0.14s;
+  }
+  .topic-tab:hover:not(:disabled) { background: rgba(255,255,255,0.72); color: var(--text); }
+  .topic-tab.open {
+    background: #ffffff; color: var(--text); font-weight: 650;
+    border-color: rgba(15, 30, 50, 0.09); box-shadow: 0 1px 2px rgba(15, 30, 50, 0.08);
+  }
+  .topic-tab.has-active-param.open { color: var(--accent); }
+  .topic-tab.has-active-param:not(.open) { color: var(--text); box-shadow: inset 0 -2px 0 var(--accent); }
+  .param-sub-bar {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px;
+    padding: 7px 10px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 9px;
+  }
+  .param-sub-list { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+  .param-sub-sep { width: 1px; height: 18px; background: var(--border); margin: 0 3px; flex-shrink: 0; }
+  .param-sub-btn {
+    display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border-radius: 7px;
+    border: 1px solid var(--border); background: #ffffff; color: var(--text); font-size: 0.81rem; font-weight: 500;
+  }
+  .param-sub-btn:hover:not(:disabled) { background: #f1f5f9; border-color: #c2cdd9; }
+  .param-sub-btn.active { background: var(--accent); color: #ffffff; border-color: var(--accent); font-weight: 600; }
+  .param-sub-btn.active:hover:not(:disabled) { background: #0353e9; }
+  .param-det-tag {
+    font-size: 0.67rem; font-weight: 600; letter-spacing: 0.01em; padding: 1px 5px; border-radius: 4px;
+    background: #eef2f7; color: #64748b;
+  }
+  .param-sub-btn.active .param-det-tag { background: rgba(255,255,255,0.22); color: #ffffff; }
+  .c-dot {
+    display: inline-block; width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0;
+    transition: background 0.15s, box-shadow 0.15s, opacity 0.15s;
+  }
+  .c-dot.full { background: #16a34a; }
+  .c-dot.partial { background: #eab308; }
+  .c-dot.none { background: #dc2626; opacity: 0.72; }
+  .c-dot.unknown { background: #94a3b8; opacity: 0.45; }
+  .param-sub-btn.active .c-dot { opacity: 1; box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.78); }
+  .param-sub-btn.active .c-dot.full { background: #4ade80; }
+  .param-sub-btn.active .c-dot.partial { background: #fde047; }
+  .param-sub-btn.active .c-dot.none { background: #fca5a5; }
+  .cache-legend {
+    display: inline-flex; align-items: center; gap: 10px; font-size: 0.72rem; color: var(--muted); white-space: nowrap;
+  }
+  .cache-legend-item { display: inline-flex; align-items: center; gap: 4px; }
+  .gust-fast-toggle {
+    display: none; align-items: center; gap: 6px; padding: 3px 9px; border-radius: 999px;
+    border: 1px solid var(--border); background: #f8fafc; color: var(--text);
+    font-size: 0.74rem; font-weight: 500; cursor: pointer; user-select: none; white-space: nowrap;
+  }
+  .gust-fast-toggle.show { display: inline-flex; }
+  .gust-fast-toggle input { margin: 0; accent-color: var(--accent); cursor: pointer; }
+  .gust-fast-toggle.active { border-color: #93c5fd; background: #eff6ff; color: #1d4ed8; }
+  html.dark-mode .gust-fast-toggle { background: #162235; border-color: #2c405c; color: #dbe7f5; }
+  html.dark-mode .gust-fast-toggle.active { background: #172b47; border-color: #3b82f6; color: #93c5fd; }
+  html.dark-mode .time-badge { background: #172b47; color: #eef5ff; border-color: #2d4d7a; }
+  .btn-group { display: inline-flex; flex-wrap: wrap; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; background: #fff; }
+  button {
+    font: inherit; cursor: pointer; border: 1px solid var(--border); background: #fff; color: var(--text);
+    border-radius: 8px; padding: 5px 10px; font-size: 0.82rem; transition: background 0.14s, color 0.14s;
+  }
+  button:hover:not(:disabled) { background: #f0f4f8; }
+  button:disabled { opacity: 0.42; cursor: not-allowed; }
+  .btn-group button { border: none; border-right: 1px solid var(--border); border-radius: 0; }
+  .btn-group button:last-child { border-right: none; }
+  button.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+  button.active:hover:not(:disabled) { background: #0353e9; }
+  .prob-bar {
+    display: none; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 10px;
+    background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; font-size: 0.81rem;
+  }
+  .prob-bar.show { display: flex; }
+  .preset-btn { padding: 3px 8px; font-size: 0.78rem; border-radius: 999px; }
+  .preset-btn.active { background: #7c3aed; color: #fff; border-color: #7c3aed; }
+  .prob-bar input[type="number"], .prob-bar select {
+    font: inherit; font-size: 0.8rem; padding: 3px 6px; border: 1px solid var(--border); border-radius: 6px; background: #fff;
+  }
+  .prob-bar input[type="number"] { width: 70px; font-variant-numeric: tabular-nums; }
+  .slider-wrap { flex: 1 1 420px; display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .slider-wrap button, .slider-wrap .btn-group { flex-shrink: 0; white-space: nowrap; }
+  .slider-wrap input[type="range"] { flex: 1 1 140px; min-width: 90px; accent-color: var(--accent); cursor: pointer; }
+  .time-badge {
+    font-variant-numeric: tabular-nums; font-weight: 600; font-size: 0.85rem; background: var(--accent-soft);
+    color: #0b41a1; border: 1px solid rgba(15, 98, 254, 0.18); padding: 5px 11px; border-radius: 8px; min-width: 205px;
+    white-space: nowrap; flex-shrink: 0; text-align: center;
+  }
+  .cache-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 5px; vertical-align: middle; }
+  .layer-menu-wrap { position: relative; flex-shrink: 0; }
+  .layer-menu-btn {
+    display: inline-flex; align-items: center; gap: 6px; padding: 5px 11px; font-size: 0.82rem; font-weight: 550; white-space: nowrap;
+  }
+  .layer-menu-btn svg { width: 14px; height: 14px; flex-shrink: 0; }
+  .layer-menu-btn .chev { width: 12px; height: 12px; transition: transform 0.15s; opacity: 0.75; }
+  .layer-menu-wrap.open .layer-menu-btn .chev { transform: rotate(180deg); }
+  .layer-count-pill {
+    font-size: 0.71rem; font-weight: 650; padding: 1px 6px; border-radius: 999px;
+    background: var(--accent-soft); color: #0b41a1; font-variant-numeric: tabular-nums;
+  }
+  .layer-popover {
+    display: none; position: absolute; right: 0; top: calc(100% + 6px); z-index: 80; width: 260px;
+    background: var(--panel); border: 1px solid var(--border); border-radius: 11px; padding: 10px 12px;
+    box-shadow: 0 12px 32px rgba(15, 23, 42, 0.18); flex-direction: column; gap: 10px;
+  }
+  .layer-menu-wrap.open .layer-popover { display: flex; }
+  .layer-pop-section { display: flex; flex-direction: column; gap: 5px; }
+  .layer-pop-title {
+    font-size: 0.7rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em;
+    color: var(--muted); padding-bottom: 2px; border-bottom: 1px solid var(--border);
+  }
+  .layer-pop-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 10px; font-size: 0.81rem; }
+  .layer-pop-grid label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; user-select: none; font-size: 0.81rem; }
+  .opacity-wrap {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    color: var(--muted); font-size: 0.79rem; padding-top: 6px; border-top: 1px solid var(--border);
+  }
+  .opacity-wrap input[type="range"] { flex: 1; accent-color: var(--accent); cursor: pointer; }
+  .opacity-wrap #opacityVal { font-variant-numeric: tabular-nums; font-weight: 600; color: var(--text); min-width: 34px; text-align: right; }
+  .main-grid { display: grid; grid-template-columns: minmax(0, 1.48fr) minmax(350px, 1fr); gap: 14px; align-items: start; }
+  @media (max-width: 1080px) { .main-grid { grid-template-columns: 1fr; } }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; box-shadow: var(--shadow); overflow: hidden; display: flex; flex-direction: column; }
+  .map-stage-wrap { padding: 12px; display: flex; justify-content: center; background: #dbe8f3; }
+  .map-stage {
+    position: relative; width: 100%; max-width: 780px; aspect-ratio: 1.072; border-radius: 8px; overflow: hidden;
+    border: 1px solid #9ab0c7; background: #cce2f2; box-shadow: 0 2px 10px rgba(15, 30, 50, 0.14);
+    cursor: crosshair; touch-action: none;
+  }
+  .map-stage.zoomed { cursor: grab; }
+  .map-stage.dragging { cursor: grabbing; }
+  .map-raster-wrap { position: absolute; inset: 0; transform-origin: 0 0; will-change: transform; z-index: 1; }
+  .map-zoomed-wrap { position: absolute; inset: 0; z-index: 3; pointer-events: none; display: none; }
+  .map-zoomed-wrap.show { display: block; }
+  .map-raster-wrap img, .map-zoomed-wrap img { position: absolute; inset: 0; width: 100%; height: 100%; display: block; user-select: none; pointer-events: none; }
+  #reliefImg, #zoomReliefImg { z-index: 1; }
+  #overlayImg, #zoomOverlayImg { z-index: 2; opacity: 0.82; transition: opacity 0.12s, filter 0.15s; }
+  .map-stage.is-loading #overlayImg { filter: saturate(0.45) opacity(0.55); }
+  #contoursImg, #zoomContoursImg { z-index: 3; pointer-events: none; }
+  #vectorOverlay { position: absolute; inset: 0; width: 100%; height: 100%; display: block; z-index: 4; pointer-events: none; user-select: none; }
+  .map-zoom-controls {
+    position: absolute; top: 10px; left: 10px; z-index: 6; display: flex; flex-direction: column; gap: 4px;
+    background: rgba(255,255,255,0.92); border: 1px solid rgba(15,23,42,0.18); border-radius: 9px; padding: 4px;
+    box-shadow: 0 2px 8px rgba(15, 30, 50, 0.14);
+  }
+  .map-zoom-controls button { width: 30px; height: 28px; padding: 0; font-size: 0.95rem; font-weight: 700; border-radius: 6px; display: flex; align-items: center; justify-content: center; border: 1px solid #cbd5e1; background: #fff; color: #0f172a; }
+  .map-zoom-controls button:hover:not(:disabled) { background: #e8f0fe; border-color: #93c5fd; }
+  .zoom-level { font-size: 0.7rem; font-weight: 700; color: #334155; text-align: center; font-variant-numeric: tabular-nums; padding: 1px 0; }
+  .map-zoom-hint { position: absolute; bottom: 8px; left: 8px; z-index: 5; background: rgba(255,255,255,0.84); border: 1px solid rgba(15,23,42,0.12); border-radius: 6px; padding: 2px 7px; font-size: 0.7rem; color: #334155; pointer-events: none; }
+  .map-expand-btn {
+    position: absolute; top: 10px; right: 10px; z-index: 8; background: rgba(255,255,255,0.94); color: #0f172a;
+    border: 1px solid rgba(15,23,42,0.22); border-radius: 8px; padding: 5px 10px; font-size: 0.78rem; font-weight: 650;
+    box-shadow: 0 2px 8px rgba(15,30,50,0.14);
+  }
+  .map-expand-btn:hover { background: #e8f0fe; border-color: #93c5fd; }
+  .expanded-point-pill {
+    display: none; position: absolute; right: 10px; bottom: 10px; z-index: 8; max-width: min(380px, 64%);
+    background: rgba(255,255,255,0.94); border: 1px solid rgba(15,23,42,0.18); border-radius: 9px;
+    padding: 6px 10px; font-size: 0.76rem; color: #0f172a; box-shadow: 0 2px 10px rgba(15,30,50,0.16);
+    align-items: center; gap: 8px; flex-wrap: wrap;
+  }
+  body.map-expanded .expanded-point-pill.has-data { display: inline-flex; }
+  body.map-expanded .top-nav, body.map-expanded header, body.map-expanded .hint { display: none; }
+  body.map-expanded .container { max-width: 100%; margin: 0; padding: 8px 12px 18px; gap: 8px; }
+  body.map-expanded .controls { padding: 8px 12px; gap: 6px; position: sticky; top: 0; z-index: 30; border-radius: 10px; }
+  body.map-expanded .main-grid { grid-template-columns: 1fr; }
+  body.map-expanded .map-stage-wrap { padding: 8px; }
+  body.map-expanded .map-stage { max-width: min(1380px, 100%); }
+  body.map-expanded .map-expand-btn { background: #0f172a; color: #fff; border-color: #0f172a; }
+  body.map-expanded .map-expand-btn:hover { background: #1e293b; }
+  .map-loading {
+    position: absolute; top: 10px; left: 50%; transform: translateX(-50%); z-index: 5; display: none;
+    background: rgba(9, 30, 50, 0.88); color: #fff; padding: 6px 14px; border-radius: 999px;
+    font-size: 0.8rem; font-weight: 600; box-shadow: 0 2px 8px rgba(0,0,0,0.22); white-space: nowrap;
+  }
+  .map-loading.show { display: inline-flex; align-items: center; gap: 7px; }
+  .city-label { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; fill: #0f172a; font-weight: 650; paint-order: stroke; stroke: rgba(255,255,255,0.92); stroke-linejoin: round; }
+  .radar-swatch { width: 11px; height: 11px; border-radius: 3px; border: 1px solid rgba(15,23,42,0.28); display: inline-block; }
+  .ground-chip {
+    display: none; align-items: center; gap: 5px; font-size: 0.72rem; font-weight: 600;
+    color: #1e3a5f; background: #fff; border: 1px solid #cbd5e1; border-radius: 6px; padding: 2px 7px;
+  }
+  .ground-chip.show { display: inline-flex; }
+  .legend-box { padding: 10px 16px 12px; border-top: 1px solid var(--border); background: #fafbfd; }
+  .legend-title { font-size: 0.82rem; font-weight: 650; color: var(--text); margin-bottom: 6px; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; }
+  .legend-right { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .legend-bar { height: 15px; border-radius: 6px; border: 1px solid rgba(15,23,42,0.22); background: linear-gradient(90deg, #ccc, #eee); overflow: hidden; display: flex; }
+  .legend-bin { flex: 1 1 0; height: 100%; border-right: 1px solid rgba(15,23,42,0.14); }
+  .legend-bin.neutral { box-shadow: inset 0 0 0 1px rgba(15,23,42,0.2); }
+  .legend-bin:last-child { border-right: none; }
+  .legend-ticks { display: flex; justify-content: space-between; font-size: 0.71rem; color: var(--muted); margin-top: 3px; font-variant-numeric: tabular-nums; gap: 2px; }
+  .legend-ticks span { white-space: nowrap; }
+  .legend-ticks-exact { position: relative; height: 22px; margin-top: 2px; font-size: 0.7rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .legend-tick { position: absolute; top: 0; transform: translateX(-50%); white-space: nowrap; line-height: 1.1; padding-top: 6px; }
+  .legend-tick::before { content: ""; position: absolute; top: 0; left: 50%; width: 1px; height: 4px; background: rgba(15,23,42,0.36); transform: translateX(-50%); }
+  .legend-tick.edge-start { transform: none; }
+  .legend-tick.edge-start::before { left: 0; transform: none; }
+  .legend-tick.edge-end { transform: translateX(-100%); }
+  .legend-tick.edge-end::before { left: auto; right: 0; transform: none; }
+  .quick-step-group button { padding: 3px 7px; font-size: 0.74rem; font-weight: 600; }
+  .prec-toggle-btn.active { background: #0f4c81; color: #fff; border-color: #0f4c81; }
+  .scale-panel { display: none; margin-top: 10px; padding: 9px 10px; background: #f1f5f9; border: 1px solid #cbd5e1; border-radius: 8px; flex-wrap: wrap; align-items: center; gap: 8px 10px; font-size: 0.78rem; }
+  .scale-panel.show { display: flex; }
+  .scale-panel label { display: inline-flex; align-items: center; gap: 4px; }
+  .scale-panel input[type="number"], .scale-panel select { font: inherit; font-size: 0.78rem; padding: 3px 6px; border: 1px solid #cbd5e1; border-radius: 6px; background: #fff; }
+  .scale-panel input[type="number"] { width: 66px; font-variant-numeric: tabular-nums; }
+  .custom-badge { font-size: 0.7rem; background: #ede9fe; color: #5b21b6; border: 1px solid #c4b5fd; border-radius: 999px; padding: 1px 6px; font-weight: 600; }
+  .cache-footer-row { margin-top: 8px; padding-top: 7px; border-top: 1px solid #e5eaf0; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; font-size: 0.74rem; color: var(--muted); }
+  .detail-header { padding: 12px 16px; border-bottom: 1px solid var(--border); background: #fafbfd; }
+  .detail-header h2 { margin: 0; font-size: 1rem; font-weight: 650; }
+  .detail-meta { margin-top: 3px; font-size: 0.8rem; color: var(--muted); }
+  .detail-body { padding: 12px 16px; display: flex; flex-direction: column; gap: 12px; }
+  .kpi-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+  .kpi { border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; background: #fbfcfe; }
+  .kpi .lbl { font-size: 0.72rem; color: var(--muted); }
+  .kpi .val { font-size: 1.02rem; font-weight: 700; margin-top: 2px; font-variant-numeric: tabular-nums; }
+  .chart-box { border: 1px solid var(--border); border-radius: 8px; padding: 8px 8px 4px; background: #fff; }
+  .chart-title { font-size: 0.77rem; font-weight: 600; color: var(--muted); margin: 0 0 4px 4px; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 6px; }
+  .chart-title-tools { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .chart-tool-btn { padding: 2px 7px; font-size: 0.71rem; font-weight: 600; border-radius: 6px; line-height: 1.3; }
+  .chart-tool-btn.active { background: #7c3aed; color: #fff; border-color: #7c3aed; }
+  .chart-tool-btn.active:hover:not(:disabled) { background: #6d28d9; }
+  .chart-box svg { width: 100%; height: 155px; display: block; }
+  .eps-member-line { transition: stroke 0.12s, stroke-opacity 0.12s, stroke-width 0.12s; }
+  .eps-member-line:hover { stroke: #f59e0b !important; stroke-opacity: 1 !important; stroke-width: 2.3 !important; }
+  .chart-modal-backdrop {
+    display: none; position: fixed; inset: 0; z-index: 9500;
+    background: rgba(15, 23, 42, 0.68); backdrop-filter: blur(4px);
+    align-items: center; justify-content: center; padding: 18px;
+  }
+  .chart-modal-backdrop.open { display: flex; }
+  .chart-modal {
+    width: min(1140px, 96vw); max-height: 92vh; background: var(--panel); color: var(--text);
+    border: 1px solid var(--border); border-radius: 14px; box-shadow: 0 24px 64px rgba(15, 23, 42, 0.38);
+    overflow: hidden; display: flex; flex-direction: column;
+  }
+  .chart-modal-head {
+    padding: 13px 18px; border-bottom: 1px solid var(--border); background: #fafbfd;
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
+  }
+  .chart-modal-head h3 { margin: 0; font-size: 1rem; font-weight: 650; }
+  .chart-modal-sub { font-size: 0.78rem; color: var(--muted); margin-top: 2px; }
+  .chart-modal-actions { display: inline-flex; align-items: center; gap: 8px; }
+  .chart-modal-close { width: 30px; height: 30px; padding: 0; border-radius: 8px; font-size: 0.95rem; display: inline-flex; align-items: center; justify-content: center; }
+  .chart-modal-body { padding: 16px 20px 18px; overflow: auto; }
+  .chart-modal-body svg { width: 100%; height: auto; max-height: 70vh; display: block; }
+  .chart-modal-legend { margin-top: 8px; font-size: 0.78rem; color: var(--muted); display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; }
+  .placeholder { color: var(--muted); font-size: 0.86rem; padding: 18px 8px; text-align: center; }
+  .hint { font-size: 0.76rem; color: var(--muted); text-align: right; }
+  .eps-missing-box { border: 1px dashed #cbd5e1; border-radius: 8px; padding: 12px; text-align: center; font-size: 0.82rem; color: var(--muted); background: #f8fafc; }
+  .small-btn { padding: 3px 8px; font-size: 0.76rem; }
+  .stop-btn { background: #fee2e2; color: #991b1b; border-color: #fca5a5; font-weight: 600; }
+</style>
+</head>
+<body>
+<nav class="top-nav" aria-label="Hauptmenü">
+  <div class="top-nav-inner">
+    <div class="nav-brand">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></svg>
+      Wetter-Prognose
+    </div>
+    <div class="nav-links">
+      <a href="/mosmix">MOSMIX Sichtweiten <span class="nav-tag">72h</span></a>
+      <a href="/icon-d2">ICON-D2 Deutschland <span class="nav-tag">48h</span></a>
+      <a href="/icon-eu" class="active">ICON-EU Europa <span class="nav-tag">120h</span></a>
+      <a href="/aifs">AIFS Europa <span class="nav-tag">180h</span></a>
+    </div>
+  </div>
+</nav>
+
+<header>
+  <div class="header-row">
+    <div>
+      <h1>ICON-EU Europa – 5-Tage-Prognose (Hauptlauf 3h &amp; 40 EPS-Member 6h)</h1>
+      <div class="subtitle" id="metaLine">Lade Metadaten…</div>
+    </div>
+    <div class="header-actions">
+      <select id="runSelect" class="preload-select" aria-label="Modelllauf auswählen" title="Modelllauf auswählen (Vergleich mit früheren Läufen)"></select>
+      <select id="preloadScope" class="preload-select" aria-label="Vorlade-Umfang">
+        <option value="all_det">Alle Hauptläufe (3h + Böen 1h, 0–120h)</option>
+        <option value="param_eps_48h">Akt. Parameter EPS 6h (0–48h, sehr schnell)</option>
+        <option value="param_eps_72h">Akt. Parameter EPS 6h (0–72h, schnell)</option>
+        <option value="param_eps_12h">Akt. Parameter EPS 12h (0–120h, 10 Schritte)</option>
+        <option value="param_eps">Akt. Parameter EPS 6h (0–120h, komplett)</option>
+        <option value="all_eps_12h">Alle + EPS 12h (ohne Böen-/Sonne-EPS)</option>
+        <option value="all_eps_6h">Alle + EPS 6h (ohne Böen-/Sonne-EPS)</option>
+        <option value="aicon_param">AICON: Akt. Parameter (3h, bis 180h)</option>
+        <option value="aicon_surface">AICON: Basis (T2M, NS, Wind, Druck)</option>
+      </select>
+      <button id="btnStartPreload" class="hdr-btn secondary">Vorladen</button>
+      <button id="btnRefreshRun" class="hdr-btn" title="Prüfen, ob beim DWD ein neuer ICON-EU-Lauf vorliegt">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
+        Lauf prüfen
+      </button>
+    </div>
+  </div>
+</header>
+
+<div id="progressWrap" class="progress-bar-wrap" role="status">
+  <div class="progress-top">
+    <span id="progressText">Vorladen läuft…</span>
+    <span style="display:inline-flex;align-items:center;gap:10px;">
+      <span id="progressStats" style="font-variant-numeric:tabular-nums;font-weight:600;">0/0</span>
+      <button id="btnCancelPreload" class="small-btn stop-btn">Stopp</button>
+    </span>
+  </div>
+  <div class="progress-track"><div id="progressFill" class="progress-fill"></div></div>
+</div>
+
+<div id="banner" class="banner" role="status">
+  <span id="bannerText"></span>
+  <button id="bannerClose" class="banner-close" aria-label="Schließen">×</button>
+</div>
+
+<div class="container">
+  <section class="controls">
+    <div class="ctrl-line">
+      <div class="topic-tabs" id="topicTabs" role="tablist" aria-label="Parameter-Hauptthemen"></div>
+
+      <div class="btn-group" id="modeButtons" role="group" aria-label="Darstellungsmodus">
+        <button data-mode="det" class="active">Hauptlauf (3h)</button>
+        <button data-mode="aicon" title="DWD AICON KI-Hauptlauf (~13 km, 3h; bei 00Z/12Z bis +180h)">AICON (3h)</button>
+        <button data-mode="eps_mean">EPS Mittel (6h)</button>
+        <button data-mode="eps_p50">Median (P50)</button>
+        <button data-mode="eps_p10">P10</button>
+        <button data-mode="eps_p90">P90</button>
+        <button data-mode="eps_spread">Spread</button>
+        <button data-mode="eps_prob">Wahrsch. (%)</button>
+      </div>
+      <button type="button" id="btnCompareToggle" class="compare-toggle-btn" title="Aktuellen Lauf mit vorherigen Läufen vergleichen (bis zu 4 Läufe, Karte &amp; Standort-Linienplot)">⇄ Lauf-Vergleich</button>
+      <button type="button" id="btnMeanToggle" class="compare-toggle-btn" title="Laufübergreifendes Mittel über aktuellen Lauf und vorherige Läufe (z. B. 12Z + 06Z + 00Z)">⌀ Lauf-Mittel</button>
+      <button type="button" id="btnRegionToggle" class="compare-toggle-btn" title="Gebietsmittelung über Bundesland, Region, Landkreis oder Ausschnitt">🗺️ Gebietsmittel</button>
+    </div>
+
+    <div class="param-sub-bar" aria-label="Parameter-Unterpunkte">
+      <div class="param-sub-list" id="paramButtons" role="group" aria-label="Parameter"></div>
+      <label class="gust-fast-toggle" id="gustFastWrap" title="Ensemble-Schnellmodus für 6h-Windböen: lädt nur jede 2. Stunde (3 statt 6 Dateien/Member → 2× schneller). Bereits exakt geladene Schritte bleiben exakt.">
+        <input type="checkbox" id="cbGustFast" />
+        <span>2h-Schnellmodus (2×)</span>
+      </label>
+      <div class="cache-legend" title="Cache-Status für den aktuell gewählten Modus">
+        <span class="cache-legend-item"><span class="c-dot full"></span>Im Cache</span>
+        <span class="cache-legend-item"><span class="c-dot partial"></span>Teilweise</span>
+        <span class="cache-legend-item"><span class="c-dot none"></span>Nicht geladen</span>
+      </div>
+    </div>
+
+    <div id="compareBar" class="compare-bar" role="region" aria-label="Lauf-Vergleich">
+      <span class="compare-bar-title" id="compareBaseLabel">Lauf-Vergleich:</span>
+      <div id="compareRunList" class="compare-run-list"></div>
+      <div class="compare-bar-actions">
+        <div class="compare-seg" id="compareMapMode" role="group" aria-label="Karten-Modus">
+          <button type="button" data-cmap="diff" class="active" title="Differenzkarte (Aktuell minus gewählter Vergleichslauf)">Karte: Δ Diff</button>
+          <button type="button" data-cmap="mean" title="Laufübergreifendes Mittel über den aktuellen Lauf und alle gewählten Läufe (Hauptlauf oder Ensemble-Mittel)">⌀ Lauf-Mittel</button>
+          <button type="button" data-cmap="normal" title="Normale Karte anzeigen (Laufvergleich bleibt rechts im Linienplot aktiv)">Normal</button>
+        </div>
+        <button type="button" id="btnOpenMultiDiff" class="small-btn" title="Alle gewählten Lauf-Differenzkarten nebeneinander im Großformat anzeigen">⛶ Multi-Diff Großformat</button>
+      </div>
+    </div>
+
+    <div id="probBar" class="prob-bar">
+      <span style="font-weight:600;">Schwelle:</span>
+      <span id="presetButtons" style="display:inline-flex;flex-wrap:wrap;gap:5px;"></span>
+      <span style="margin-left:auto;display:inline-flex;align-items:center;gap:5px;">
+        Eigene:
+        <select id="probOp"><option value="ge">≥</option><option value="le">≤</option></select>
+        <input id="probThreshold" type="number" step="0.5" value="0" />
+        <span id="probUnit">°C</span>
+        <button id="btnApplyThreshold" class="small-btn">Anwenden</button>
+      </span>
+    </div>
+
+    <div class="ctrl-divider"></div>
+
+    <div class="ctrl-line">
+      <div class="slider-wrap">
+        <button id="btnPrev" title="Vorheriger Schritt (←)">◀</button>
+        <button id="btnPlay" title="Animation starten/pausieren">▶ Play</button>
+        <button id="btnNext" title="Nächster Schritt (→)">▶</button>
+        <input id="timeSlider" type="range" min="0" max="120" step="3" value="24" />
+        <span class="time-badge" id="timeLabel">—</span>
+      </div>
+
+      <div class="layer-menu-wrap" id="layerMenuWrap">
+        <button type="button" id="btnLayerMenu" class="layer-menu-btn" aria-expanded="false" aria-controls="layerPopover">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>
+          <span>Karten-Ebenen</span>
+          <span class="layer-count-pill" id="layerCountPill">4</span>
+          <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+        </button>
+        <div class="layer-popover" id="layerPopover" role="region" aria-label="Karten-Ebenen">
+          <div class="layer-pop-section">
+            <div class="layer-pop-title">Karten-Ebenen</div>
+            <div class="layer-pop-grid">
+              <label><input type="checkbox" id="cbRelief" checked /> Höhenkarte</label>
+              <label><input type="checkbox" id="cbContours" checked /> Isolinien</label>
+              <label><input type="checkbox" id="cbBorders" checked /> Ländergrenzen</label>
+              <label><input type="checkbox" id="cbCities" checked /> Städte</label>
+              <label title="Burg, Ribnitz-Damgarten, Aichstetten, Mittweida, Rüdersdorf"><input type="checkbox" id="cbExtraCities" /> Zusätzliche Städte</label>
+            </div>
+          </div>
+          <div class="opacity-wrap">
+            <span>Overlay</span>
+            <input id="opacitySlider" type="range" min="20" max="100" value="82" />
+            <span id="opacityVal">82%</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="main-grid">
+    <div class="card">
+      <div class="map-stage-wrap">
+        <div class="map-stage" id="mapStage" title="Mausrad: Zoom · Ziehen: Verschieben · Klick: Punkt-Vorhersage">
+          <div class="map-raster-wrap" id="mapRasterWrap">
+            <img id="reliefImg" alt="Höhenkarte Europa" />
+            <img id="overlayImg" alt="Wetter-Overlay" />
+            <img id="contoursImg" alt="Isolinien" />
+          </div>
+          <div class="map-zoomed-wrap" id="zoomedLayerWrap">
+            <img id="zoomReliefImg" alt="" />
+            <img id="zoomOverlayImg" alt="" />
+            <img id="zoomContoursImg" alt="" />
+          </div>
+          <svg id="vectorOverlay" viewBox="0 0 1000 933" preserveAspectRatio="none">
+            <g id="bordersLayer"></g>
+            <g id="regionHighlightLayer"></g>
+            <g id="citiesLayer"></g>
+            <g id="pinLayer"></g>
+          </svg>
+          <div class="map-zoom-controls" aria-label="Karten-Zoom">
+            <button id="btnZoomIn" type="button" title="Hineinzoomen">＋</button>
+            <div id="zoomLevelLabel" class="zoom-level">1,0×</div>
+            <button id="btnZoomOut" type="button" title="Herauszoomen" disabled>−</button>
+            <button id="btnZoomReset" type="button" title="Ansicht zurücksetzen (1×)" disabled>↺</button>
+          </div>
+          <button id="btnExpandMap" class="map-expand-btn" type="button" title="Karten-Großansicht umschalten (Taste F / Esc)">⛶ Großansicht</button>
+          <div id="expandedPointPill" class="expanded-point-pill"></div>
+          <div class="map-zoom-hint" id="mapZoomHint">Mausrad: Zoom · Klick: Punkt-Analyse</div>
+          <div id="mapLoading" class="map-loading">⏳ Lade Daten vom DWD…</div>
+        </div>
+      </div>
+
+      <div class="legend-box">
+        <div class="legend-title">
+          <span style="display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;">
+            <span id="legendTitle">—</span>
+            <span id="groundChip" class="ground-chip"><span id="groundChipSwatch" class="radar-swatch"></span><span id="groundChipLabel">≤ Boden (Schnee)</span></span>
+            <span id="customScaleBadge" class="custom-badge" style="display:none;">angepasst</span>
+          </span>
+          <span class="legend-right">
+            <span id="tempStepWrap" class="btn-group quick-step-group" style="display:none;">
+              <button type="button" data-tstep="2" class="active">2 °C</button>
+              <button type="button" data-tstep="1">1 °C</button>
+              <button type="button" data-tstep="0">Glatt</button>
+            </span>
+            <button id="btnPrecMeteo" type="button" class="small-btn prec-toggle-btn" style="display:none;">Stufen-Skala</button>
+            <button id="btnToggleScale" class="small-btn">Skala anpassen</button>
+          </span>
+        </div>
+        <div class="legend-bar" id="legendBar"></div>
+        <div class="legend-ticks" id="legendTicks"></div>
+
+        <div id="scalePanel" class="scale-panel">
+          <label>Min: <input id="scaleMin" type="number" step="any" placeholder="Auto" /></label>
+          <label>Max: <input id="scaleMax" type="number" step="any" placeholder="Auto" /></label>
+          <label>Ausblenden &lt;: <input id="scaleCutoff" type="number" step="any" placeholder="Standard" /></label>
+          <label>Farbschema:
+            <select id="scalePalette">
+              <option value="default">Standard</option>
+              <option value="prec_meteo">Niederschlag (Stufen: Blau–Grün–Gelb–Rot–Violett)</option>
+              <option value="cold_warm">Kalt → Warm</option>
+              <option value="blue_purple">Blau → Violett</option>
+              <option value="viridis">Viridis</option>
+              <option value="inferno">Inferno</option>
+              <option value="div_snow">Divergierend (Rot / Weiß / Blau)</option>
+            </select>
+          </label>
+          <button id="btnApplyScale" class="small-btn active">Anwenden</button>
+          <button id="btnResetScale" class="small-btn">↺ Standard</button>
+        </div>
+
+        <div class="cache-footer-row">
+          <span id="cacheStatus">—</span>
+          <span style="display:inline-flex;align-items:center;gap:8px;">
+            <span id="cacheSizeText">Cache gesamt: — / 4760 MB (&lt; 5 GB)</span>
+            <button id="btnClearOld" class="small-btn">Alte EU-Läufe leeren</button>
+          </span>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="detail-header">
+        <h2 id="detailName">Punkt auf der Karte anklicken</h2>
+        <div class="detail-meta" id="detailMeta">Hauptlauf (3h) &amp; 40-Member-Ensemble (6h)</div>
+      </div>
+      <div class="detail-body" id="detailBody">
+        <div class="placeholder">Klicke irgendwo auf die Europakarte, um für diesen Ort Modellhöhe, Hauptlauf, alle 40 Ensemble-Mitglieder und den 5-Tage-Verlauf zu sehen.</div>
+      </div>
+    </div>
+  </section>
+
+  <div class="hint">Quelle: Deutscher Wetterdienst (opendata.dwd.de, ICON-EU &amp; ICON-EU-EPS) · Grenzen: Natural Earth 50m &amp; deutschlandGeoJSON</div>
+</div>
+
+<div id="chartModalBackdrop" class="chart-modal-backdrop" aria-hidden="true">
+  <div class="chart-modal" role="dialog" aria-modal="true" aria-labelledby="chartModalTitle">
+    <div class="chart-modal-head">
+      <div>
+        <h3 id="chartModalTitle">—</h3>
+        <div id="chartModalSub" class="chart-modal-sub"></div>
+      </div>
+      <div class="chart-modal-actions">
+        <span id="modalCompareSeg" class="compare-seg" style="display:none;" role="group" aria-label="Laufvergleich Darstellung">
+          <button type="button" data-modal-rc="abs" class="active">Läufe (Absolut)</button>
+          <button type="button" data-modal-rc="diff">Differenz (Δ)</button>
+        </span>
+        <button type="button" id="btnModalAicon" class="chart-tool-btn" style="display:none;" title="DWD AICON als zweiten Hauptlauf im Diagramm ein-/ausblenden">+ AICON</button>
+        <button type="button" id="btnModalMembers" class="chart-tool-btn" style="display:none;">Einzelläufe</button>
+        <button type="button" id="btnCloseChartModal" class="chart-modal-close" title="Schließen (Esc)">✕</button>
+      </div>
+    </div>
+    <div id="chartModalBody" class="chart-modal-body"></div>
+  </div>
+</div>
+
+<script src="/api/portal/run-compare.js"></script>
+<script src="/api/portal/region-stats.js"></script>
+<script>
+(() => {
+  const LS_SCALES_KEY = "iconeu_scale_overrides_v1";
+  const LS_TEMP_STEP_KEY = "iconeu_temp_step_v1";
+  const LS_PREC_METEO_KEY = "iconeu_prec_meteo_v1";
+  const SS_VIEW_KEY = "portal_view_iconeu_v1";
+  let savedScales = {};
+  try { savedScales = JSON.parse(localStorage.getItem(LS_SCALES_KEY) || "{}") || {}; } catch (_e) {}
+  let savedTempStep = 2;
+  try {
+    const raw = localStorage.getItem(LS_TEMP_STEP_KEY);
+    if (raw !== null && [0, 1, 2].includes(Number(raw))) savedTempStep = Number(raw);
+  } catch (_e) {}
+  let savedPrecMeteo = true;
+  try {
+    const rawPm = localStorage.getItem(LS_PREC_METEO_KEY);
+    if (rawPm === "0" || rawPm === "false") savedPrecMeteo = false;
+  } catch (_e) {}
+  let savedView = null;
+  try {
+    const rawView = sessionStorage.getItem(SS_VIEW_KEY);
+    if (rawView) savedView = JSON.parse(rawView);
+  } catch (_e) { savedView = null; }
+
+  const PARAM_TOPICS = [
+    {
+      id: "temp",
+      label: "Temperatur",
+      params: [
+        { id: "t2m", label: "Temperatur (2 m)", title: "2-m-Lufttemperatur (Hauptlauf 3h & 40 EPS-Member 6h)" },
+        { id: "tmax24h", label: "Höchsttemp. 24h", detOnly: true, title: "Echte 24h-Höchsttemperatur aus Modell-Zeitschrittmaxima TMAX_2M (nur Hauptlauf)" },
+        { id: "tmin24h", label: "Tiefsttemp. 24h", detOnly: true, title: "Echte 24h-Tiefsttemperatur aus Modell-Zeitschrittminima TMIN_2M (nur Hauptlauf)" },
+        { id: "hzerocl", label: "0-°C-Grenze", detOnly: true, title: "Höhe der 0-°C-Isotherme über NN (nur Hauptlauf)" },
+      ],
+    },
+    {
+      id: "precip",
+      label: "Niederschlag",
+      params: [
+        { id: "tot_prec", label: "Akk.", title: "Akkumulierter Gesamtniederschlag ab Laufbeginn (Hauptlauf 3h & 40 EPS-Member 6h)" },
+        { id: "prec3h", label: "3h", detOnly: true, title: "3-Stunden-Niederschlag (nur Hauptlauf)" },
+        { id: "prec6h", label: "6h", title: "6-Stunden-Niederschlag (Hauptlauf 3h & 40 EPS-Member 6h)" },
+        { id: "prec12h", label: "12h", title: "12-Stunden-Niederschlag (Hauptlauf 3h & 40 EPS-Member 6h)" },
+        { id: "prec24h", label: "24h", title: "24-Stunden-Niederschlag (frei auf allen Zeitschritten, Det & EPS)" },
+        { id: "prec48h", label: "48h", title: "48-Stunden-Niederschlag (Hauptlauf 3h & 40 EPS-Member 6h)" },
+      ],
+    },
+    {
+      id: "snow",
+      label: "Schnee",
+      params: [
+        { id: "h_snow", label: "Schneehöhe", detOnly: true, title: "Schneehöhe in cm (nur Hauptlauf)" },
+        { id: "snowlmt", label: "Schneefallgrenze", detOnly: true, title: "Höhe der Schneefallgrenze über NN (nur Hauptlauf)" },
+        { id: "snow_prec", label: "Schneefall Akk.", sepBefore: true, title: "Akkumulierter Schneefall (SNOW_GSP + SNOW_CON) in mm WÄ (Hauptlauf 3h & 40 EPS-Member 6h)" },
+        { id: "snow3h", label: "3h", detOnly: true, title: "3-Stunden-Schneefallmenge in mm WÄ (nur Hauptlauf)" },
+        { id: "snow6h", label: "6h", title: "6-Stunden-Schneefallmenge in mm WÄ (Hauptlauf 3h & 40 EPS-Member 6h)" },
+        { id: "snow12h", label: "12h", title: "12-Stunden-Schneefallmenge in mm WÄ (Hauptlauf 3h & 40 EPS-Member 6h)" },
+        { id: "snow24h", label: "24h", title: "24-Stunden-Schneefallmenge in mm WÄ (Hauptlauf 3h & 40 EPS-Member 6h)" },
+        { id: "snow48h", label: "48h", title: "48-Stunden-Schneefallmenge in mm WÄ (Hauptlauf 3h & 40 EPS-Member 6h)" },
+      ],
+    },
+    {
+      id: "wind",
+      label: "Wind",
+      params: [
+        { id: "gust6h", label: "Windböen 6h", title: "Maximale 10-m-Windböen der letzten 6 Stunden in km/h (Det, 40 EPS-Member & AICON)" },
+        { id: "gust24h", label: "Windböen 24h", title: "Maximale 10-m-Windböen der letzten 24 Stunden in km/h (abgeleitet aus 6h-Cache, Det, 40 EPS-Member & AICON)" },
+        { id: "wind10m", label: "Wind 10 m", aiconOnly: true, title: "Nativer 10-m-Mittelwind in km/h (nur AICON)" },
+      ],
+    },
+    {
+      id: "sky",
+      label: "Wolken, Sonne & Druck",
+      params: [
+        { id: "clct", label: "Bedeckungsgrad", title: "Gesamtbedeckungsgrad in % (Hauptlauf 3h & 40 EPS-Member 6h)" },
+        { id: "sun12h", label: "Sonne 12h", detOnly: true, title: "Sonnenscheindauer der letzten 12 Stunden aus direkter Solarstrahlung (nur Hauptlauf)" },
+        { id: "sun24h", label: "Sonne 24h", title: "Sonnenscheindauer der letzten 24 Stunden aus direkter Solarstrahlung (Hauptlauf 3h & 40 EPS-Member 6h)" },
+        { id: "pmsl", label: "Luftdruck (NN)", detOnly: true, title: "Luftdruck auf Meereshöhe (PMSL) in hPa mit 5-hPa-Isobaren (ICON-EU Hauptlauf & AICON)" },
+      ],
+    },
+  ];
+
+  const state = {
+    meta: null,
+    borders: null,
+    deStates: null,
+    openTopic: (savedView && typeof savedView.openTopic === "string") ? savedView.openTopic : "temp",
+    param: (savedView && typeof savedView.param === "string") ? savedView.param : "t2m",
+    mode: (savedView && typeof savedView.mode === "string") ? savedView.mode : "det",
+    hour: (savedView && Number.isFinite(Number(savedView.hour))) ? Math.max(0, Math.min(180, Number(savedView.hour))) : 24,
+    tempStep: savedTempStep,
+    precMeteo: savedPrecMeteo,
+    threshold: (savedView && Number.isFinite(Number(savedView.threshold))) ? Number(savedView.threshold) : 0.0,
+    op: (savedView && (savedView.op === "le" || savedView.op === "ge")) ? savedView.op : "le",
+    selectedPoint: (savedView && savedView.selectedPoint && Number.isFinite(Number(savedView.selectedPoint.lat)) && Number.isFinite(Number(savedView.selectedPoint.lon)))
+      ? { lat: Number(savedView.selectedPoint.lat), lon: Number(savedView.selectedPoint.lon) }
+      : { lat: 51.0504, lon: 13.7373 },
+    playing: false,
+    playTimer: null,
+    svgW: 1000,
+    svgH: 933,
+    layerReqId: 0,
+    contourReqId: 0,
+    zoomReqId: 0,
+    zoomRefreshTimer: null,
+    lastContourKey: "",
+    pointReqId: 0,
+    sliderTimer: null,
+    layerAbort: null,
+    contourAbort: null,
+    pointAbort: null,
+    zoomAbort: null,
+    loadingTimer: null,
+    scaleOverrides: savedScales,
+    pollTimer: null,
+    zoom: 1,
+    panX: 0,
+    panY: 0,
+    minZoom: 1,
+    maxZoom: 6,
+    pointerDown: false,
+    dragging: false,
+    dragMoved: false,
+    dragStartX: 0,
+    dragStartY: 0,
+    panStartX: 0,
+    panStartY: 0,
+    mapExpanded: false,
+    showMembers: Boolean(savedView && savedView.showMembers),
+    showAicon: localStorage.getItem("icon_eu_show_aicon") === "1",
+    gustFast: localStorage.getItem("icon_gust_fast_mode") === "1",
+    lastPointData: null,
+    modalChartKind: null,
+    compareActive: Boolean(savedView && savedView.compareActive),
+    compareRuns: (savedView && Array.isArray(savedView.compareRuns)) ? savedView.compareRuns.slice(0, 3) : [],
+    comparePrimaryRef: (savedView && typeof savedView.comparePrimaryRef === "string") ? savedView.comparePrimaryRef : "",
+    compareMapMode: (savedView && ["diff", "mean", "base"].includes(savedView.compareMapMode)) ? savedView.compareMapMode : "diff",
+    compareChartStyle: (savedView && (savedView.compareChartStyle === "diff" || savedView.compareChartStyle === "abs")) ? savedView.compareChartStyle : "abs",
+    lastCompareData: null,
+    compareAbort: null,
+    compareReqId: 0,
+  };
+
+  const banner = document.getElementById("banner");
+  const bannerText = document.getElementById("bannerText");
+  const progressWrap = document.getElementById("progressWrap");
+  const progressText = document.getElementById("progressText");
+  const progressStats = document.getElementById("progressStats");
+  const progressFill = document.getElementById("progressFill");
+  const mapStage = document.getElementById("mapStage");
+  const mapRasterWrap = document.getElementById("mapRasterWrap");
+  const zoomedLayerWrap = document.getElementById("zoomedLayerWrap");
+  const vectorOverlay = document.getElementById("vectorOverlay");
+  const reliefImg = document.getElementById("reliefImg");
+  const overlayImg = document.getElementById("overlayImg");
+  const contoursImg = document.getElementById("contoursImg");
+  const zoomReliefImg = document.getElementById("zoomReliefImg");
+  const zoomOverlayImg = document.getElementById("zoomOverlayImg");
+  const zoomContoursImg = document.getElementById("zoomContoursImg");
+  const mapLoading = document.getElementById("mapLoading");
+  const timeSlider = document.getElementById("timeSlider");
+  const scalePanel = document.getElementById("scalePanel");
+  const btnZoomIn = document.getElementById("btnZoomIn");
+  const btnZoomOut = document.getElementById("btnZoomOut");
+  const btnZoomReset = document.getElementById("btnZoomReset");
+  const btnExpandMap = document.getElementById("btnExpandMap");
+  const expandedPointPill = document.getElementById("expandedPointPill");
+  const zoomLevelLabel = document.getElementById("zoomLevelLabel");
+  const mapZoomHint = document.getElementById("mapZoomHint");
+
+  function showBanner(html, kind = "") { bannerText.innerHTML = html; banner.className = "banner show" + (kind ? ` ${kind}` : ""); }
+  function hideBanner() { banner.className = "banner"; }
+  document.getElementById("bannerClose").addEventListener("click", hideBanner);
+
+  function escHtml(s) {
+    return String(s).replace(/[&<>"']/g, ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
+  }
+  function fmtVal(v, unit, dec = 1) {
+    if (v === null || v === undefined || Number.isNaN(Number(v))) return "–";
+    return `${Number(v).toFixed(dec).replace(".", ",")} ${unit}`;
+  }
+  function isAiconOnlyParam(p) {
+    return Array.isArray(state.meta?.aicon?.only_params)
+      ? state.meta.aicon.only_params.includes(p)
+      : ["wind10m"].includes(p);
+  }
+  function isAiconSupportedParam(p) {
+    return Array.isArray(state.meta?.aicon?.params)
+      ? state.meta.aicon.params.includes(p)
+      : ["t2m", "tmax24h", "tmin24h", "tot_prec", "prec3h", "prec6h", "prec12h", "prec24h", "prec48h", "snow_prec", "snow3h", "snow6h", "snow12h", "snow24h", "snow48h", "gust6h", "gust24h", "wind10m", "pmsl"].includes(p);
+  }
+  function isGustParam(p) { return p === "gust6h" || p === "gust24h"; }
+  function saveViewState() {
+    try {
+      const layerIds = ["cbRelief", "cbContours", "cbBorders", "cbCities", "cbExtraCities"];
+      const layers = {};
+      for (const id of layerIds) {
+        const el = document.getElementById(id);
+        if (el) layers[id] = Boolean(el.checked);
+      }
+      const opEl = document.getElementById("opacitySlider");
+      const payload = {
+        param: state.param,
+        openTopic: state.openTopic,
+        mode: state.mode,
+        hour: state.hour,
+        threshold: state.threshold,
+        op: state.op,
+        selectedPoint: state.selectedPoint,
+        showMembers: state.showMembers,
+        runId: state.meta ? state.meta.run_id : (savedView && savedView.runId ? savedView.runId : null),
+        compareActive: state.compareActive,
+        compareRuns: state.compareRuns,
+        comparePrimaryRef: state.comparePrimaryRef,
+        compareMapMode: state.compareMapMode,
+        compareChartStyle: state.compareChartStyle,
+        layers,
+        opacity: opEl ? Number(opEl.value) : 82,
+      };
+      sessionStorage.setItem(SS_VIEW_KEY, JSON.stringify(payload));
+    } catch (_e) {}
+  }
+  function isAiconMode() { return state.mode === "aicon" || isAiconOnlyParam(state.param); }
+  function activeMaxHour() {
+    return isAiconMode() ? Number(state.meta?.aicon?.max_hour || 120) : 120;
+  }
+  function stepSize() { return (state.mode === "det" || isAiconMode()) ? 3 : 6; }
+  function scaleKey() {
+    return getActiveRefRun() ? `${state.param}__${state.mode}__diff` : `${state.param}__${state.mode}`;
+  }
+  function getScaleOverride() { return state.scaleOverrides[scaleKey()] || null; }
+  function saveScaleOverrides() { try { localStorage.setItem(LS_SCALES_KEY, JSON.stringify(state.scaleOverrides)); } catch (_e) {} }
+  function getHourMeta(hour) {
+    return state.meta?.hours?.find(x => x.hour === hour)
+      || state.meta?.aicon?.hours?.find(x => x.hour === hour)
+      || null;
+  }
+  function isCurrentCached() {
+    if (isAiconMode()) {
+      const ac = state.meta?.aicon?.cached?.[state.param];
+      return Boolean(Array.isArray(ac) && ac.includes(state.hour));
+    }
+    const c = state.meta?.cached?.[state.param];
+    if (!c) return false;
+    return state.mode === "det" ? c.det.includes(state.hour) : c.eps.includes(state.hour);
+  }
+  function setImgObjectUrl(imgEl, blob) {
+    const oldUrl = imgEl.dataset.objUrl;
+    const newUrl = URL.createObjectURL(blob);
+    imgEl.src = newUrl;
+    imgEl.dataset.objUrl = newUrl;
+    if (oldUrl) URL.revokeObjectURL(oldUrl);
+  }
+
+  const PREC_WINDOWS = { prec3h: 3, prec6h: 6, prec12h: 12, prec24h: 24, prec48h: 48 };
+  const SNOW_WINDOWS = { snow3h: 3, snow6h: 6, snow12h: 12, snow24h: 24, snow48h: 48 };
+  function isPrecParam(p) { return p === "tot_prec" || Object.prototype.hasOwnProperty.call(PREC_WINDOWS, p); }
+  function isSnowPrecParam(p) { return p === "snow_prec" || Object.prototype.hasOwnProperty.call(SNOW_WINDOWS, p); }
+  function supportsContoursParam(p) {
+    return ["t2m", "tmax24h", "tmin24h", "snowlmt", "hzerocl", "gust6h", "gust24h", "wind10m", "pmsl", "sun12h", "sun24h"].includes(p) || isPrecParam(p);
+  }
+  function syncPrecCacheFromTot(kind, hour, paramId) {
+    const cached = state.meta?.cached;
+    if (!cached || !cached.tot_prec) return;
+    const totArr = cached.tot_prec[kind];
+    if (!Array.isArray(totArr)) return;
+    const step = kind === "eps" ? 6 : 3;
+    const addH = h => { if (h >= 0 && h <= 120 && !totArr.includes(h)) totArr.push(h); };
+    addH(hour);
+    const w = PREC_WINDOWS[paramId];
+    if (w && hour > w) addH(hour - w);
+    const totSet = new Set(totArr);
+    for (const [pid, win] of Object.entries(PREC_WINDOWS)) {
+      if (!cached[pid] || !Array.isArray(cached[pid][kind])) continue;
+      if (kind === "eps" && state.meta?.params?.[pid]?.eps_supported === false) continue;
+      const hrs = [0];
+      for (let h = step; h <= 120; h += step) {
+        const prev = Math.max(0, h - win);
+        if (totSet.has(h) && (prev === 0 || totSet.has(prev))) hrs.push(h);
+      }
+      cached[pid][kind] = hrs;
+    }
+  }
+  function syncSnowCacheFromTot(kind, hour, paramId) {
+    const cached = state.meta?.cached;
+    if (!cached || !cached.snow_prec) return;
+    const totArr = cached.snow_prec[kind];
+    if (!Array.isArray(totArr)) return;
+    const step = kind === "eps" ? 6 : 3;
+    const addH = h => { if (h >= 0 && h <= 120 && !totArr.includes(h)) totArr.push(h); };
+    addH(hour);
+    const w = SNOW_WINDOWS[paramId];
+    if (w && hour > w) addH(hour - w);
+    const totSet = new Set(totArr);
+    for (const [pid, win] of Object.entries(SNOW_WINDOWS)) {
+      if (!cached[pid] || !Array.isArray(cached[pid][kind])) continue;
+      if (kind === "eps" && state.meta?.params?.[pid]?.eps_supported === false) continue;
+      const hrs = [0];
+      for (let h = step; h <= 120; h += step) {
+        const prev = Math.max(0, h - win);
+        if (totSet.has(h) && (prev === 0 || totSet.has(prev))) hrs.push(h);
+      }
+      cached[pid][kind] = hrs;
+    }
+  }
+
+  function syncQuickScaleControls() {
+    const isScalar = state.mode !== "eps_prob" && state.mode !== "eps_spread";
+    const tempWrap = document.getElementById("tempStepWrap");
+    tempWrap.style.display = (["t2m", "tmax24h", "tmin24h"].includes(state.param) && isScalar) ? "inline-flex" : "none";
+    tempWrap.querySelectorAll("button").forEach(b => b.classList.toggle("active", Number(b.dataset.tstep) === state.tempStep));
+    const precBtn = document.getElementById("btnPrecMeteo");
+    precBtn.style.display = (isPrecParam(state.param) && isScalar) ? "inline-block" : "none";
+    const ov = getScaleOverride();
+    const isPrecMeteo = Boolean(
+      (ov && ov.palette === "prec_meteo")
+      || ((!ov || !ov.palette || ov.palette === "default") && state.precMeteo)
+    );
+    precBtn.classList.toggle("active", isPrecMeteo);
+  }
+
+  function syncScaleInputs() {
+    const ov = getScaleOverride();
+    const minEl = document.getElementById("scaleMin");
+    const maxEl = document.getElementById("scaleMax");
+    const cutEl = document.getElementById("scaleCutoff");
+    const palEl = document.getElementById("scalePalette");
+    const cfg = state.meta?.params?.[state.param];
+    if (getActiveRefRun()) {
+      minEl.placeholder = "-Auto";
+      maxEl.placeholder = "+Auto";
+      cutEl.placeholder = "±Auto";
+    } else if (cfg) {
+      minEl.placeholder = state.mode === "eps_prob" ? "0" : (state.mode === "eps_spread" ? "0" : String(cfg.default_min));
+      maxEl.placeholder = state.mode === "eps_prob" ? "100" : (state.mode === "eps_spread" ? "Auto" : String(cfg.default_max));
+      cutEl.placeholder = cfg.default_cutoff !== null ? String(cfg.default_cutoff) : "keine";
+    }
+    minEl.value = ov && ov.vmin !== null && ov.vmin !== undefined ? String(ov.vmin) : "";
+    maxEl.value = ov && ov.vmax !== null && ov.vmax !== undefined ? String(ov.vmax) : "";
+    cutEl.value = ov && ov.cutoff !== null && ov.cutoff !== undefined ? String(ov.cutoff) : "";
+    const isScalarPrec = !getActiveRefRun() && isPrecParam(state.param) && state.mode !== "eps_prob" && state.mode !== "eps_spread";
+    palEl.value = (ov && ov.palette && ov.palette !== "default")
+      ? ov.palette
+      : (isScalarPrec && state.precMeteo ? "prec_meteo" : "default");
+    document.getElementById("customScaleBadge").style.display = ov ? "inline-block" : "none";
+    syncQuickScaleControls();
+  }
+
+  function applyScale() {
+    const parseOpt = id => {
+      const s = document.getElementById(id).value.trim().replace(",", ".");
+      if (s === "") return null;
+      const n = Number(s);
+      return Number.isFinite(n) ? n : null;
+    };
+    const vmin = parseOpt("scaleMin"), vmax = parseOpt("scaleMax"), cutoff = parseOpt("scaleCutoff");
+    const palette = document.getElementById("scalePalette").value || "default";
+    if (vmin !== null && vmax !== null && vmax <= vmin) { showBanner("❌ Skalen-Maximum muss größer als das Minimum sein.", "err"); return; }
+    const isScalarPrec = !getActiveRefRun() && isPrecParam(state.param) && state.mode !== "eps_prob" && state.mode !== "eps_spread";
+    let storePal = palette;
+    if (isScalarPrec) {
+      if (palette === "prec_meteo") {
+        state.precMeteo = true;
+        try { localStorage.setItem(LS_PREC_METEO_KEY, "1"); } catch (_e) {}
+        storePal = "default";
+      } else if (palette === "default") {
+        state.precMeteo = false;
+        try { localStorage.setItem(LS_PREC_METEO_KEY, "0"); } catch (_e) {}
+      }
+    }
+    if (vmin === null && vmax === null && cutoff === null && storePal === "default") delete state.scaleOverrides[scaleKey()];
+    else state.scaleOverrides[scaleKey()] = { vmin, vmax, cutoff, palette: storePal };
+    saveScaleOverrides();
+    syncScaleInputs();
+    refreshLayer(false);
+  }
+
+  function is24hParam(paramId) {
+    return ["tmax24h", "tmin24h", "sun24h"].includes(paramId);
+  }
+
+  function getUtc00Hours() {
+    if (isAiconMode() && Array.isArray(state.meta?.aicon?.utc00_hours) && state.meta.aicon.utc00_hours.length > 0) {
+      return state.meta.aicon.utc00_hours;
+    }
+    if (Array.isArray(state.meta?.utc00_hours) && state.meta.utc00_hours.length > 0) {
+      return state.meta.utc00_hours;
+    }
+    if (Array.isArray(state.meta?.hours)) {
+      const hrs = state.meta.hours
+        .filter(hm => hm.hour > 0 && typeof hm.time_utc === "string" && hm.time_utc.endsWith("T00:00:00Z"))
+        .map(hm => hm.hour);
+      if (hrs.length > 0) return hrs;
+    }
+    return [24, 48, 72, 96, 120];
+  }
+
+  function snapHourToUtc00(hour) {
+    const u00 = getUtc00Hours();
+    if (!u00.length) return hour;
+    if (u00.includes(hour)) return hour;
+    let best = u00[0];
+    let bestDist = Math.abs(hour - best);
+    for (const h of u00) {
+      const d = Math.abs(hour - h);
+      if (d < bestDist || (d === bestDist && h > best)) {
+        best = h;
+        bestDist = d;
+      }
+    }
+    return best;
+  }
+
+  function getTopicForParam(paramId) {
+    return PARAM_TOPICS.find(t => t.params.some(p => p.id === paramId)) || PARAM_TOPICS[0];
+  }
+
+  function getParamCacheInfo(paramId) {
+    const cfg = state.meta?.params?.[paramId];
+    if (!cfg) {
+      return { status: "unknown", count: 0, total: 0, summary: "Lade Cache-Status…" };
+    }
+    if (isAiconOnlyParam(paramId) || (state.mode === "aicon" && isAiconSupportedParam(paramId))) {
+      const ac = state.meta?.aicon?.cached?.[paramId] || [];
+      const maxH = Number(state.meta?.aicon?.max_hour || 120);
+      if (is24hParam(paramId)) {
+        const u00 = state.meta?.aicon?.utc00_hours || [24, 48, 72, 96, 120];
+        const count = ac.filter(h => u00.includes(h)).length;
+        const total = u00.length;
+        const status = (total > 0 && count >= total) ? "full" : (count > 0 ? "partial" : "none");
+        return { status, count, total, summary: `AICON (00 UTC): ${count}/${total}` };
+      }
+      const noZero = ["tot_prec", "prec3h", "prec6h", "prec12h", "prec24h", "prec48h", "snow_prec", "snow3h", "snow6h", "snow12h", "snow24h", "snow48h"].includes(paramId);
+      const totalAll = Math.floor(maxH / 3) + 1;
+      const total = noZero ? totalAll - 1 : totalAll;
+      const count = ac.filter(h => !(noZero && h === 0)).length;
+      const status = (total > 0 && count >= total) ? "full" : (count > 0 ? "partial" : "none");
+      return { status, count, total, summary: `AICON (3h, 0–${maxH}h): ${count}/${total}` };
+    }
+    const c = state.meta?.cached?.[paramId];
+    if (!c) {
+      return { status: "unknown", count: 0, total: 0, summary: "Lade Cache-Status…" };
+    }
+    const epsOk = cfg.eps_supported !== false;
+    const useEps = state.mode !== "det" && state.mode !== "aicon" && epsOk;
+    const kind = useEps ? "eps" : "det";
+    if (is24hParam(paramId)) {
+      const u00 = getUtc00Hours();
+      const rawHours = (c[kind] || []).filter(h => u00.includes(h));
+      const count = rawHours.length;
+      const total = u00.length;
+      const status = (total > 0 && count >= total) ? "full" : (count > 0 ? "partial" : "none");
+      const kindLbl = useEps ? "EPS (00 UTC)" : (epsOk ? "Hauptlauf (00 UTC)" : "nur Hauptlauf (00 UTC)");
+      const statusLbl = status === "full" ? "vollständig im Cache" : (status === "partial" ? "teilweise im Cache" : "nicht im Cache");
+      return { status, count, total, summary: `${kindLbl}: ${count}/${total} (${statusLbl})` };
+    }
+    const noZero = ["gust6h", "gust24h", "sun12h", "prec3h", "prec6h", "prec12h", "prec24h", "prec48h", "snow3h", "snow6h", "snow12h", "snow24h", "snow48h"].includes(paramId);
+    const rawHours = (c[kind] || []).filter(h => !(noZero && h === 0));
+    const total = useEps ? (noZero ? 20 : 21) : (noZero ? 40 : 41);
+    const count = rawHours.length;
+    let status = "none";
+    if (total > 0 && count >= total) status = "full";
+    else if (count > 0) status = "partial";
+
+    const kindLbl = useEps ? "EPS (6h)" : (epsOk ? "Hauptlauf (3h)" : "nur Hauptlauf (3h)");
+    const statusLbl = status === "full" ? "vollständig im Cache" : (status === "partial" ? "teilweise im Cache" : "nicht im Cache");
+    return { status, count, total, summary: `${kindLbl}: ${count}/${total} (${statusLbl})` };
+  }
+
+  function getTopicCacheInfo(topic) {
+    const infos = topic.params.map(p => getParamCacheInfo(p.id));
+    if (infos.every(i => i.status === "unknown")) {
+      return { status: "unknown", summary: `${topic.label}: Lade Cache-Status…` };
+    }
+    const fullCnt = infos.filter(i => i.status === "full").length;
+    const partCnt = infos.filter(i => i.status === "partial").length;
+    const noneCnt = infos.filter(i => i.status === "none").length;
+    let status = "partial";
+    if (fullCnt === infos.length) status = "full";
+    else if (noneCnt === infos.length) status = "none";
+    const parts = [];
+    if (fullCnt) parts.push(`${fullCnt} im Cache`);
+    if (partCnt) parts.push(`${partCnt} teilweise`);
+    if (noneCnt) parts.push(`${noneCnt} nicht geladen`);
+    return { status, summary: `${topic.label} (${infos.length} Parameter): ${parts.join(", ")}` };
+  }
+
+  function selectParam(paramId) {
+    state.param = paramId;
+    state.openTopic = getTopicForParam(paramId).id;
+    const cfg = state.meta?.params?.[state.param];
+    if (cfg) { state.threshold = cfg.default_threshold; state.op = cfg.default_op; }
+    if (!isAiconMode() && isGustParam(state.param) && state.hour === 0) { state.hour = 6; timeSlider.value = "6"; }
+    else if (state.param === "sun12h" && state.hour === 0) { state.hour = 12; timeSlider.value = "12"; }
+    syncModeButtons();
+    renderParamMenu();
+    saveViewState();
+    refreshLayer();
+  }
+
+  function renderParamMenu() {
+    const topicTabsEl = document.getElementById("topicTabs");
+    const subWrapEl = document.getElementById("paramButtons");
+    if (!topicTabsEl || !subWrapEl) return;
+
+    const activeTopicId = getTopicForParam(state.param).id;
+    if (!PARAM_TOPICS.some(t => t.id === state.openTopic)) state.openTopic = activeTopicId;
+
+    topicTabsEl.innerHTML = PARAM_TOPICS.map(t => {
+      const tInfo = getTopicCacheInfo(t);
+      const isOpen = t.id === state.openTopic;
+      const hasActive = t.id === activeTopicId;
+      const cls = `topic-tab${isOpen ? " open" : ""}${hasActive ? " has-active-param" : ""}`;
+      return `<button type="button" role="tab" aria-selected="${isOpen ? "true" : "false"}" class="${cls}" data-topic="${t.id}" title="${escHtml(tInfo.summary)}"><span class="c-dot ${tInfo.status}"></span>${escHtml(t.label)}</button>`;
+    }).join("");
+
+    topicTabsEl.querySelectorAll("button[data-topic]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        const topic = PARAM_TOPICS.find(t => t.id === btn.dataset.topic);
+        if (!topic) return;
+        state.openTopic = topic.id;
+        if (topic.params.length === 1 && topic.params[0].id !== state.param) {
+          selectParam(topic.params[0].id);
+        } else {
+          renderParamMenu();
+        }
+      });
+    });
+
+    const curTopic = PARAM_TOPICS.find(t => t.id === state.openTopic) || PARAM_TOPICS[0];
+    subWrapEl.innerHTML = curTopic.params.map(p => {
+      const cInfo = getParamCacheInfo(p.id);
+      const isActive = p.id === state.param;
+      const tip = `${p.title} — ${cInfo.summary}`;
+      const detBadge = p.aiconOnly
+        ? `<span class="param-det-tag" style="color:#b45309;border-color:rgba(217,119,6,0.35);">AICON</span>`
+        : (p.detOnly ? `<span class="param-det-tag">Det</span>` : "");
+      const sep = p.sepBefore ? `<span class="param-sub-sep" aria-hidden="true"></span>` : "";
+      return `${sep}<button type="button" class="param-sub-btn${isActive ? " active" : ""}" data-param="${p.id}" title="${escHtml(tip)}"><span class="c-dot ${cInfo.status}"></span><span>${escHtml(p.label)}</span>${detBadge}</button>`;
+    }).join("");
+
+    subWrapEl.querySelectorAll("button[data-param]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        selectParam(btn.dataset.param);
+      });
+    });
+
+    const gfWrap = document.getElementById("gustFastWrap");
+    const gfCb = document.getElementById("cbGustFast");
+    if (gfWrap && gfCb) {
+      gfWrap.classList.toggle("show", isGustParam(state.param) && !isAiconMode());
+      gfWrap.classList.toggle("active", Boolean(state.gustFast));
+      gfCb.checked = Boolean(state.gustFast);
+    }
+  }
+
+  function updateCacheFooter() {
+    if (!state.meta) return;
+    renderParamMenu();
+    const c = state.meta.cached[state.param];
+    if (isAiconMode()) {
+      const cInfo = getParamCacheInfo(state.param);
+      document.getElementById("cacheStatus").textContent = `Cache (${state.meta.params[state.param]?.label || state.param}): ${cInfo.summary}`;
+    } else if (c) {
+      if (is24hParam(state.param)) {
+        const u00 = getUtc00Hours();
+        const detCnt = c.det.filter(h => u00.includes(h)).length;
+        const epsCnt = c.eps.filter(h => u00.includes(h)).length;
+        const epsTxt = state.meta.params[state.param].eps_supported ? `EPS ${epsCnt}/${u00.length}` : "EPS n. v.";
+        document.getElementById("cacheStatus").textContent = `Cache (${state.meta.params[state.param].label}, 00 UTC): Det ${detCnt}/${u00.length} · ${epsTxt}`;
+      } else {
+        const noZero = ["gust6h", "gust24h", "sun12h", "prec3h", "prec6h", "prec12h", "prec24h", "prec48h", "snow3h", "snow6h", "snow12h", "snow24h", "snow48h"].includes(state.param);
+        const detCnt = noZero ? c.det.filter(h => h > 0).length : c.det.length;
+        const detTot = noZero ? 40 : 41;
+        const epsCnt = noZero ? c.eps.filter(h => h > 0).length : c.eps.length;
+        const epsTot = noZero ? 20 : 21;
+        const epsTxt = state.meta.params[state.param].eps_supported ? `EPS ${epsCnt}/${epsTot}` : "EPS n. v.";
+        document.getElementById("cacheStatus").textContent = `Cache (${state.meta.params[state.param].label}): Det ${detCnt}/${detTot} · ${epsTxt}`;
+      }
+    }
+    document.getElementById("cacheSizeText").textContent = `Cache gesamt: ${String(state.meta.cache_mb ?? 0).replace(".", ",")} / ${state.meta.max_cache_mb ?? 4760} MB (< 5 GB)`;
+  }
+
+  function syncModeButtons() {
+    const aiconOnly = isAiconOnlyParam(state.param);
+    const aiconOk = isAiconSupportedParam(state.param);
+    const epsOk = !aiconOnly && (state.meta ? Boolean(state.meta.params[state.param]?.eps_supported) : true);
+    if (aiconOnly) {
+      state.mode = "aicon";
+    } else {
+      if (state.mode === "aicon" && !aiconOk) state.mode = "det";
+      if (!epsOk && state.mode !== "det" && state.mode !== "aicon") state.mode = "det";
+    }
+    document.querySelectorAll("#modeButtons button").forEach(b => {
+      const m = b.dataset.mode;
+      if (m === "aicon") {
+        b.disabled = !aiconOk;
+      } else if (m === "det") {
+        b.disabled = aiconOnly;
+      } else {
+        b.disabled = !epsOk;
+      }
+      b.classList.toggle("active", m === state.mode);
+    });
+    const maxH = activeMaxHour();
+    if (is24hParam(state.param)) {
+      const u00 = getUtc00Hours();
+      timeSlider.min = String(u00[0]);
+      timeSlider.max = String(u00[u00.length - 1]);
+      timeSlider.step = "24";
+      state.hour = snapHourToUtc00(state.hour);
+      timeSlider.value = String(state.hour);
+    } else {
+      const st = stepSize();
+      timeSlider.min = "0";
+      timeSlider.max = String(maxH);
+      timeSlider.step = String(st);
+      if (state.hour > maxH) state.hour = maxH;
+      if (state.hour % st !== 0) {
+        state.hour = Math.min(maxH, Math.round(state.hour / st) * st);
+      }
+      if (!isAiconMode() && ["gust6h", "gust24h", "sun12h"].includes(state.param) && state.hour === 0) {
+        state.hour = state.param === "sun12h" ? 12 : 6;
+      } else if (PREC_WINDOWS[state.param] && state.hour === 0) {
+        state.hour = Math.min(maxH, Math.max(st, PREC_WINDOWS[state.param]));
+      } else if (SNOW_WINDOWS[state.param] && state.hour === 0) {
+        state.hour = Math.min(maxH, Math.max(st, SNOW_WINDOWS[state.param]));
+      }
+      timeSlider.value = String(state.hour);
+    }
+    renderProbBar();
+    syncScaleInputs();
+  }
+
+  function projectToSvg(lat, lon) {
+    const b = state.meta.bounds;
+    return [((lon - b.lon_min) / (b.lon_max - b.lon_min)) * state.svgW, ((b.lat_max - lat) / (b.lat_max - b.lat_min)) * state.svgH];
+  }
+  function vectorInvScale() { return 1 / Math.pow(state.zoom, 0.94); }
+  function getVisibleBounds() {
+    const rect = mapStage.getBoundingClientRect();
+    const w = Math.max(1, rect.width), h = Math.max(1, rect.height);
+    const fx0 = Math.max(0, Math.min(1, -state.panX / (w * state.zoom)));
+    const fy0 = Math.max(0, Math.min(1, -state.panY / (h * state.zoom)));
+    const fx1 = Math.max(fx0 + 1e-4, Math.min(1, (w - state.panX) / (w * state.zoom)));
+    const fy1 = Math.max(fy0 + 1e-4, Math.min(1, (h - state.panY) / (h * state.zoom)));
+    const b = state.meta.bounds;
+    return {
+      fx0, fy0, fx1, fy1,
+      lon_min: b.lon_min + fx0 * (b.lon_max - b.lon_min), lon_max: b.lon_min + fx1 * (b.lon_max - b.lon_min),
+      lat_max: b.lat_max - fy0 * (b.lat_max - b.lat_min), lat_min: b.lat_max - fy1 * (b.lat_max - b.lat_min),
+    };
+  }
+  function updateSvgViewBox() {
+    if (!state.meta) return;
+    const vb = getVisibleBounds();
+    vectorOverlay.setAttribute("viewBox", `${(vb.fx0 * state.svgW).toFixed(2)} ${(vb.fy0 * state.svgH).toFixed(2)} ${((vb.fx1 - vb.fx0) * state.svgW).toFixed(2)} ${((vb.fy1 - vb.fy0) * state.svgH).toFixed(2)}`);
+  }
+  function svgToLatLon(clientX, clientY) {
+    const rect = mapStage.getBoundingClientRect();
+    const fx = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+    const fy = Math.max(0, Math.min(1, (clientY - rect.top) / rect.height));
+    const vb = getVisibleBounds();
+    return { lat: vb.lat_max - fy * (vb.lat_max - vb.lat_min), lon: vb.lon_min + fx * (vb.lon_max - vb.lon_min) };
+  }
+  function lineToPath(coords, close = false) {
+    let d = "";
+    for (let i = 0; i < coords.length; i++) {
+      const [x, y] = projectToSvg(coords[i][1], coords[i][0]);
+      d += (i === 0 ? "M" : "L") + x.toFixed(1) + "," + y.toFixed(1);
+    }
+    return close ? d + "Z" : d;
+  }
+
+  function buildBordersSvgAtZoom(z) {
+    if (!state.meta || !document.getElementById("cbBorders").checked) return "";
+    const inv = 1 / Math.pow(Math.max(1, z), 0.94);
+    const countryPaths = [], coastPaths = [], dePaths = [];
+    if (state.borders) {
+      for (const f of state.borders.features) {
+        const geom = f.geometry;
+        const lines = geom.type === "LineString" ? [geom.coordinates] : geom.coordinates;
+        const target = f.properties?.kind === "coast" ? coastPaths : countryPaths;
+        for (const ln of lines) target.push(lineToPath(ln, false));
+      }
+    }
+    if (state.deStates) {
+      for (const f of state.deStates.features) {
+        const geom = f.geometry;
+        const polys = geom.type === "Polygon" ? [geom.coordinates] : geom.coordinates;
+        for (const poly of polys) if (poly[0]) dePaths.push(lineToPath(poly[0], true));
+      }
+    }
+    return `<path d="${dePaths.join(" ")}" fill="none" stroke="rgba(15,23,42,0.34)" stroke-width="${(0.95 * inv).toFixed(2)}" stroke-linejoin="round"/>` +
+      `<path d="${coastPaths.join(" ")}" fill="none" stroke="rgba(30,58,95,0.68)" stroke-width="${(1.15 * inv).toFixed(2)}" stroke-linejoin="round"/>` +
+      `<path d="${countryPaths.join(" ")}" fill="none" stroke="rgba(15,23,42,0.82)" stroke-width="${(1.65 * inv).toFixed(2)}" stroke-linejoin="round"/>`;
+  }
+
+  function renderBorders() {
+    const g = document.getElementById("bordersLayer");
+    if (g) g.innerHTML = buildBordersSvgAtZoom(state.zoom);
+  }
+
+  let _regionHighlightRings = [];
+  function renderRegionHighlight(rings) {
+    if (Array.isArray(rings)) _regionHighlightRings = rings;
+    const g = document.getElementById("regionHighlightLayer");
+    if (!g) return;
+    if (!state.meta || !_regionHighlightRings.length) { g.innerHTML = ""; return; }
+    const inv = vectorInvScale();
+    const dParts = [];
+    for (const ring of _regionHighlightRings) {
+      if (Array.isArray(ring) && ring.length >= 3) dParts.push(lineToPath(ring, true));
+    }
+    if (!dParts.length) { g.innerHTML = ""; return; }
+    const d = dParts.join(" ");
+    g.innerHTML =
+      `<path d="${d}" fill="rgba(14,165,233,0.14)" stroke="#ffffff" stroke-width="${(4.4 * inv).toFixed(2)}" stroke-linejoin="round" opacity="0.9"/>` +
+      `<path d="${d}" fill="none" stroke="#0284c7" stroke-width="${(2.4 * inv).toFixed(2)}" stroke-linejoin="round"/>`;
+  }
+
+  function buildCitiesSvgAtZoom(z) {
+    if (!state.meta) return "";
+    const showMain = Boolean(document.getElementById("cbCities")?.checked);
+    const showExtra = Boolean(document.getElementById("cbExtraCities")?.checked);
+    if (!showMain && !showExtra) return "";
+    const inv = 1 / Math.pow(Math.max(1, z), 0.94);
+    const halo = (2.6 * inv).toFixed(2);
+    const out = [];
+    if (showMain) {
+      for (const c of state.meta.cities) {
+        if (c.tier === 2 && z < 1.35 && !["Köln", "Frankfurt", "Stuttgart", "Leipzig", "Dresden", "Hannover", "Nürnberg", "Mailand", "Lyon", "Bordeaux", "Straßburg", "Danzig", "Krakau", "Innsbruck", "Bratislava", "Florenz", "Aalborg"].includes(c.name)) {
+          continue;
+        }
+        const [x, y] = projectToSvg(c.lat, c.lon);
+        if (x < 0 || x > state.svgW || y < 0 || y > state.svgH) continue;
+        if (c.tier === 3) {
+          const s = 4.5 * inv;
+          out.push(`<polygon points="${x.toFixed(1)},${(y - 5.2 * inv).toFixed(1)} ${(x - s).toFixed(1)},${(y + 3.5 * inv).toFixed(1)} ${(x + s).toFixed(1)},${(y + 3.5 * inv).toFixed(1)}" fill="#334155" stroke="#fff" stroke-width="${(1.0 * inv).toFixed(2)}"/>`);
+          out.push(`<text class="city-label" x="${(x + 6 * inv).toFixed(1)}" y="${(y + 3 * inv).toFixed(1)}" font-size="${(12 * inv).toFixed(2)}" style="font-style:italic;stroke-width:${halo}px">${escHtml(c.name)}</text>`);
+        } else {
+          const r = (c.tier === 1 ? 4.3 : 2.9) * inv;
+          const fs = (c.tier === 1 ? 15.5 : 12) * inv;
+          out.push(`<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${r.toFixed(2)}" fill="#0f172a" stroke="#fff" stroke-width="${(1.3 * inv).toFixed(2)}"/>`);
+          out.push(`<text class="city-label" x="${(x + r + 3 * inv).toFixed(1)}" y="${(y + 3.8 * inv).toFixed(1)}" font-size="${fs.toFixed(2)}" style="stroke-width:${halo}px">${escHtml(c.name)}</text>`);
+        }
+      }
+    }
+    if (showExtra && Array.isArray(state.meta.extra_cities)) {
+      const r = 3.6 * inv;
+      const fs = 12.5 * inv;
+      for (const c of state.meta.extra_cities) {
+        const [x, y] = projectToSvg(c.lat, c.lon);
+        if (x < 0 || x > state.svgW || y < 0 || y > state.svgH) continue;
+        out.push(`<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${r.toFixed(2)}" fill="#1d4ed8" stroke="#fff" stroke-width="${(1.3 * inv).toFixed(2)}"/>`);
+        out.push(`<text class="city-label" x="${(x + r + 3 * inv).toFixed(1)}" y="${(y + 3.8 * inv).toFixed(1)}" font-size="${fs.toFixed(2)}" style="fill:#1e3a8a;stroke-width:${halo}px">${escHtml(c.name)}</text>`);
+      }
+    }
+    return out.join("");
+  }
+
+  function renderCities() {
+    const g = document.getElementById("citiesLayer");
+    if (g) g.innerHTML = buildCitiesSvgAtZoom(state.zoom);
+  }
+
+  function buildVectorsMarkupAtZoom(z) {
+    return `<g>${buildBordersSvgAtZoom(z)}</g><g>${buildCitiesSvgAtZoom(z)}</g>`;
+  }
+
+  function renderPin() {
+    const g = document.getElementById("pinLayer");
+    if (!state.meta || !state.selectedPoint) { g.innerHTML = ""; return; }
+    const inv = vectorInvScale();
+    const [x, y] = projectToSvg(state.selectedPoint.lat, state.selectedPoint.lon);
+    g.innerHTML =
+      `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${(11 * inv).toFixed(2)}" fill="rgba(220,38,38,0.22)" stroke="#dc2626" stroke-width="${(2.2 * inv).toFixed(2)}"/>` +
+      `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${(3.2 * inv).toFixed(2)}" fill="#dc2626" stroke="#fff" stroke-width="${(1.4 * inv).toFixed(2)}"/>`;
+  }
+
+  function renderProbBar() {
+    const bar = document.getElementById("probBar");
+    bar.classList.toggle("show", state.mode === "eps_prob");
+    if (!state.meta) return;
+    const cfg = state.meta.params[state.param];
+    document.getElementById("probUnit").textContent = cfg.unit;
+    document.getElementById("probOp").value = state.op;
+    document.getElementById("probThreshold").value = String(state.threshold);
+    const wrap = document.getElementById("presetButtons");
+    wrap.innerHTML = cfg.presets.map(p => {
+      const act = (p.op === state.op && Number(p.value) === Number(state.threshold)) ? " active" : "";
+      return `<button class="preset-btn${act}" data-val="${p.value}" data-op="${p.op}">${escHtml(p.label)}</button>`;
+    }).join("");
+    wrap.querySelectorAll("button").forEach(btn => {
+      btn.addEventListener("click", () => {
+        state.threshold = Number(btn.dataset.val);
+        state.op = btn.dataset.op;
+        renderProbBar();
+        refreshLayer();
+        refreshPoint();
+      });
+    });
+  }
+
+  function renderLegend(legend) {
+    if (!legend) return;
+    document.getElementById("legendTitle").textContent = legend.title;
+    document.getElementById("customScaleBadge").style.display = legend.custom ? "inline-block" : "none";
+    const gChip = document.getElementById("groundChip");
+    if (legend.ground_chip) {
+      document.getElementById("groundChipSwatch").style.background = legend.ground_chip.color;
+      document.getElementById("groundChipLabel").textContent = legend.ground_chip.label;
+      gChip.classList.add("show");
+    } else {
+      gChip.classList.remove("show");
+    }
+    const barEl = document.getElementById("legendBar");
+    const ticksEl = document.getElementById("legendTicks");
+    if (legend.discrete && Array.isArray(legend.bins) && legend.bins.length > 0) {
+      barEl.style.background = "transparent";
+      const unit = legend.unit || "";
+      barEl.innerHTML = legend.bins.map(b => {
+        const loStr = String(b.lo).replace(".", ",");
+        const tip = b.hi !== null && b.hi !== undefined ? `${loStr} – ${String(b.hi).replace(".", ",")} ${unit}` : `≥ ${loStr} ${unit}`;
+        const cls = b.neutral ? "legend-bin neutral" : "legend-bin";
+        return `<span class="${cls}" style="background:${b.color}" title="${escHtml(tip)}"></span>`;
+      }).join("");
+      const tp = Array.isArray(legend.tickPositions) ? legend.tickPositions : [];
+      if (tp.length > 0) {
+        ticksEl.className = "legend-ticks-exact";
+        const minGap = 5.8;
+        const mustKeep = new Set(["0", "2", "5", "10", "15", "20", "25", "30", "40", "50", "60", "70", "80", "90", "100", "115", "130", "-0.5", "0.5"]);
+        const chosen = [];
+        for (let i = 0; i < tp.length; i++) {
+          const item = tp[i];
+          const isFirst = i === 0;
+          const isLast = i === tp.length - 1;
+          const isKey = mustKeep.has(String(item.label));
+          if (isFirst) {
+            chosen.push(item);
+            continue;
+          }
+          const prev = chosen[chosen.length - 1];
+          const gap = item.pct - prev.pct;
+          if (isLast) {
+            if (gap < minGap && chosen.length > 1) chosen.pop();
+            chosen.push(item);
+          } else if (gap >= minGap) {
+            chosen.push(item);
+          } else if (isKey && chosen.length > 1 && !mustKeep.has(String(prev.label))) {
+            const prevPrev = chosen[chosen.length - 2];
+            if (item.pct - prevPrev.pct >= minGap) {
+              chosen[chosen.length - 1] = item;
+            }
+          }
+        }
+        ticksEl.innerHTML = chosen.map(item => {
+          const cls = item.pct <= 0.5 ? "legend-tick edge-start" : (item.pct >= 99.5 ? "legend-tick edge-end" : "legend-tick");
+          const lbl = String(item.label).replace(".", ",");
+          return `<span class="${cls}" style="left:${item.pct}%">${escHtml(lbl)}</span>`;
+        }).join("");
+        return;
+      }
+      ticksEl.className = "legend-ticks";
+      const rawTicks = legend.ticks || [];
+      const dispTicks = rawTicks.length > 16 ? rawTicks.filter((_t, i) => i === 0 || i === rawTicks.length - 1 || i % 2 === 0) : rawTicks;
+      ticksEl.innerHTML = dispTicks.map(t => `<span>${String(t).replace(".", ",")}</span>`).join("");
+      return;
+    }
+    ticksEl.className = "legend-ticks";
+    barEl.innerHTML = "";
+    const stops = legend.stops, vmin = stops[0][0], vmax = stops[stops.length - 1][0], span = Math.max(1e-6, vmax - vmin);
+    barEl.style.background = `linear-gradient(90deg, ${stops.map(s => `rgba(${s[1]},${s[2]},${s[3]},${Math.max(0.18, s[4]/255).toFixed(2)}) ${((s[0]-vmin)/span*100).toFixed(1)}%`).join(", ")})`;
+    ticksEl.innerHTML = (legend.ticks || [vmin, vmax]).map(t => {
+      const s = (legend.diff && Number(t) > 0 ? "+" : "") + String(t).replace(".", ",");
+      return `<span>${escHtml(s)}</span>`;
+    }).join("");
+  }
+
+  function updateTimeLabel() {
+    if (!state.meta) return;
+    const hm = getHourMeta(state.hour);
+    if (!hm) return;
+    const cached = isCurrentCached();
+    const utcSuffix = is24hParam(state.param) ? " · 00 UTC" : "";
+    document.getElementById("timeLabel").innerHTML =
+      `<span class="cache-dot" style="background:${cached ? "#16a34a" : "#f59e0b"}" title="${cached ? "Im Cache" : "Wird geladen"}"></span>+${hm.hour}h · ${escHtml(hm.time_short)}${utcSuffix}`;
+    updateCacheFooter();
+  }
+
+  function abortReq(key) {
+    const k = `${key}Abort`;
+    if (state[k]) {
+      try { state[k].abort(); } catch (_e) {}
+      state[k] = null;
+    }
+  }
+  function newAbortSignal(key) {
+    abortReq(key);
+    const ctrl = new AbortController();
+    state[`${key}Abort`] = ctrl;
+    return ctrl.signal;
+  }
+  function clearLoading() {
+    if (state.loadingTimer) { clearTimeout(state.loadingTimer); state.loadingTimer = null; }
+    mapLoading.classList.remove("show");
+    mapStage.classList.remove("is-loading");
+  }
+  function showLoadingDelayed(text, immediate) {
+    if (state.loadingTimer) { clearTimeout(state.loadingTimer); state.loadingTimer = null; }
+    mapLoading.textContent = text;
+    if (immediate) {
+      mapLoading.classList.add("show");
+      mapStage.classList.add("is-loading");
+    } else {
+      state.loadingTimer = setTimeout(() => {
+        state.loadingTimer = null;
+        mapLoading.classList.add("show");
+        mapStage.classList.add("is-loading");
+      }, 150);
+    }
+  }
+
+  function getActiveRefRun() {
+    if (!state.compareActive || state.compareMapMode !== "diff" || !state.compareRuns.length) return "";
+    if (state.comparePrimaryRef && state.compareRuns.includes(state.comparePrimaryRef)) return state.comparePrimaryRef;
+    return state.compareRuns[0] || "";
+  }
+
+  function getActiveMeanRuns() {
+    if (!state.compareActive || state.compareMapMode !== "mean" || !state.compareRuns.length) return [];
+    return state.compareRuns.slice(0, 3);
+  }
+
+  function parseRunIsoMs(runId) {
+    if (!runId) return 0;
+    const m = String(runId).match(/^(\d{4}-\d{2}-\d{2})T(\d{2}):(\d{2})/);
+    return m ? Date.parse(`${m[1]}T${m[2]}:${m[3]}:00Z`) : 0;
+  }
+
+  function syncCompareRunsWithMeta() {
+    if (!state.meta) return;
+    const cur = state.meta.run_id;
+    const others = (state.meta.available_runs || []).map(r => r.run_id).filter(r => r !== cur);
+    state.compareRuns = state.compareRuns.filter(r => others.includes(r)).slice(0, 3);
+    if (state.compareActive && !state.compareRuns.length && others.length) {
+      state.compareRuns = [others[0]];
+    }
+    if (!state.compareRuns.includes(state.comparePrimaryRef)) {
+      state.comparePrimaryRef = state.compareRuns[0] || "";
+    }
+  }
+
+  function renderCompareBar() {
+    const bar = document.getElementById("compareBar");
+    const btn = document.getElementById("btnCompareToggle");
+    const meanBtn = document.getElementById("btnMeanToggle");
+    const listEl = document.getElementById("compareRunList");
+    const baseLbl = document.getElementById("compareBaseLabel");
+    const multiBtn = document.getElementById("btnOpenMultiDiff");
+    if (!bar || !btn || !listEl) return;
+    const isMean = state.compareActive && state.compareMapMode === "mean";
+    btn.classList.toggle("active", state.compareActive && !isMean);
+    if (meanBtn) meanBtn.classList.toggle("mean-active", isMean);
+    bar.classList.toggle("show", state.compareActive);
+    bar.classList.toggle("mean-mode", isMean);
+    if (!state.meta) return;
+    syncCompareRunsWithMeta();
+    const curRun = (state.meta.available_runs || []).find(r => r.run_id === state.meta.run_id);
+    const curShort = curRun ? curRun.label.replace(" (aktuell)", "") : state.meta.run_id;
+    if (baseLbl) {
+      baseLbl.textContent = isMean
+        ? `⌀ Lauf-Mittel (${curShort} + gewählte):`
+        : `Aktuell (${curShort}) minus:`;
+    }
+    const baseMs = parseRunIsoMs(state.meta.run_id);
+    const others = (state.meta.available_runs || []).filter(r => r.run_id !== state.meta.run_id).slice(0, 3);
+    const colors = (window.RunCompare && window.RunCompare.RUN_COLORS) || ["#0284c7", "#ea580c", "#16a34a", "#9333ea"];
+    if (!others.length) {
+      listEl.innerHTML = `<span style="color:var(--muted);">Keine weiteren Läufe verfügbar (Lauf prüfen).</span>`;
+      if (multiBtn) multiBtn.disabled = true;
+      return;
+    }
+    const primary = getActiveRefRun();
+    listEl.innerHTML = others.map((r, i) => {
+      const checked = state.compareRuns.includes(r.run_id);
+      const selIdx = state.compareRuns.indexOf(r.run_id);
+      const col = colors[(selIdx >= 0 ? selIdx + 1 : i + 1) % colors.length];
+      const dh = Math.round((baseMs - parseRunIsoMs(r.run_id)) / 3600000);
+      const dhTxt = dh > 0 ? `-${dh}h` : (dh < 0 ? `+${Math.abs(dh)}h` : "0h");
+      const isPrim = checked && state.compareMapMode === "diff" && r.run_id === primary;
+      const pickBtn = (checked && state.compareRuns.length >= 2 && state.compareMapMode === "diff")
+        ? `<button type="button" class="compare-map-pick${isPrim ? " active" : ""}" data-pick-ref="${escHtml(r.run_id)}" title="Diese Differenz auf der Hauptkarte anzeigen">Karte</button>`
+        : "";
+      return `<span class="compare-run-chip${checked ? " checked" : ""}${isPrim ? " map-primary" : ""}">
+        <label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer;">
+          <input type="checkbox" data-cmp-run="${escHtml(r.run_id)}" ${checked ? "checked" : ""} />
+          <span class="compare-run-swatch" style="background:${col}"></span>
+          <span>${escHtml(r.label.replace(" (aktuell)", ""))} <small style="color:var(--muted);">(${dhTxt})</small></span>
+        </label>${pickBtn}
+      </span>`;
+    }).join("");
+    listEl.querySelectorAll("input[data-cmp-run]").forEach(cb => {
+      cb.addEventListener("change", () => {
+        const rid = cb.dataset.cmpRun;
+        if (cb.checked) {
+          if (!state.compareRuns.includes(rid) && state.compareRuns.length < 3) state.compareRuns.push(rid);
+          if (!state.comparePrimaryRef) state.comparePrimaryRef = rid;
+        } else {
+          state.compareRuns = state.compareRuns.filter(x => x !== rid);
+          if (state.comparePrimaryRef === rid) state.comparePrimaryRef = state.compareRuns[0] || "";
+        }
+        state.lastContourKey = "";
+        renderCompareBar();
+        syncScaleInputs();
+        refreshLayer(true);
+      });
+    });
+    listEl.querySelectorAll("button[data-pick-ref]").forEach(b => {
+      b.addEventListener("click", ev => {
+        ev.stopPropagation();
+        state.comparePrimaryRef = b.dataset.pickRef;
+        state.lastContourKey = "";
+        renderCompareBar();
+        syncScaleInputs();
+        refreshLayer(true);
+      });
+    });
+    document.querySelectorAll("#compareMapMode button").forEach(b => {
+      b.classList.toggle("active", b.dataset.cmap === state.compareMapMode);
+    });
+    if (multiBtn) {
+      multiBtn.disabled = !state.compareRuns.length;
+      multiBtn.textContent = state.compareRuns.length > 1
+        ? `⛶ Multi-Diff (${state.compareRuns.length} Karten)`
+        : "⛶ Diff-Großformat";
+    }
+  }
+
+  function openMultiDiffView() {
+    if (!window.RunCompare || !state.meta || !state.compareRuns.length) return;
+    const baseMs = parseRunIsoMs(state.meta.run_id);
+    const curRun = (state.meta.available_runs || []).find(r => r.run_id === state.meta.run_id);
+    const baseRunLabel = curRun ? curRun.label.replace(" (aktuell)", "") : state.meta.run_id;
+    const refRuns = state.compareRuns.map(rid => {
+      const ro = (state.meta.available_runs || []).find(r => r.run_id === rid);
+      const dh = Math.round((baseMs - parseRunIsoMs(rid)) / 3600000);
+      return {
+        run_id: rid,
+        label: ro ? ro.label.replace(" (aktuell)", "") : rid,
+        deltaText: dh > 0 ? `-${dh}h (+${state.hour}h vs. +${state.hour + dh}h)` : `${dh}h`,
+      };
+    });
+    const baseLayerParams = buildLayerQuery(false);
+    baseLayerParams.delete("ref_run");
+    baseLayerParams.delete("mean_runs");
+    const baseContourParams = new URLSearchParams({
+      run: state.meta.run_id,
+      param: state.param,
+      hour: String(state.hour),
+      mode: state.mode,
+      threshold: String(state.threshold),
+      op: state.op,
+    });
+    if (state.gustFast && isGustParam(state.param) && state.mode !== "det") baseContourParams.set("gust_fast", "1");
+    const pLabel = state.meta.params?.[state.param]?.label || state.param;
+    const sym = state.op === "le" ? "≤" : "≥";
+    const unit = state.meta.params?.[state.param]?.unit || "";
+    const modeNames = {
+      det: "Hauptlauf (3h)",
+      aicon: "AICON (3h)",
+      eps_mean: "EPS Mittel (6h)",
+      eps_p50: "EPS Median (P50)",
+      eps_p10: "EPS P10",
+      eps_p90: "EPS P90",
+      eps_spread: "EPS Spread",
+      eps_prob: `Wahrsch. P(${sym} ${String(state.threshold).replace(".", ",")} ${unit})`,
+    };
+    const hm = getHourMeta(state.hour);
+    const vbNow = state.zoom > 1.001 ? getVisibleBounds() : null;
+    window.RunCompare.openMultiDiffModal({
+      modelLabel: isAiconMode() ? "DWD AICON" : "ICON-EU",
+      apiPrefix: "/api/icon-eu",
+      paramLabel: pLabel,
+      modeLabel: modeNames[state.mode] || state.mode,
+      baseRunLabel,
+      refRuns,
+      hour: state.hour,
+      timeText: hm ? `+${hm.hour}h · ${hm.time_short}` : `+${state.hour}h`,
+      aspectRatio: state.meta.grid.aspect_ratio,
+      bounds: state.meta.bounds,
+      svgW: state.svgW,
+      svgH: state.svgH,
+      initialZoom: vbNow ? { zoom: state.zoom, fx0: vbNow.fx0, fy0: vbNow.fy0 } : null,
+      reliefUrl: `/api/icon-eu/base-relief.png?t=${encodeURIComponent(state.meta.run_id)}&w=1000`,
+      buildVectorsHtml: z => buildVectorsMarkupAtZoom(z),
+      viewBox: `0 0 ${state.svgW} ${state.svgH}`,
+      opacity: Number(document.getElementById("opacitySlider").value) / 100,
+      showRelief: document.getElementById("cbRelief").checked,
+      showContours: document.getElementById("cbContours").checked,
+      baseLayerParams,
+      baseContourParams,
+      onStep: dir => document.getElementById(dir < 0 ? "btnPrev" : "btnNext")?.click(),
+    });
+  }
+
+  function buildLayerQuery(includeBbox = false) {
+    const qs = new URLSearchParams({ run: state.meta.run_id, param: state.param, hour: String(state.hour), mode: state.mode, threshold: String(state.threshold), op: state.op });
+    const meanRuns = getActiveMeanRuns();
+    const refRun = getActiveRefRun();
+    if (meanRuns.length) qs.set("mean_runs", meanRuns.join(","));
+    else if (refRun) qs.set("ref_run", refRun);
+    const ov = getScaleOverride();
+    const isScalarPrec = !refRun && isPrecParam(state.param) && state.mode !== "eps_prob" && state.mode !== "eps_spread";
+    let effPalette = (ov && ov.palette) ? ov.palette : "default";
+    if (isScalarPrec && effPalette === "default" && state.precMeteo) {
+      effPalette = "prec_meteo";
+    }
+    if (ov) {
+      if (ov.vmin !== null && ov.vmin !== undefined) qs.set("vmin", String(ov.vmin));
+      if (ov.vmax !== null && ov.vmax !== undefined) qs.set("vmax", String(ov.vmax));
+      if (ov.cutoff !== null && ov.cutoff !== undefined) qs.set("cutoff", String(ov.cutoff));
+    }
+    if (effPalette && effPalette !== "default") qs.set("palette", effPalette);
+    if (!refRun && ["t2m", "tmax24h", "tmin24h"].includes(state.param) && state.mode !== "eps_prob" && state.mode !== "eps_spread" && state.tempStep > 0) qs.set("step", String(state.tempStep));
+    if (state.gustFast && isGustParam(state.param) && state.mode !== "det") qs.set("gust_fast", "1");
+    if (includeBbox) {
+      const vb = getVisibleBounds();
+      qs.set("lat_min", vb.lat_min.toFixed(5)); qs.set("lat_max", vb.lat_max.toFixed(5));
+      qs.set("lon_min", vb.lon_min.toFixed(5)); qs.set("lon_max", vb.lon_max.toFixed(5));
+      qs.set("w", state.mapExpanded ? "1400" : "900");
+    } else {
+      qs.set("w", state.mapExpanded ? "1280" : "800");
+    }
+    return qs;
+  }
+
+  function syncLayerVisibility() {
+    const showRelief = document.getElementById("cbRelief").checked;
+    const showContours = document.getElementById("cbContours").checked;
+    const supportsContours = Boolean(getActiveRefRun()) || (supportsContoursParam(state.param) && state.mode !== "eps_prob" && state.mode !== "eps_spread");
+    const opVal = String(Number(document.getElementById("opacitySlider").value) / 100);
+    reliefImg.style.display = showRelief ? "block" : "none";
+    zoomReliefImg.style.display = showRelief ? "block" : "none";
+    overlayImg.style.opacity = opVal;
+    zoomOverlayImg.style.opacity = opVal;
+    contoursImg.style.display = (showContours && supportsContours) ? "block" : "none";
+    zoomContoursImg.style.display = (showContours && supportsContours) ? "block" : "none";
+  }
+
+  function hideZoomedLayer() { zoomedLayerWrap.classList.remove("show"); }
+  function scheduleZoomedRefresh(delayMs = 180) {
+    if (state.zoomRefreshTimer) { clearTimeout(state.zoomRefreshTimer); state.zoomRefreshTimer = null; }
+    if (!state.meta || state.zoom <= 1.15) { hideZoomedLayer(); return; }
+    state.zoomRefreshTimer = setTimeout(() => { state.zoomRefreshTimer = null; refreshZoomedHighRes(); }, delayMs);
+  }
+
+  async function refreshZoomedHighRes() {
+    if (!state.meta || state.zoom <= 1.15 || !isCurrentCached()) { hideZoomedLayer(); return; }
+    const reqId = ++state.zoomReqId;
+    const signal = newAbortSignal("zoom");
+    const vb = getVisibleBounds();
+    const bboxQs = new URLSearchParams({ lat_min: vb.lat_min.toFixed(5), lat_max: vb.lat_max.toFixed(5), lon_min: vb.lon_min.toFixed(5), lon_max: vb.lon_max.toFixed(5), w: state.mapExpanded ? "1400" : "900" });
+    const layerQs = buildLayerQuery(true);
+    const contourQs = new URLSearchParams({ run: state.meta.run_id, param: state.param, hour: String(state.hour), mode: state.mode, lat_min: vb.lat_min.toFixed(5), lat_max: vb.lat_max.toFixed(5), lon_min: vb.lon_min.toFixed(5), lon_max: vb.lon_max.toFixed(5), w: state.mapExpanded ? "1400" : "900" });
+    const meanRuns = getActiveMeanRuns();
+    const refRun = getActiveRefRun();
+    if (meanRuns.length) { contourQs.set("mean_runs", meanRuns.join(",")); contourQs.set("threshold", String(state.threshold)); contourQs.set("op", state.op); }
+    else if (refRun) { contourQs.set("ref_run", refRun); contourQs.set("threshold", String(state.threshold)); contourQs.set("op", state.op); }
+    if (state.gustFast && isGustParam(state.param) && state.mode !== "det") contourQs.set("gust_fast", "1");
+    const supportsContours = document.getElementById("cbContours").checked && (Boolean(refRun) || (supportsContoursParam(state.param) && state.mode !== "eps_prob" && state.mode !== "eps_spread"));
+    try {
+      const promises = [fetch(`/api/icon-eu/base-relief.png?${bboxQs}`, { cache: "no-store", signal }), fetch(`/api/icon-eu/layer.png?${layerQs}`, { cache: "no-store", signal })];
+      if (supportsContours) promises.push(fetch(`/api/icon-eu/contours.png?${contourQs}`, { cache: "no-store", signal }));
+      const resps = await Promise.all(promises);
+      if (reqId !== state.zoomReqId || state.zoom <= 1.15 || !resps[0].ok || !resps[1].ok) return;
+      const blobs = await Promise.all(resps.map(r => (r.ok ? r.blob() : null)));
+      if (reqId !== state.zoomReqId || state.zoom <= 1.15) return;
+      if (blobs[0]) setImgObjectUrl(zoomReliefImg, blobs[0]);
+      if (blobs[1]) setImgObjectUrl(zoomOverlayImg, blobs[1]);
+      if (supportsContours && blobs[2]) setImgObjectUrl(zoomContoursImg, blobs[2]);
+      syncLayerVisibility();
+      zoomedLayerWrap.classList.add("show");
+    } catch (_e) {}
+  }
+
+  function clampPan() {
+    const rect = mapStage.getBoundingClientRect();
+    if (state.zoom <= 1.001) { state.zoom = 1; state.panX = 0; state.panY = 0; return; }
+    state.panX = Math.min(0, Math.max(rect.width * (1 - state.zoom), state.panX));
+    state.panY = Math.min(0, Math.max(rect.height * (1 - state.zoom), state.panY));
+  }
+  function applyZoomTransform(rerenderVectors = true, triggerHighRes = true) {
+    clampPan();
+    mapRasterWrap.style.transform = `translate(${state.panX.toFixed(2)}px, ${state.panY.toFixed(2)}px) scale(${state.zoom.toFixed(4)})`;
+    updateSvgViewBox();
+    zoomLevelLabel.textContent = `${state.zoom.toFixed(1).replace(".", ",")}×`;
+    btnZoomOut.disabled = state.zoom <= 1.001;
+    btnZoomReset.disabled = state.zoom <= 1.001;
+    btnZoomIn.disabled = state.zoom >= state.maxZoom - 0.001;
+    mapStage.classList.toggle("zoomed", state.zoom > 1.001);
+    mapZoomHint.textContent = state.zoom > 1.001 ? "Ziehen: Verschieben · Mausrad: Zoom · Klick: Punkt-Analyse" : "Mausrad: Zoom · Klick: Punkt-Analyse";
+    if (rerenderVectors) { renderBorders(); renderRegionHighlight(); renderCities(); renderPin(); }
+    if (triggerHighRes) { hideZoomedLayer(); scheduleZoomedRefresh(180); }
+  }
+  function zoomAt(newZoom, anchorX, anchorY) {
+    const oldZoom = state.zoom, clamped = Math.max(state.minZoom, Math.min(state.maxZoom, newZoom));
+    if (Math.abs(clamped - oldZoom) < 0.0005) return;
+    const rect = mapStage.getBoundingClientRect();
+    const ax = anchorX !== undefined ? anchorX : rect.width / 2, ay = anchorY !== undefined ? anchorY : rect.height / 2;
+    const mapX = (ax - state.panX) / oldZoom, mapY = (ay - state.panY) / oldZoom;
+    state.zoom = clamped; state.panX = ax - mapX * clamped; state.panY = ay - mapY * clamped;
+    applyZoomTransform(true, true);
+  }
+
+  async function refreshContours(force = false) {
+    if (!state.meta) return;
+    syncLayerVisibility();
+    if (!document.getElementById("cbContours").checked) return;
+    const meanRuns = getActiveMeanRuns();
+    const refRun = getActiveRefRun();
+    const supports = Boolean(refRun) || (supportsContoursParam(state.param) && state.mode !== "eps_prob" && state.mode !== "eps_spread");
+    if (!supports) { state.lastContourKey = ""; return; }
+    const ckey = `${state.meta.run_id}|${refRun}|${meanRuns.join(",")}|${state.param}|${state.hour}|${state.mode}|${state.mode === "eps_prob" ? state.threshold + state.op : ""}|${state.gustFast ? 1 : 0}|${state.mapExpanded ? 1280 : 800}`;
+    if (!force && ckey === state.lastContourKey && contoursImg.src) return;
+    const reqId = ++state.contourReqId;
+    const signal = newAbortSignal("contour");
+    const qs = new URLSearchParams({ run: state.meta.run_id, param: state.param, hour: String(state.hour), mode: state.mode, w: state.mapExpanded ? "1280" : "800" });
+    if (meanRuns.length) { qs.set("mean_runs", meanRuns.join(",")); qs.set("threshold", String(state.threshold)); qs.set("op", state.op); }
+    else if (refRun) { qs.set("ref_run", refRun); qs.set("threshold", String(state.threshold)); qs.set("op", state.op); }
+    if (state.gustFast && isGustParam(state.param) && state.mode !== "det") qs.set("gust_fast", "1");
+    try {
+      const resp = await fetch(`/api/icon-eu/contours.png?${qs}`, { cache: "no-store", signal });
+      if (reqId !== state.contourReqId || !resp.ok) return;
+      const blob = await resp.blob();
+      if (reqId !== state.contourReqId) return;
+      setImgObjectUrl(contoursImg, blob);
+      state.lastContourKey = ckey;
+      syncLayerVisibility();
+    } catch (_e) {}
+  }
+
+  async function refreshLayer(updateContours = true) {
+    if (!state.meta) return;
+    saveViewState();
+    const reqId = ++state.layerReqId;
+    const signal = newAbortSignal("layer");
+    const hour = state.hour;
+    const cached = isCurrentCached();
+
+    abortReq("zoom");
+    hideZoomedLayer();
+    abortReq("point");
+    if (updateContours) {
+      abortReq("contour");
+      contoursImg.style.display = "none";
+      state.lastContourKey = "";
+    }
+
+    updateTimeLabel();
+    syncLayerVisibility();
+    if (updateContours && !cached) contoursImg.style.display = "none";
+
+    const meanRuns = getActiveMeanRuns();
+    const refRun = getActiveRefRun();
+    const isMulti = Boolean(refRun) || meanRuns.length > 0;
+    const pLabel = state.meta.params?.[state.param]?.label || state.param;
+    const loadMsg = meanRuns.length
+      ? `⏳ Berechne ${isAiconMode() ? "AICON" : "ICON-EU"} Lauf-Mittel (${meanRuns.length + 1} Läufe, ${pLabel} +${hour}h)…`
+      : (refRun
+          ? `⏳ Berechne ${isAiconMode() ? "AICON" : "ICON-EU"} Lauf-Differenz (${pLabel} +${hour}h)…`
+          : (cached
+              ? `⏳ Rendere ${pLabel} +${hour}h…`
+              : (isAiconMode()
+                  ? `⏳ Lade DWD AICON ${pLabel} +${hour}h…`
+                  : (state.mode === "det"
+                      ? `⏳ Lade ICON-EU ${pLabel} +${hour}h…`
+                      : `⏳ Lade 40 ICON-EU-EPS Member (${pLabel}) +${hour}h…`))));
+    showLoadingDelayed(loadMsg, !cached || isMulti);
+
+    if (cached && !isMulti && updateContours) refreshContours(false);
+
+    try {
+      const resp = await fetch(`/api/icon-eu/layer.png?${buildLayerQuery(false)}`, { cache: "no-store", signal });
+      if (reqId !== state.layerReqId) return;
+      if (!resp.ok) {
+        let msg = `HTTP ${resp.status}`;
+        try { const txt = await resp.text(); const j = JSON.parse(txt); msg = j.error || txt || msg; } catch (_e) {}
+        throw new Error(msg);
+      }
+      const legHeader = resp.headers.get("X-Legend-JSON");
+      if (legHeader) renderLegend(JSON.parse(decodeURIComponent(legHeader)));
+      const blob = await resp.blob();
+      if (reqId !== state.layerReqId) return;
+      setImgObjectUrl(overlayImg, blob);
+      const c = state.meta.cached[state.param];
+      if (!isMulti) {
+        if (isAiconMode()) {
+          const ac = state.meta.aicon?.cached?.[state.param];
+          if (Array.isArray(ac) && !ac.includes(hour)) ac.push(hour);
+        } else if (isPrecParam(state.param)) {
+          syncPrecCacheFromTot(state.mode === "det" ? "det" : "eps", hour, state.param);
+        } else if (isSnowPrecParam(state.param)) {
+          syncSnowCacheFromTot(state.mode === "det" ? "det" : "eps", hour, state.param);
+        } else if (c) {
+          if (state.mode === "det") { if (!c.det.includes(hour)) c.det.push(hour); }
+          else { if (!c.eps.includes(hour)) c.eps.push(hour); }
+        }
+      }
+      updateTimeLabel();
+      if (!cached || isMulti) syncCacheStatusFromServer(true);
+      if (updateContours && (!cached || isMulti)) refreshContours(false);
+      if (state.zoom > 1.15) { hideZoomedLayer(); scheduleZoomedRefresh(0); }
+      refreshPoint();
+      if (regionCtrl && regionCtrl.isActive()) regionCtrl.refresh(false);
+      if (window.RunCompare && window.RunCompare.isMultiDiffOpen()) openMultiDiffView();
+    } catch (err) {
+      if (err && err.name === "AbortError") return;
+      if (reqId !== state.layerReqId) return;
+      showBanner(`${isMulti ? "ℹ️ " : "❌ Fehler beim Laden: "}${escHtml(err.message || String(err))}`, isMulti ? "" : "err");
+      if (isMulti) {
+        refreshPoint();
+        if (regionCtrl && regionCtrl.isActive()) regionCtrl.refresh(false);
+        if (window.RunCompare && window.RunCompare.isMultiDiffOpen()) openMultiDiffView();
+      }
+    } finally {
+      if (reqId === state.layerReqId) clearLoading();
+    }
+  }
+
+  function computeNiceIntAxis(rawMin, rawMax, unit) {
+    if (unit === "%") return { yMin: 0, yMax: 100, ticks: [0, 25, 50, 75, 100] };
+    const allowNegative = (unit === "°C") || (rawMin < 0);
+    const lo = allowNegative ? rawMin : Math.max(0, rawMin);
+    const hi = Math.max(lo, rawMax);
+    const span = hi - lo;
+    const padTop = span > 0 ? span * 0.08 : (unit === "m" ? 150 : 1);
+    const padBot = allowNegative ? (span > 0 ? span * 0.08 : 1) : 0;
+    const pMin = allowNegative ? (lo - padBot) : Math.max(0, lo - (lo > 0 ? span * 0.06 : 0));
+    const pMax = hi + padTop;
+    const candidates = [1, 2, 5, 10, 15, 20, 25, 50, 100, 200, 250, 500, 1000, 2000];
+    let step = candidates.find(s => (Math.ceil(pMax / s) - Math.floor(pMin / s)) <= 6);
+    if (!step) step = Math.max(1, Math.ceil((pMax - pMin) / 5));
+    let yMin = Math.floor(pMin / step) * step;
+    if (!allowNegative) yMin = Math.max(0, yMin);
+    let yMax = Math.ceil(pMax / step) * step;
+    if (yMax <= yMin) yMax = yMin + step;
+    const ticks = [];
+    for (let v = yMin; v <= yMax + 1e-6; v += step) ticks.push(Math.round(v));
+    return { yMin, yMax, ticks };
+  }
+
+  function formatAxisDayTime(ts, hour) {
+    const pt = ts.find(p => p.hour === hour)
+      || state.meta?.hours?.find(hm => hm.hour === hour)
+      || state.meta?.aicon?.hours?.find(hm => hm.hour === hour);
+    const raw = pt?.time_short || "";
+    const m = raw.match(/^([A-Za-zÄÖÜäöü]{2}),?\s+\d{2}\.\d{2}\.\s+(\d{2}:\d{2})/);
+    return m ? `${m[1]} ${m[2]}` : "";
+  }
+
+  function buildMemberHistogramSvg(members, detVal, unit, threshold, showThr, opts = {}) {
+    const large = Boolean(opts && opts.large);
+    const valid = members.filter(v => v !== null && v !== undefined).sort((a, b) => a - b);
+    if (!valid.length) return `<div class="placeholder">Keine gültigen Ensemble-Werte an diesem Punkt.</div>`;
+    const W = large ? 860 : 420;
+    const H = large ? 350 : 148;
+    const padL = large ? 56 : 42, padR = large ? 22 : 12, padT = large ? 24 : 16, padB = large ? 36 : 24;
+    const fs = large ? 12 : 9.5;
+    const plotW = W - padL - padR, plotH = H - padT - padB;
+    const allVals = valid.slice();
+    if (detVal !== null && detVal !== undefined) allVals.push(detVal);
+    if (showThr && Number.isFinite(threshold)) allVals.push(threshold);
+    const { yMin, yMax, ticks } = computeNiceIntAxis(Math.min(...allVals), Math.max(...allVals), unit);
+    const xOf = i => padL + ((i + 0.5) / valid.length) * plotW;
+    const yOf = v => padT + plotH - ((v - yMin) / (yMax - yMin)) * plotH;
+    const parts = [];
+    for (const val of ticks) {
+      const y = yOf(val);
+      parts.push(`<line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}" stroke="#e6ebf1" stroke-width="1"/>`);
+      parts.push(`<text x="${padL - 6}" y="${(y + (large ? 4 : 3.5)).toFixed(1)}" text-anchor="end" font-size="${fs}" fill="#64748b">${String(val)}</text>`);
+    }
+    const barW = Math.max(large ? 10 : 3, (plotW / valid.length) * 0.72);
+    valid.forEach((v, i) => {
+      const x = xOf(i) - barW / 2, yBase = yOf(Math.max(yMin, Math.min(yMax, 0))), yVal = yOf(v);
+      const vTxt = `${Number(v).toFixed(1).replace(".", ",")} ${unit}`;
+      parts.push(`<rect x="${x.toFixed(1)}" y="${Math.min(yBase, yVal).toFixed(1)}" width="${barW.toFixed(1)}" height="${Math.max(2, Math.abs(yBase - yVal)).toFixed(1)}" rx="${large ? 2.5 : 1.5}" fill="#60a5fa" opacity="0.88"><title>Rang ${i + 1}: ${escHtml(vTxt)}</title></rect>`);
+    });
+    if (detVal !== null && detVal !== undefined) {
+      const dy = yOf(detVal);
+      parts.push(`<line x1="${padL}" y1="${dy.toFixed(1)}" x2="${W - padR}" y2="${dy.toFixed(1)}" stroke="#0f172a" stroke-width="${large ? 2.2 : 1.8}" stroke-dasharray="5,3"/>`);
+      parts.push(`<text x="${padL + 6}" y="${Math.max(padT + fs, dy - 4).toFixed(1)}" font-size="${fs}" font-weight="600" fill="#0f172a">Hauptlauf: ${detVal.toFixed(1).replace(".", ",")} ${unit}</text>`);
+    }
+    if (showThr && Number.isFinite(threshold)) {
+      const ty = yOf(threshold);
+      parts.push(`<line x1="${padL}" y1="${ty.toFixed(1)}" x2="${W - padR}" y2="${ty.toFixed(1)}" stroke="#dc2626" stroke-width="${large ? 2.0 : 1.5}" stroke-dasharray="3,2"/>`);
+      parts.push(`<text x="${W - padR - 4}" y="${Math.max(padT + fs, ty - 4).toFixed(1)}" text-anchor="end" font-size="${fs}" fill="#dc2626">Schwelle ${String(threshold).replace(".", ",")} ${unit}</text>`);
+    }
+    parts.push(`<text x="${(padL + W - padR) / 2}" y="${H - (large ? 10 : 6)}" text-anchor="middle" font-size="${fs}" fill="#64748b">${valid.length} Ensemble-Member (sortiert)</text>`);
+    parts.push(`<rect x="${padL}" y="${padT}" width="${plotW}" height="${plotH}" fill="none" stroke="#cbd5e1" stroke-width="1"/>`);
+    return `<svg viewBox="0 0 ${W} ${H}">${parts.join("")}</svg>`;
+  }
+
+  function buildProbTimeseriesSvg(ts, op, threshold, unit, activeHour, opts = {}) {
+    const large = Boolean(opts && opts.large);
+    const probPts = ts.filter(p => p.eps_prob !== null && p.eps_prob !== undefined);
+    if (!probPts.length) return `<div class="placeholder">Noch keine Ensemble-Zeitschritte im Cache – nutze „Vorladen“ oben rechts.</div>`;
+    const W = large ? 860 : 420;
+    const H = large ? 340 : 148;
+    const padL = large ? 56 : 42, padR = large ? 28 : 18, padT = large ? 22 : 14, padB = large ? 48 : 36;
+    const fs = large ? 12 : 9.5;
+    const plotW = W - padL - padR, plotH = H - padT - padB;
+    const xOf = h => padL + (h / 120) * plotW;
+    const yOf = v => padT + plotH - (v / 100) * plotH;
+    const parts = [];
+    for (const val of [0, 25, 50, 75, 100]) {
+      const y = yOf(val);
+      parts.push(`<line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}" stroke="#e6ebf1" stroke-width="1"/>`);
+      parts.push(`<text x="${padL - 6}" y="${(y + (large ? 4 : 3.5)).toFixed(1)}" text-anchor="end" font-size="${fs}" fill="#64748b">${val} %</text>`);
+    }
+    const xStep = large ? 12 : 24;
+    for (let h = 0; h <= 120; h += xStep) {
+      const x = xOf(h);
+      const dtLbl = formatAxisDayTime(ts, h);
+      parts.push(`<line x1="${x.toFixed(1)}" y1="${padT}" x2="${x.toFixed(1)}" y2="${H - padB}" stroke="#f1f5f9" stroke-width="1"/>`);
+      if (dtLbl && (!large || h % 24 === 0)) {
+        parts.push(`<text x="${x.toFixed(1)}" y="${H - (large ? 26 : 20)}" text-anchor="middle" font-size="${large ? 11 : 8.5}" font-weight="600" fill="#334155">${escHtml(dtLbl)}</text>`);
+        parts.push(`<text x="${x.toFixed(1)}" y="${H - (large ? 10 : 8)}" text-anchor="middle" font-size="${large ? 10.5 : 8.3}" fill="#64748b">+${h}h</text>`);
+      } else {
+        parts.push(`<text x="${x.toFixed(1)}" y="${H - (large ? 10 : 10)}" text-anchor="middle" font-size="${large ? 10.5 : 9}" fill="#64748b">+${h}h</text>`);
+      }
+    }
+    parts.push(`<line x1="${xOf(activeHour).toFixed(1)}" y1="${padT}" x2="${xOf(activeHour).toFixed(1)}" y2="${padT + plotH}" stroke="#64748b" stroke-width="1.2" stroke-dasharray="3,2"/>`);
+    if (probPts.length >= 2) {
+      const linePts = probPts.map(p => `${xOf(p.hour).toFixed(1)},${yOf(p.eps_prob).toFixed(1)}`).join(" ");
+      const areaPts = `${xOf(probPts[0].hour).toFixed(1)},${yOf(0).toFixed(1)} ${linePts} ${xOf(probPts[probPts.length - 1].hour).toFixed(1)},${yOf(0).toFixed(1)}`;
+      parts.push(`<polygon points="${areaPts}" fill="#7c3aed" opacity="0.18"/>`);
+      parts.push(`<polyline points="${linePts}" fill="none" stroke="#7c3aed" stroke-width="${large ? 2.6 : 2.1}" stroke-linejoin="round"/>`);
+    }
+    const sym = op === "le" ? "≤" : "≥";
+    for (const p of probPts) {
+      const cx = xOf(p.hour), cy = yOf(p.eps_prob);
+      const isAct = p.hour === activeHour;
+      const r = isAct ? (large ? 5.5 : 4.5) : (large ? 3.5 : 2.6);
+      const pTxt = `${String(p.eps_prob).replace(".", ",")} %`;
+      parts.push(`<circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${r}" fill="${isAct ? "#a855f7" : "#7c3aed"}" stroke="#fff" stroke-width="1.2"><title>+${p.hour}h (${escHtml(p.time_short || "")}): P(${sym} ${threshold} ${unit}) = ${escHtml(pTxt)}</title></circle>`);
+      if (isAct || (large && probPts.length <= 22)) {
+        const ty = Math.max(padT + fs, cy - (isAct ? 9 : 7));
+        parts.push(`<text x="${cx.toFixed(1)}" y="${ty.toFixed(1)}" text-anchor="middle" font-size="${isAct ? fs : 10}" font-weight="${isAct ? "700" : "500"}" fill="${isAct ? "#7c3aed" : "#64748b"}">${Math.round(p.eps_prob)}%</text>`);
+      }
+    }
+    parts.push(`<rect x="${padL}" y="${padT}" width="${plotW}" height="${plotH}" fill="none" stroke="#cbd5e1" stroke-width="1"/>`);
+    return `<svg viewBox="0 0 ${W} ${H}">${parts.join("")}</svg>`;
+  }
+
+  function buildTimeseriesSvg(ts, unit, activeHour, opts = {}) {
+    const hsurfM = (opts && Number.isFinite(Number(opts.hsurfM))) ? Number(opts.hsurfM) : null;
+    const dec = (opts && Number.isFinite(Number(opts.decimals))) ? Number(opts.decimals) : 1;
+    const large = Boolean(opts && opts.large);
+    const showMembers = Boolean(opts && opts.showMembers);
+    const showThr = Boolean(opts && opts.showThreshold && Number.isFinite(Number(opts.threshold)));
+    const thrVal = showThr ? Number(opts.threshold) : null;
+    const aiconObj = (opts && opts.showAicon && opts.aicon && Array.isArray(opts.aicon.timeseries)) ? opts.aicon : null;
+    const aiconPts = aiconObj ? aiconObj.timeseries.filter(p => p.val !== null && p.val !== undefined) : [];
+    const hasMain = ts.some(p => p.det !== null || p.eps_p50 !== null || p.det_at_ground);
+    if (!hasMain && !aiconPts.length) return `<div class="placeholder">Noch keine Zeitschritte im Cache – nutze „Vorladen“ oben rechts.</div>`;
+    const W = large ? 860 : 420;
+    const H = large ? 370 : 168;
+    const padL = large ? 58 : 46, padR = large ? 28 : 22, padT = large ? 20 : 12, padB = large ? 48 : 38;
+    const fs = large ? 12 : 9.5;
+    const plotW = W - padL - padR, plotH = H - padT - padB;
+    const vals = [];
+    for (const p of ts) {
+      if (p.det !== null) vals.push(p.det);
+      if (p.eps_p10 !== null) vals.push(p.eps_p10);
+      if (p.eps_p90 !== null) vals.push(p.eps_p90);
+      if (p.eps_p50 !== null) vals.push(p.eps_p50);
+      if (showMembers && Array.isArray(p.eps_members)) {
+        for (const mv of p.eps_members) if (mv !== null && mv !== undefined) vals.push(mv);
+      }
+    }
+    for (const p of aiconPts) vals.push(p.val);
+    if (hsurfM !== null) vals.push(hsurfM);
+    if (showThr) vals.push(thrVal);
+    const { yMin, yMax, ticks } = computeNiceIntAxis(Math.min(...vals), Math.max(...vals), unit);
+    const maxAiconH = aiconObj ? Number(aiconObj.max_hour || 120) : 120;
+    const use180 = Boolean(aiconObj && maxAiconH > 120 && (activeHour > 120 || opts.aiconOnly || aiconPts.some(p => p.hour > 120)));
+    const maxH = use180 ? maxAiconH : 120;
+    const xOf = h => padL + (h / maxH) * plotW, yOf = v => padT + plotH - ((v - yMin) / (yMax - yMin)) * plotH;
+    const parts = [];
+    for (const val of ticks) {
+      const y = yOf(val);
+      parts.push(`<line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}" stroke="#e6ebf1" stroke-width="1"/>`);
+      parts.push(`<text x="${padL - 6}" y="${(y + (large ? 4 : 3.5)).toFixed(1)}" text-anchor="end" font-size="${fs}" fill="#64748b">${String(val)}</text>`);
+    }
+    const tickHours = use180
+      ? (large ? [0, 24, 48, 72, 96, 120, 144, 168, 180] : [0, 48, 96, 144, 180])
+      : (large ? [0, 12, 24, 36, 48, 60, 72, 84, 96, 108, 120] : [0, 24, 48, 72, 96, 120]);
+    for (const h of tickHours) {
+      const x = xOf(h);
+      const dtLbl = formatAxisDayTime(ts, h);
+      parts.push(`<line x1="${x.toFixed(1)}" y1="${padT}" x2="${x.toFixed(1)}" y2="${H - padB}" stroke="#f1f5f9" stroke-width="1"/>`);
+      if (dtLbl && (!large || h % 24 === 0)) {
+        parts.push(`<text x="${x.toFixed(1)}" y="${H - (large ? 26 : 22)}" text-anchor="middle" font-size="${large ? 11 : 8.5}" font-weight="600" fill="#334155">${escHtml(dtLbl)}</text>`);
+        parts.push(`<text x="${x.toFixed(1)}" y="${H - (large ? 10 : 10)}" text-anchor="middle" font-size="${large ? 10.5 : 8.3}" fill="#64748b">+${h}h</text>`);
+      } else {
+        parts.push(`<text x="${x.toFixed(1)}" y="${H - (large ? 10 : 12)}" text-anchor="middle" font-size="${large ? 10.5 : 9.5}" fill="#64748b">+${h}h</text>`);
+      }
+    }
+    if (use180 && !opts.aiconOnly) {
+      const x120 = xOf(120);
+      parts.push(`<line x1="${x120.toFixed(1)}" y1="${padT}" x2="${x120.toFixed(1)}" y2="${padT + plotH}" stroke="#d97706" stroke-width="1" stroke-dasharray="2,3" opacity="0.55"/>`);
+    }
+    if (hsurfM !== null) {
+      const hy = yOf(hsurfM);
+      parts.push(`<line x1="${padL}" y1="${hy.toFixed(1)}" x2="${W - padR}" y2="${hy.toFixed(1)}" stroke="#78716c" stroke-width="1.4" stroke-dasharray="5,3"/>`);
+      parts.push(`<text x="${W - padR - 4}" y="${Math.max(padT + fs, hy - 3).toFixed(1)}" text-anchor="end" font-size="${large ? 11 : 8.8}" font-weight="600" fill="#57534e">Modellhöhe: ${Math.round(hsurfM)} m</text>`);
+    }
+    if (showThr) {
+      const ty = yOf(thrVal);
+      parts.push(`<line x1="${padL}" y1="${ty.toFixed(1)}" x2="${W - padR}" y2="${ty.toFixed(1)}" stroke="#dc2626" stroke-width="${large ? 1.8 : 1.4}" stroke-dasharray="4,3"/>`);
+      parts.push(`<text x="${W - padR - 4}" y="${Math.max(padT + fs, ty - 4).toFixed(1)}" text-anchor="end" font-size="${large ? 11 : 8.8}" font-weight="600" fill="#dc2626">Schwelle ${String(thrVal).replace(".", ",")} ${unit}</text>`);
+    }
+    parts.push(`<line x1="${xOf(activeHour).toFixed(1)}" y1="${padT}" x2="${xOf(activeHour).toFixed(1)}" y2="${padT + plotH}" stroke="#64748b" stroke-width="1.2" stroke-dasharray="3,2"/>`);
+
+    const memPts = showMembers ? ts.filter(p => Array.isArray(p.eps_members) && p.eps_members.length > 0) : [];
+    const epsPts = ts.filter(p => p.eps_p10 !== null && p.eps_p90 !== null);
+    if (showMembers && memPts.length >= 1) {
+      const nMem = Math.max(...memPts.map(p => p.eps_members.length));
+      const sw = large ? 1.2 : 0.95;
+      const op = large ? 0.36 : 0.28;
+      for (let m = 0; m < nMem; m++) {
+        const pts = [];
+        for (const p of memPts) {
+          const v = p.eps_members[m];
+          if (v !== null && v !== undefined) pts.push([xOf(p.hour), yOf(v), p.hour, v]);
+        }
+        if (pts.length >= 2) {
+          const pStr = pts.map(pt => `${pt[0].toFixed(1)},${pt[1].toFixed(1)}`).join(" ");
+          parts.push(`<polyline class="eps-member-line" points="${pStr}" fill="none" stroke="#8b5cf6" stroke-opacity="${op}" stroke-width="${sw}" stroke-linejoin="round"><title>Member ${m + 1}</title></polyline>`);
+        } else if (pts.length === 1) {
+          parts.push(`<circle cx="${pts[0][0].toFixed(1)}" cy="${pts[0][1].toFixed(1)}" r="${large ? 2.2 : 1.7}" fill="#8b5cf6" opacity="0.45"><title>Member ${m + 1}: ${Number(pts[0][3]).toFixed(dec).replace(".", ",")} ${unit}</title></circle>`);
+        }
+      }
+      if (epsPts.length >= 2) {
+        parts.push(`<polyline points="${epsPts.map(p => `${xOf(p.hour).toFixed(1)},${yOf(p.eps_p50).toFixed(1)}`).join(" ")}" fill="none" stroke="#7c3aed" stroke-width="${large ? 2.4 : 1.9}" stroke-dasharray="5,3"/>`);
+      }
+    } else if (epsPts.length >= 2) {
+      parts.push(`<polygon points="${epsPts.map(p => `${xOf(p.hour).toFixed(1)},${yOf(p.eps_p90).toFixed(1)}`).join(" ")} ${[...epsPts].reverse().map(p => `${xOf(p.hour).toFixed(1)},${yOf(p.eps_p10).toFixed(1)}`).join(" ")}" fill="#7c3aed" opacity="0.22"/>`);
+      parts.push(`<polyline points="${epsPts.map(p => `${xOf(p.hour).toFixed(1)},${yOf(p.eps_p50).toFixed(1)}`).join(" ")}" fill="none" stroke="#7c3aed" stroke-width="${large ? 2.2 : 1.8}" stroke-dasharray="4,2"/>`);
+    } else if (epsPts.length === 1) {
+      const p = epsPts[0];
+      parts.push(`<line x1="${xOf(p.hour).toFixed(1)}" y1="${yOf(p.eps_p10).toFixed(1)}" x2="${xOf(p.hour).toFixed(1)}" y2="${yOf(p.eps_p90).toFixed(1)}" stroke="#7c3aed" stroke-width="3.5" opacity="0.65"/>`);
+      parts.push(`<circle cx="${xOf(p.hour).toFixed(1)}" cy="${yOf(p.eps_p50).toFixed(1)}" r="3.5" fill="#7c3aed"/>`);
+    }
+    if (!opts.aiconOnly) {
+      const detPts = ts.filter(p => p.det !== null);
+      if (detPts.length >= 2) parts.push(`<polyline points="${detPts.map(p => `${xOf(p.hour).toFixed(1)},${yOf(p.det).toFixed(1)}`).join(" ")}" fill="none" stroke="#0284c7" stroke-width="${large ? 2.6 : 2.1}" stroke-linejoin="round"/>`);
+      for (const p of detPts) {
+        const r = p.hour === activeHour ? (large ? 5.4 : 4.2) : (large ? 3.0 : 2.1);
+        parts.push(`<circle cx="${xOf(p.hour).toFixed(1)}" cy="${yOf(p.det).toFixed(1)}" r="${r}" fill="#0284c7"><title>+${p.hour}h: Hauptlauf ${Number(p.det).toFixed(dec).replace(".", ",")} ${unit}</title></circle>`);
+      }
+    }
+    if (aiconPts.length >= 2) {
+      parts.push(`<polyline points="${aiconPts.map(p => `${xOf(p.hour).toFixed(1)},${yOf(p.val).toFixed(1)}`).join(" ")}" fill="none" stroke="#d97706" stroke-width="${large ? 2.5 : 2.0}" stroke-linejoin="round"/>`);
+    }
+    for (const p of aiconPts) {
+      const r = p.hour === activeHour ? (large ? 5.2 : 4.0) : (large ? 2.7 : 1.9);
+      parts.push(`<circle cx="${xOf(p.hour).toFixed(1)}" cy="${yOf(p.val).toFixed(1)}" r="${r}" fill="#d97706"><title>+${p.hour}h: AICON ${Number(p.val).toFixed(dec).replace(".", ",")} ${unit}</title></circle>`);
+    }
+    if (hsurfM !== null) {
+      for (const p of ts) {
+        if (p.det_at_ground) {
+          const cx = xOf(p.hour), cy = yOf(hsurfM), r = p.hour === activeHour ? 4.5 : 3.0;
+          parts.push(`<polygon points="${cx.toFixed(1)},${(cy - r).toFixed(1)} ${(cx + r).toFixed(1)},${cy.toFixed(1)} ${cx.toFixed(1)},${(cy + r).toFixed(1)} ${(cx - r).toFixed(1)},${cy.toFixed(1)}" fill="#6366f1" stroke="#fff" stroke-width="0.9"/>`);
+        }
+      }
+    }
+    parts.push(`<rect x="${padL}" y="${padT}" width="${plotW}" height="${plotH}" fill="none" stroke="#cbd5e1" stroke-width="1"/>`);
+    return `<svg viewBox="0 0 ${W} ${H}">${parts.join("")}</svg>`;
+  }
+
+  function renderChartModal() {
+    const bd = document.getElementById("chartModalBackdrop");
+    const d = state.lastPointData;
+    if (!bd || !state.modalChartKind || !d) return;
+    const dec = Number.isFinite(Number(d.decimals)) ? Number(d.decimals) : 1;
+    const sym = d.op === "le" ? "≤" : "≥";
+    const cityText = d.nearest_city ? (d.nearest_km <= 12 ? d.nearest_city : `bei ${d.nearest_city} (${d.nearest_km} km)`) : "Ausgewählter Punkt";
+    const locSub = `${cityText} · ${d.lat.toFixed(3)}° N, ${d.lon.toFixed(3)}° E · Modellhöhe ${d.hsurf_m !== null ? Math.round(d.hsurf_m) + " m" : "–"}`;
+    const btnMem = document.getElementById("btnModalMembers");
+    const btnAicon = document.getElementById("btnModalAicon");
+    const titleEl = document.getElementById("chartModalTitle");
+    const subEl = document.getElementById("chartModalSub");
+    const bodyEl = document.getElementById("chartModalBody");
+    const cmpSeg = document.getElementById("modalCompareSeg");
+
+    btnMem.style.display = "none";
+    if (btnAicon) btnAicon.style.display = "none";
+    if (cmpSeg) cmpSeg.style.display = "none";
+    if (state.modalChartKind === "compare" && window.RunCompare && state.lastCompareData) {
+      const cmp = state.lastCompareData;
+      const mInfo = window.RunCompare.metricInfo(cmp, state.mode);
+      const isDiff = state.compareChartStyle === "diff";
+      titleEl.textContent = `Lauf-Vergleich (${isDiff ? "Differenz Δ" : "Absolut"}) – ${cmp.label} · ${mInfo.label}`;
+      subEl.textContent = `${locSub} · ${cmp.runs.map(r => r.label).join(" vs. ")}`;
+      if (cmpSeg) {
+        cmpSeg.style.display = "inline-flex";
+        cmpSeg.querySelectorAll("button[data-modal-rc]").forEach(b => {
+          b.classList.toggle("active", b.dataset.modalRc === state.compareChartStyle);
+        });
+      }
+      const legHtml = isDiff
+        ? cmp.runs.slice(1).map((r, i) => `<span class="compare-legend-item"><span class="compare-run-swatch" style="background:${window.RunCompare.RUN_COLORS[(i + 1) % 4]}"></span>${escHtml(cmp.runs[0].label)} − ${escHtml(r.label)}</span>`).join("")
+        : cmp.runs.map((r, i) => `<span class="compare-legend-item"><span class="compare-run-swatch" style="background:${window.RunCompare.RUN_COLORS[i % 4]}"></span>${escHtml(r.label)}${r.is_base ? " (Akt.)" : ` (-${r.delta_h}h)`}</span>`).join("");
+      bodyEl.innerHTML =
+        `<div class="compare-legend-strip" style="font-size:0.84rem;margin-bottom:8px;">${legHtml}</div>` +
+        window.RunCompare.buildLineChartSvg(cmp, state.mode, state.compareChartStyle, { large: true });
+    } else if (state.modalChartKind === "hist") {
+      const s = d.eps_stats || {};
+      titleEl.textContent = `Ensemble-Verteilung (+${d.hour}h, 40 Member) – ${d.label}`;
+      subEl.textContent = `${locSub} · Min ${fmtVal(s.min, d.unit, dec)} · Max ${fmtVal(s.max, d.unit, dec)}`;
+      bodyEl.innerHTML = buildMemberHistogramSvg(d.eps_members || [], d.det, d.unit, d.threshold, state.mode === "eps_prob", { large: true });
+    } else if (state.modalChartKind === "prob") {
+      titleEl.textContent = `Wahrscheinlichkeit P(${sym} ${String(d.threshold).replace(".", ",")} ${d.unit}) – ${d.label}`;
+      subEl.textContent = `${locSub} · 5-Tage-Verlauf 0–120 h (ICON-EU-EPS)`;
+      bodyEl.innerHTML = buildProbTimeseriesSvg(d.timeseries || [], d.op, d.threshold, d.unit, d.hour, { large: true });
+    } else if (state.modalChartKind === "ts") {
+      const aiconAvail = Boolean(d.aicon);
+      const showAiconNow = Boolean(d.aicon_only || (aiconAvail && (state.showAicon || state.mode === "aicon")));
+      const modalMaxH = (showAiconNow && d.aicon && d.aicon.max_hour > 120 && (d.hour > 120 || d.aicon_only || (d.aicon.timeseries || []).some(p => p.hour > 120 && p.val !== null))) ? d.aicon.max_hour : 120;
+      titleEl.textContent = `Verlauf 0–${modalMaxH} h – ${d.label}`;
+      subEl.textContent = locSub;
+      if (d.eps_supported && !d.height_analysis && !d.aicon_only) {
+        btnMem.style.display = "inline-block";
+        btnMem.classList.toggle("active", state.showMembers);
+        btnMem.textContent = state.showMembers ? "Einzelläufe: An" : "Einzelläufe";
+      }
+      if (btnAicon && aiconAvail && !d.aicon_only && !d.height_analysis) {
+        btnAicon.style.display = "inline-block";
+        btnAicon.classList.toggle("active", showAiconNow);
+        btnAicon.textContent = showAiconNow ? "+ AICON: An" : "+ AICON";
+      }
+      const tsOpts = d.height_analysis
+        ? { hsurfM: d.height_analysis.hsurf_m, decimals: 0, large: true }
+        : { decimals: dec, large: true, showMembers: state.showMembers, showThreshold: state.mode === "eps_prob", threshold: d.threshold, showAicon: showAiconNow, aicon: d.aicon, aiconOnly: Boolean(d.aicon_only) };
+      const aiconLegPart = showAiconNow
+        ? (d.aicon?.cached_count > 0 ? ` · <span style="color:#d97706;">―</span> AICON (3h)` : ` · <span style="color:#d97706;">―</span> AICON (nicht im Cache)`)
+        : "";
+      const legendHtml = d.aicon_only
+        ? `<span><span style="color:#d97706;">―</span> DWD AICON Hauptlauf (3h)</span>`
+        : (d.height_analysis
+            ? `<span><span style="color:#0284c7;">―</span> Hauptlauf 3h · <span style="color:#78716c;">┅</span> Modellhöhe (HSURF)</span>`
+            : (state.showMembers
+                ? `<span><span style="color:#0284c7;">―</span> Hauptlauf 3h · <span style="color:#7c3aed;">┅</span> Median (P50) · <span style="color:#8b5cf6;">―</span> 40 Einzelläufe${aiconLegPart}</span>`
+                : `<span><span style="color:#0284c7;">―</span> Hauptlauf 3h · <span style="color:#7c3aed;">┅</span> Median (P50) / P10–P90 (6h)${aiconLegPart}</span>`));
+      bodyEl.innerHTML = buildTimeseriesSvg(d.timeseries || [], d.unit, d.hour, tsOpts) +
+        `<div class="chart-modal-legend">${legendHtml}<span>+${d.hour}h aktiv</span></div>`;
+    }
+    bd.classList.add("open");
+    bd.setAttribute("aria-hidden", "false");
+  }
+
+  function openChartModal(kind) {
+    state.modalChartKind = kind;
+    renderChartModal();
+  }
+
+  function closeChartModal() {
+    state.modalChartKind = null;
+    const bd = document.getElementById("chartModalBackdrop");
+    if (bd) {
+      bd.classList.remove("open");
+      bd.setAttribute("aria-hidden", "true");
+    }
+  }
+
+  function toggleShowAicon() {
+    state.showAicon = !state.showAicon;
+    try { localStorage.setItem("icon_eu_show_aicon", state.showAicon ? "1" : "0"); } catch (_e) {}
+    if (state.lastPointData) renderPointDetails(state.lastPointData);
+    if (state.modalChartKind) renderChartModal();
+  }
+
+  function toggleShowMembers() {
+    state.showMembers = !state.showMembers;
+    const d = state.lastPointData;
+    const hasLoadedMembers = d && Array.isArray(d.timeseries) && d.timeseries.some(p => Array.isArray(p.eps_members));
+    if (state.showMembers && !hasLoadedMembers) {
+      refreshPoint();
+    } else {
+      if (d) renderPointDetails(d);
+      if (state.modalChartKind) renderChartModal();
+    }
+  }
+
+  function renderPointDetails(d) {
+    state.lastPointData = d;
+    const dec = Number.isFinite(Number(d.decimals)) ? Number(d.decimals) : 1;
+    const cityText = d.nearest_city ? (d.nearest_km <= 12 ? d.nearest_city : `bei ${d.nearest_city} (${d.nearest_km} km)`) : "Ausgewählter Punkt";
+    if (!(regionCtrl && regionCtrl.isActive())) {
+      document.getElementById("detailName").textContent = `${cityText} · +${d.hour}h`;
+      document.getElementById("detailMeta").textContent = `${d.lat.toFixed(3)}° N, ${d.lon.toFixed(3)}° E · Modellhöhe: ${d.hsurf_m !== null ? Math.round(d.hsurf_m) + " m" : "–"} (${d.is_land ? "Land" : "Meer"})`;
+    }
+    const updateExpandedPill = (detStr, epsExtra = "") => {
+      if (!expandedPointPill) return;
+      expandedPointPill.innerHTML =
+        `<span><strong>${escHtml(cityText)}</strong> (+${d.hour}h): Det <strong>${detStr}</strong>${epsExtra}</span>` +
+        `<button type="button" class="small-btn" id="btnScrollDetails">↓ Details</button>`;
+      expandedPointPill.classList.add("has-data");
+      const sb = document.getElementById("btnScrollDetails");
+      if (sb) sb.addEventListener("click", ev => { ev.stopPropagation(); document.getElementById("detailName")?.scrollIntoView({ behavior: "smooth", block: "start" }); });
+    };
+    const bindDetailChartButtons = () => {
+      document.querySelectorAll("#detailBody [data-expand-chart]").forEach(btn => {
+        btn.addEventListener("click", () => openChartModal(btn.dataset.expandChart));
+      });
+      document.querySelectorAll("#detailBody [data-rc-style]").forEach(btn => {
+        btn.addEventListener("click", () => {
+          state.compareChartStyle = btn.dataset.rcStyle;
+          if (state.lastPointData) renderPointDetails(state.lastPointData);
+          if (state.modalChartKind === "compare") renderChartModal();
+        });
+      });
+      const memBtn = document.getElementById("btnToggleMembers");
+      if (memBtn) memBtn.addEventListener("click", toggleShowMembers);
+      const aiconBtn = document.getElementById("btnToggleAicon");
+      if (aiconBtn) aiconBtn.addEventListener("click", toggleShowAicon);
+    };
+
+    const compareBoxHtml = (state.compareActive && state.compareRuns.length && window.RunCompare && state.lastCompareData)
+      ? window.RunCompare.buildCompareBoxHtml(state.lastCompareData, state.mode, state.compareChartStyle)
+      : "";
+    const isMeanCmp = state.compareActive && state.compareMapMode === "mean";
+    const badgeFor = (mKey) => {
+      if (!state.compareActive || !window.RunCompare || !state.lastCompareData) return "";
+      return isMeanCmp
+        ? window.RunCompare.getActiveMeanBadgeHtml(state.lastCompareData, mKey)
+        : window.RunCompare.getActiveDeltaBadgeHtml(state.lastCompareData, mKey, getActiveRefRun());
+    };
+    const kpiDeltaDet = badgeFor("det");
+    const kpiDeltaProb = badgeFor("eps_prob");
+    const kpiDeltaMean = badgeFor(state.mode === "eps_p50" ? "eps_p50" : "eps_mean");
+    const kpiDeltaSpread = badgeFor("eps_spread");
+
+    if (d.height_analysis) {
+      const ha = d.height_analysis;
+      const detText = ha.at_ground ? "≤ Boden (Schnee)" : fmtVal(d.det, d.unit, dec);
+      const comp = ha.companion;
+      let compValTxt = `<span style="font-size:0.8rem;color:var(--muted);font-weight:500;">– (nicht im Cache)</span>`;
+      if (comp && comp.cached) {
+        compValTxt = comp.at_ground ? "≤ Boden (Schnee)" : fmtVal(comp.value_m, "m", 0);
+      }
+      const kpis =
+        `<div class="kpi-grid">` +
+          `<div class="kpi"><div class="lbl">Hauptlauf (+${d.hour}h)</div><div class="val">${detText}${kpiDeltaDet}</div></div>` +
+          `<div class="kpi"><div class="lbl">Vergleich zur Modellhöhe</div><div class="val" style="font-size:0.9rem;">${escHtml(ha.phase_badge)}<div style="font-size:0.74rem;color:var(--muted);font-weight:500;margin-top:2px;">${escHtml(ha.summary)}</div></div></div>` +
+          `<div class="kpi"><div class="lbl">Modellhöhe (HSURF)</div><div class="val">${ha.hsurf_m !== null ? Math.round(ha.hsurf_m) + " m ü. NN" : "–"}</div></div>` +
+          `<div class="kpi"><div class="lbl">${escHtml(comp ? comp.label : "Begleitwert")} (+${d.hour}h)</div><div class="val">${compValTxt}</div></div>` +
+        `</div>`;
+      const tsLegend = d.param === "snowlmt"
+        ? `<span style="color:#0284c7;">―</span> Det 3h · <span style="color:#78716c;">┅</span> HSURF · <span style="color:#6366f1;">◆</span> ≤ Boden`
+        : `<span style="color:#0284c7;">―</span> Det 3h · <span style="color:#78716c;">┅</span> HSURF`;
+      const tsBlock = `<div class="chart-box"><div class="chart-title"><span>5-Tage-Verlauf 0–120 h (${escHtml(d.label)})</span><span class="chart-title-tools"><span style="font-weight:500;">${tsLegend}</span><button type="button" class="chart-tool-btn" data-expand-chart="ts" title="Grafik in Großansicht öffnen">⛶</button></span></div>${buildTimeseriesSvg(d.timeseries, d.unit, d.hour, { hsurfM: ha.hsurf_m, decimals: 0 })}</div>`;
+      document.getElementById("detailBody").innerHTML = kpis + compareBoxHtml + tsBlock;
+      bindDetailChartButtons();
+      updateExpandedPill(ha.at_ground ? "≤ Boden" : fmtVal(d.det, d.unit, dec));
+      if (state.modalChartKind) renderChartModal();
+      return;
+    }
+
+    if (d.aicon_only) {
+      const aPts = (d.aicon?.timeseries || []).map(p => p.val).filter(v => v !== null && v !== undefined);
+      const aMin = aPts.length ? Math.min(...aPts) : null;
+      const aMax = aPts.length ? Math.max(...aPts) : null;
+      const maxH = Number(d.aicon?.max_hour || d.max_hour || 120);
+      const kpis =
+        `<div class="kpi-grid">` +
+          `<div class="kpi"><div class="lbl">DWD AICON (+${d.hour}h)</div><div class="val">${fmtVal(d.det, d.unit, dec)}${kpiDeltaDet}</div></div>` +
+          `<div class="kpi"><div class="lbl">Spanne im Verlauf (geladen)</div><div class="val">${aMin !== null ? `${Number(aMin).toFixed(dec).replace(".", ",")} – ${Number(aMax).toFixed(dec).replace(".", ",")} ${d.unit}` : "–"}</div></div>` +
+        `</div>`;
+      const tsBlock = `<div class="chart-box"><div class="chart-title"><span>Verlauf 0–${maxH} h (${escHtml(d.label)})</span><span class="chart-title-tools"><span style="font-weight:500;"><span style="color:#d97706;">―</span> AICON 3h</span><button type="button" class="chart-tool-btn" data-expand-chart="ts" title="Grafik in Großansicht öffnen">⛶</button></span></div>${buildTimeseriesSvg(d.timeseries || [], d.unit, d.hour, { decimals: dec, showAicon: true, aicon: d.aicon, aiconOnly: true })}</div>`;
+      document.getElementById("detailBody").innerHTML = kpis + compareBoxHtml + tsBlock;
+      bindDetailChartButtons();
+      updateExpandedPill(fmtVal(d.det, d.unit, dec));
+      if (state.modalChartKind) renderChartModal();
+      return;
+    }
+
+    const sym = d.op === "le" ? "≤" : "≥", s = d.eps_stats || {};
+    const aiconAvail = Boolean(d.aicon);
+    const showAiconNow = Boolean(aiconAvail && (state.showAicon || state.mode === "aicon" || d.hour > 120));
+    const aiconKpiSub = showAiconNow
+      ? `<div style="font-size:0.74rem;color:#b45309;font-weight:600;margin-top:2px;">AICON: ${d.aicon.det !== null && d.aicon.det !== undefined ? fmtVal(d.aicon.det, d.unit, dec) : "nicht im Cache"}</div>`
+      : "";
+    const kpis =
+      `<div class="kpi-grid">` +
+        `<div class="kpi"><div class="lbl">Hauptlauf (+${d.hour}h)</div><div class="val">${fmtVal(d.det, d.unit, dec)}${kpiDeltaDet}${aiconKpiSub}</div></div>` +
+        `<div class="kpi"><div class="lbl">${escHtml(`P(${sym} ${String(d.threshold).replace(".", ",")} ${d.unit})`)}</div><div class="val">${s.prob !== null && s.prob !== undefined ? `${String(s.prob).replace(".", ",")} %` : "–"}${kpiDeltaProb}</div></div>` +
+        `<div class="kpi"><div class="lbl">EPS Mittel / Median</div><div class="val">${d.eps_available ? `${fmtVal(s.mean, d.unit, dec)} <span style="font-size:0.78rem;color:var(--muted);font-weight:500;">/ ${fmtVal(s.p50, d.unit, dec)}</span>${kpiDeltaMean}` : "–"}</div></div>` +
+        `<div class="kpi"><div class="lbl">Spanne P10–P90 (Spread)</div><div class="val">${d.eps_available ? `${Number(s.p10).toFixed(dec).replace(".", ",")}–${Number(s.p90).toFixed(dec).replace(".", ",")} <span style="font-size:0.78rem;color:var(--muted);font-weight:500;">(${Number(s.spread).toFixed(dec).replace(".", ",")})</span>${kpiDeltaSpread}` : "–"}</div></div>` +
+      `</div>`;
+
+    const probChartBlock = (state.mode === "eps_prob" && d.eps_supported)
+      ? `<div class="chart-box"><div class="chart-title"><span>Wahrscheinlichkeit P(${escHtml(`${sym} ${String(d.threshold).replace(".", ",")} ${d.unit}`)}) · 0–120 h</span><span class="chart-title-tools"><button type="button" class="chart-tool-btn" data-expand-chart="prob" title="Grafik in Großansicht öffnen">⛶</button></span></div>${buildProbTimeseriesSvg(d.timeseries, d.op, d.threshold, d.unit, d.hour)}</div>`
+      : "";
+
+    let epsBlock = "";
+    if (d.hour > 120) {
+      epsBlock = `<div class="eps-missing-box">Zeitschritt <strong>+${d.hour}h</strong> liegt jenseits des 120h-Horizonts von ICON-EU (nur AICON aktiv).</div>`;
+    } else if (!d.eps_supported) {
+      epsBlock = `<div class="eps-missing-box"><strong>${escHtml(d.label)}</strong> ist im DWD ICON-EU-EPS nicht verfügbar (nur Hauptlauf).</div>`;
+    } else if (d.eps_available) {
+      epsBlock = `<div class="chart-box"><div class="chart-title"><span>Ensemble-Verteilung (+${d.hour}h, 40 Member)</span><span class="chart-title-tools"><span>Min ${Number(s.min).toFixed(dec).replace(".", ",")} · Max ${Number(s.max).toFixed(dec).replace(".", ",")} ${d.unit}</span><button type="button" class="chart-tool-btn" data-expand-chart="hist" title="Grafik in Großansicht öffnen">⛶</button></span></div>${buildMemberHistogramSvg(d.eps_members, d.det, d.unit, d.threshold, state.mode === "eps_prob")}</div>`;
+    } else {
+      const msg = (d.hour % 6 !== 0)
+        ? `Ensemble liegt in <strong>6h-Schritten</strong> vor (z. B. +${Math.round(d.hour / 6) * 6}h).`
+        : `Ensemble (40 Member) für <strong>+${d.hour}h</strong> ist noch nicht im Cache.<br/><button id="btnLoadPointEps" class="small-btn" style="margin-top:8px;">EPS für +${d.hour}h laden</button>`;
+      epsBlock = `<div class="eps-missing-box">${msg}</div>`;
+    }
+    const aiconLegPart = showAiconNow
+      ? (d.aicon.cached_count > 0 ? ` · <span style="color:#d97706;">―</span> AICON` : ` · <span style="color:#d97706;">―</span> AICON (n. gel.)`)
+      : "";
+    const tsLegend = (state.showMembers
+      ? `<span style="color:#0284c7;">―</span> Det · <span style="color:#7c3aed;">┅</span> P50 · <span style="color:#8b5cf6;">―</span> 40 M.`
+      : `<span style="color:#0284c7;">―</span> Det · <span style="color:#7c3aed;">┅</span> P50/P10–90`) + aiconLegPart;
+    const aiconToggleBtn = aiconAvail
+      ? `<button type="button" id="btnToggleAicon" class="chart-tool-btn${showAiconNow ? " active" : ""}" title="DWD AICON als zweiten Hauptlauf im Diagramm ein-/ausblenden (zeigt gecachte Werte)">+ AICON</button>`
+      : "";
+    const memToggleBtn = d.eps_supported
+      ? `<button type="button" id="btnToggleMembers" class="chart-tool-btn${state.showMembers ? " active" : ""}" title="Alle 40 einzelnen Ensemble-Läufe darstellen">Einzelläufe</button>`
+      : "";
+    const plotMaxH = (showAiconNow && d.aicon && d.aicon.max_hour > 120 && (d.hour > 120 || (d.aicon.timeseries || []).some(p => p.hour > 120 && p.val !== null))) ? d.aicon.max_hour : 120;
+    const tsBlock = `<div class="chart-box"><div class="chart-title"><span>Verlauf 0–${plotMaxH} h (${escHtml(d.label)})</span><span class="chart-title-tools"><span style="font-weight:500;">${tsLegend}</span>${aiconToggleBtn}${memToggleBtn}<button type="button" class="chart-tool-btn" data-expand-chart="ts" title="Grafik in Großansicht öffnen">⛶</button></span></div>${buildTimeseriesSvg(d.timeseries, d.unit, d.hour, { decimals: dec, showMembers: state.showMembers, showThreshold: state.mode === "eps_prob", threshold: d.threshold, showAicon: showAiconNow, aicon: d.aicon })}</div>`;
+    document.getElementById("detailBody").innerHTML = kpis + compareBoxHtml + probChartBlock + epsBlock + tsBlock;
+    bindDetailChartButtons();
+    const loadBtn = document.getElementById("btnLoadPointEps");
+    if (loadBtn) loadBtn.addEventListener("click", () => { state.mode = "eps_mean"; syncModeButtons(); refreshLayer(); });
+    const epsExtra = (!d.height_analysis && d.eps_available)
+      ? (state.mode === "eps_prob" && s.prob !== null
+          ? ` · P: <strong>${String(s.prob).replace(".", ",")} %</strong>`
+          : ` · P50: <strong>${fmtVal(s.p50, d.unit, dec)}</strong>`)
+      : "";
+    updateExpandedPill(fmtVal(d.det, d.unit, dec), epsExtra);
+    if (state.modalChartKind) renderChartModal();
+  }
+
+  async function refreshPoint() {
+    if (!state.meta || !state.selectedPoint) return;
+    const reqId = ++state.pointReqId;
+    const signal = newAbortSignal("point");
+    const qs = new URLSearchParams({ run: state.meta.run_id, param: state.param, hour: String(state.hour), lat: String(state.selectedPoint.lat), lon: String(state.selectedPoint.lon), threshold: String(state.threshold), op: state.op });
+    if (state.showMembers) qs.set("members", "1");
+    if (state.mode === "eps_prob") qs.set("prob_ts", "1");
+    if (state.gustFast && isGustParam(state.param)) qs.set("gust_fast", "1");
+    try {
+      const resp = await fetch(`/api/icon-eu/point?${qs}`, { cache: "no-store", signal });
+      if (!resp.ok || reqId !== state.pointReqId) return;
+      const d = await resp.json();
+      if (reqId !== state.pointReqId) return;
+      if (state.compareActive && state.compareRuns.length) {
+        const cReqId = ++state.compareReqId;
+        const cSignal = newAbortSignal("compare");
+        const cqs = new URLSearchParams({
+          run: state.meta.run_id,
+          compare_runs: state.compareRuns.join(","),
+          param: state.param,
+          hour: String(state.hour),
+          mode: state.mode,
+          lat: String(state.selectedPoint.lat),
+          lon: String(state.selectedPoint.lon),
+          threshold: String(state.threshold),
+          op: state.op,
+        });
+        if (state.gustFast && isGustParam(state.param)) cqs.set("gust_fast", "1");
+        try {
+          const cResp = await fetch(`/api/icon-eu/point-compare?${cqs.toString()}`, { cache: "no-store", signal: cSignal });
+          if (cResp.ok && cReqId === state.compareReqId) {
+            state.lastCompareData = await cResp.json();
+          }
+        } catch (_ce) {}
+      } else {
+        state.lastCompareData = null;
+      }
+      if (reqId !== state.pointReqId) return;
+      renderPointDetails(d);
+    } catch (_e) {}
+  }
+
+  function toggleMapExpanded(force) {
+    const next = typeof force === "boolean" ? force : !state.mapExpanded;
+    if (next === state.mapExpanded) return;
+    const oldRect = mapStage.getBoundingClientRect();
+    state.mapExpanded = next;
+    document.body.classList.toggle("map-expanded", next);
+    if (btnExpandMap) {
+      btnExpandMap.textContent = next ? "✕ Normalansicht" : "⛶ Großansicht";
+      btnExpandMap.title = next ? "Zur Normalansicht zurück (Taste F / Esc)" : "Karten-Großansicht umschalten (Taste F / Esc)";
+    }
+    requestAnimationFrame(() => {
+      const newRect = mapStage.getBoundingClientRect();
+      if (oldRect.width > 10 && oldRect.height > 10 && newRect.width > 10 && newRect.height > 10) {
+        state.panX *= newRect.width / oldRect.width;
+        state.panY *= newRect.height / oldRect.height;
+      }
+      applyZoomTransform(true, true);
+      if (state.meta) {
+        const w = next ? 1280 : 1000;
+        reliefImg.src = `/api/icon-eu/base-relief.png?t=${encodeURIComponent(state.meta.run_id)}&w=${w}`;
+        if (isCurrentCached()) refreshLayer(true);
+      }
+    });
+  }
+
+  function stopPlay() { if (state.playTimer) { clearInterval(state.playTimer); state.playTimer = null; } state.playing = false; document.getElementById("btnPlay").textContent = "▶ Play"; }
+  function stopPolling() { if (state.pollTimer) { clearInterval(state.pollTimer); state.pollTimer = null; } }
+  function renderPreloadStatus(st) {
+    if (!st) return;
+    const pct = st.total > 0 ? Math.min(100, Math.round((st.done / st.total) * 100)) : 0;
+    progressFill.style.width = `${pct}%`;
+    progressStats.textContent = `${st.done}/${st.total} (${pct}%) · ${String(st.elapsed_s ?? 0).replace(".", ",")} s · Cache ${String(st.cache_mb ?? 0).replace(".", ",")} / ${st.max_cache_mb ?? 4760} MB`;
+    progressText.textContent = `${st.label || "Preload"} – ${st.current_item || ""}`;
+    document.getElementById("btnStartPreload").disabled = Boolean(st.running);
+    progressWrap.classList.toggle("show", Boolean(st.running));
+  }
+  let _lastCacheSyncMs = 0;
+  let _cacheSyncInFlight = false;
+  async function syncCacheStatusFromServer(force = false) {
+    if (!state.meta) return;
+    const now = Date.now();
+    if (!force && (_cacheSyncInFlight || (now - _lastCacheSyncMs) < 1500)) return;
+    _cacheSyncInFlight = true;
+    _lastCacheSyncMs = now;
+    try {
+      const lsFast = localStorage.getItem("icon_gust_fast_mode") === "1";
+      if (lsFast !== state.gustFast) {
+        state.gustFast = lsFast;
+        const gfCb = document.getElementById("cbGustFast");
+        if (gfCb) gfCb.checked = state.gustFast;
+      }
+      const gfQs = state.gustFast ? "&gust_fast=1" : "";
+      const resp = await fetch(`/api/icon-eu/preload-status?run=${encodeURIComponent(state.meta.run_id)}${gfQs}`, { cache: "no-store" });
+      if (!resp.ok) return;
+      const data = await resp.json();
+      if (data.cached) state.meta.cached = data.cached;
+      if (data.aicon_cached && state.meta.aicon) state.meta.aicon.cached = data.aicon_cached;
+      if (data.cache_mb !== undefined) state.meta.cache_mb = data.cache_mb;
+      if (data.max_cache_mb !== undefined) state.meta.max_cache_mb = data.max_cache_mb;
+      updateTimeLabel();
+      if (data.status?.running && !state.pollTimer) {
+        renderPreloadStatus(data.status);
+        startPolling();
+      }
+    } catch (_e) {
+    } finally {
+      _cacheSyncInFlight = false;
+    }
+  }
+
+  async function pollPreloadStatus() {
+    if (!state.meta) return;
+    try {
+      const gfQs = state.gustFast ? "&gust_fast=1" : "";
+      const resp = await fetch(`/api/icon-eu/preload-status?run=${encodeURIComponent(state.meta.run_id)}${gfQs}`, { cache: "no-store" });
+      if (!resp.ok) return;
+      const data = await resp.json();
+      state.meta.cached = data.cached;
+      if (data.aicon_cached && state.meta.aicon) state.meta.aicon.cached = data.aicon_cached;
+      state.meta.cache_mb = data.cache_mb; state.meta.max_cache_mb = data.max_cache_mb;
+      updateTimeLabel(); renderPreloadStatus(data.status);
+      if (!data.status.running) {
+        stopPolling(); refreshPoint();
+        if (data.status.error) showBanner(`❌ Preload-Fehler: ${escHtml(data.status.error)}`, "err");
+        else if (data.status.cancelled) showBanner(`⏹ Preload abgebrochen (${data.status.done}/${data.status.total}).`);
+        else if (data.status.finished_ok) showBanner(`✅ <strong>${escHtml(data.status.label)}</strong> fertig in <strong>${String(data.status.elapsed_s).replace(".", ",")} s</strong> · Cache gesamt: <strong>${String(data.cache_mb).replace(".", ",")} / ${data.max_cache_mb} MB</strong>.`, "ok");
+      }
+    } catch (_e) {}
+  }
+  function startPolling() { stopPolling(); pollPreloadStatus(); state.pollTimer = setInterval(pollPreloadStatus, 1500); }
+
+  async function init() {
+    try {
+      const mqs = new URLSearchParams();
+      if (state.gustFast) mqs.set("gust_fast", "1");
+      if (savedView && typeof savedView.runId === "string" && savedView.runId) mqs.set("run", savedView.runId);
+      const qStr = mqs.toString() ? `?${mqs.toString()}` : "";
+      const [metaResp, borderResp, deResp] = await Promise.all([
+        fetch(`/api/icon-eu/meta${qStr}`, { cache: "no-store" }),
+        fetch("/api/icon-eu/borders.geo.json", { cache: "no-store" }),
+        fetch("/api/icon-eu/de-states.geo.json", { cache: "no-store" }),
+      ]);
+      if (!metaResp.ok) throw new Error(`Metadaten HTTP ${metaResp.status}`);
+      state.meta = await metaResp.json();
+      if (borderResp.ok) state.borders = await borderResp.json();
+      if (deResp.ok) state.deStates = await deResp.json();
+
+      // Gespeicherte Ansicht gegen aktuelle Metadaten validieren
+      if (!state.meta.params || !state.meta.params[state.param]) {
+        state.param = "t2m";
+        state.openTopic = "temp";
+      } else {
+        state.openTopic = getTopicForParam(state.param).id;
+        if (!savedView || !Number.isFinite(Number(savedView.threshold))) {
+          state.threshold = state.meta.params[state.param].default_threshold;
+          state.op = state.meta.params[state.param].default_op;
+        }
+      }
+      if (!["det", "aicon", "eps_mean", "eps_p50", "eps_p10", "eps_p90", "eps_spread", "eps_prob"].includes(state.mode)) {
+        state.mode = "det";
+      }
+      if (new URLSearchParams(location.search).get("mode") === "aicon") state.mode = "aicon";
+      if (savedView && savedView.layers && typeof savedView.layers === "object") {
+        for (const [id, checked] of Object.entries(savedView.layers)) {
+          const el = document.getElementById(id);
+          if (el && el.type === "checkbox") el.checked = Boolean(checked);
+        }
+      }
+      if (savedView && Number.isFinite(Number(savedView.opacity))) {
+        const opEl = document.getElementById("opacitySlider");
+        if (opEl) {
+          opEl.value = String(Math.max(0, Math.min(100, Number(savedView.opacity))));
+          document.getElementById("opacityVal").textContent = `${opEl.value}%`;
+        }
+      }
+      updateLayerCount();
+
+      const ar = state.meta.grid.aspect_ratio;
+      state.svgW = 1000;
+      state.svgH = Math.round(1000 / ar);
+      mapStage.style.aspectRatio = String(ar);
+      updateSvgViewBox();
+
+      reliefImg.src = `/api/icon-eu/base-relief.png?t=${encodeURIComponent(state.meta.run_id)}`;
+      timeSlider.value = String(state.hour);
+      document.getElementById("metaLine").textContent =
+        `Lauf: ${state.meta.run_local} (${state.meta.run_id}Z) · Det ~6,5 km (3h) · EPS 40 Member (6h) · Max. Cache gesamt: ${state.meta.max_cache_mb} MB`;
+
+      syncCompareRunsWithMeta();
+      renderRunSelect();
+      renderCompareBar();
+      renderBorders(); renderCities(); renderPin(); syncModeButtons(); renderParamMenu(); syncLayerVisibility(); updateTimeLabel();
+      saveViewState();
+      if (state.meta.preload?.running) { renderPreloadStatus(state.meta.preload); startPolling(); }
+      await refreshLayer();
+    } catch (err) {
+      document.getElementById("metaLine").textContent = "Fehler beim Initialisieren";
+      showBanner(`❌ Initialisierung fehlgeschlagen: ${escHtml(err.message || String(err))}`, "err");
+    }
+  }
+
+  renderParamMenu();
+
+  // Events
+  document.querySelectorAll("#modeButtons button").forEach(btn => {
+    btn.addEventListener("click", () => {
+      if (btn.disabled) return;
+      state.mode = btn.dataset.mode;
+      syncModeButtons();
+      refreshLayer();
+    });
+  });
+  document.getElementById("btnApplyThreshold").addEventListener("click", () => {
+    state.op = document.getElementById("probOp").value;
+    const v = Number(document.getElementById("probThreshold").value);
+    if (Number.isFinite(v)) state.threshold = v;
+    renderProbBar(); refreshLayer();
+  });
+  document.getElementById("probThreshold").addEventListener("keydown", ev => { if (ev.key === "Enter") document.getElementById("btnApplyThreshold").click(); });
+  document.getElementById("btnToggleScale").addEventListener("click", () => { scalePanel.classList.toggle("show"); syncScaleInputs(); });
+  document.getElementById("btnApplyScale").addEventListener("click", applyScale);
+  document.getElementById("scalePalette").addEventListener("change", applyScale);
+  ["scaleMin", "scaleMax", "scaleCutoff"].forEach(id => document.getElementById(id).addEventListener("keydown", ev => { if (ev.key === "Enter") applyScale(); }));
+  document.getElementById("btnResetScale").addEventListener("click", () => { delete state.scaleOverrides[scaleKey()]; saveScaleOverrides(); syncScaleInputs(); refreshLayer(false); });
+  document.querySelectorAll("#tempStepWrap button").forEach(btn => btn.addEventListener("click", () => {
+    state.tempStep = Number(btn.dataset.tstep);
+    try { localStorage.setItem(LS_TEMP_STEP_KEY, String(state.tempStep)); } catch (_e) {}
+    syncQuickScaleControls(); refreshLayer(false);
+  }));
+  document.getElementById("btnPrecMeteo").addEventListener("click", () => {
+    const key = scaleKey(), cur = state.scaleOverrides[key];
+    const isActive = Boolean(
+      (cur && cur.palette === "prec_meteo")
+      || ((!cur || !cur.palette || cur.palette === "default") && state.precMeteo)
+    );
+    if (isActive) {
+      state.precMeteo = false;
+      try { localStorage.setItem(LS_PREC_METEO_KEY, "0"); } catch (_e) {}
+      if (cur && cur.palette === "prec_meteo") {
+        if (cur.vmin === null && cur.vmax === null && cur.cutoff === null) delete state.scaleOverrides[key];
+        else state.scaleOverrides[key] = { ...cur, palette: "default" };
+      }
+    } else {
+      state.precMeteo = true;
+      try { localStorage.setItem(LS_PREC_METEO_KEY, "1"); } catch (_e) {}
+      if (cur && cur.palette && cur.palette !== "default") {
+        if (cur.vmin === null && cur.vmax === null && cur.cutoff === null) delete state.scaleOverrides[key];
+        else state.scaleOverrides[key] = { ...cur, palette: "default" };
+      }
+    }
+    saveScaleOverrides(); syncScaleInputs(); refreshLayer(false);
+  });
+
+  function stepTime(dir, opts = {}) {
+    stopPlay();
+    const prevHour = state.hour;
+    if (is24hParam(state.param)) {
+      const u00 = getUtc00Hours();
+      const curIdx = u00.indexOf(state.hour);
+      const nextIdx = dir < 0
+        ? Math.max(0, (curIdx < 0 ? 0 : curIdx) - 1)
+        : Math.min(u00.length - 1, (curIdx < 0 ? 0 : curIdx) + 1);
+      state.hour = u00[nextIdx];
+    } else {
+      const st = stepSize();
+      const minH = (!isAiconMode() && ["gust6h", "gust24h", "sun12h"].includes(state.param)) ? st : 0;
+      state.hour = Math.max(minH, Math.min(activeMaxHour(), state.hour + (dir < 0 ? -st : st)));
+    }
+    timeSlider.value = String(state.hour);
+    if (state.hour === prevHour) return;
+    saveViewState();
+    if (opts.debounce) {
+      updateTimeLabel();
+      if (state.sliderTimer) clearTimeout(state.sliderTimer);
+      state.sliderTimer = setTimeout(() => {
+        state.sliderTimer = null;
+        refreshLayer();
+      }, 75);
+    } else {
+      if (state.sliderTimer) { clearTimeout(state.sliderTimer); state.sliderTimer = null; }
+      refreshLayer();
+    }
+  }
+
+  timeSlider.addEventListener("input", () => {
+    state.hour = Number(timeSlider.value);
+    updateTimeLabel();
+    saveViewState();
+    if (state.sliderTimer) clearTimeout(state.sliderTimer);
+    state.sliderTimer = setTimeout(() => {
+      state.sliderTimer = null;
+      refreshLayer();
+    }, 90);
+  });
+  document.getElementById("btnPrev").addEventListener("click", () => stepTime(-1));
+  document.getElementById("btnNext").addEventListener("click", () => stepTime(1));
+  document.getElementById("btnPlay").addEventListener("click", () => {
+    if (state.playing) { stopPlay(); return; }
+    state.playing = true; document.getElementById("btnPlay").textContent = "⏸ Pause";
+    state.playTimer = setInterval(() => {
+      if (is24hParam(state.param)) {
+        const u00 = getUtc00Hours();
+        const curIdx = u00.indexOf(state.hour);
+        state.hour = u00[(curIdx + 1) % u00.length];
+      } else {
+        state.hour += stepSize(); if (state.hour > activeMaxHour()) state.hour = 0;
+      }
+      timeSlider.value = String(state.hour); refreshLayer();
+    }, 950);
+  });
+
+  // Karten-Ebenen Untermenü
+  const layerMenuWrap = document.getElementById("layerMenuWrap");
+  const btnLayerMenu = document.getElementById("btnLayerMenu");
+  const layerCheckIds = ["cbRelief", "cbContours", "cbBorders", "cbCities", "cbExtraCities"];
+  function updateLayerCount() {
+    const cnt = layerCheckIds.filter(id => document.getElementById(id)?.checked).length;
+    const pill = document.getElementById("layerCountPill");
+    if (pill) pill.textContent = String(cnt);
+  }
+  function closeLayerMenu() {
+    if (!layerMenuWrap) return;
+    layerMenuWrap.classList.remove("open");
+    if (btnLayerMenu) btnLayerMenu.setAttribute("aria-expanded", "false");
+  }
+  if (btnLayerMenu && layerMenuWrap) {
+    btnLayerMenu.addEventListener("click", ev => {
+      ev.stopPropagation();
+      const open = layerMenuWrap.classList.toggle("open");
+      btnLayerMenu.setAttribute("aria-expanded", open ? "true" : "false");
+    });
+    document.addEventListener("click", ev => {
+      if (layerMenuWrap.classList.contains("open") && !layerMenuWrap.contains(ev.target)) closeLayerMenu();
+    });
+    document.addEventListener("keydown", ev => {
+      if (ev.key === "Escape" && layerMenuWrap.classList.contains("open")) closeLayerMenu();
+    });
+  }
+  updateLayerCount();
+
+  document.getElementById("cbRelief").addEventListener("change", () => { syncLayerVisibility(); updateLayerCount(); });
+  document.getElementById("cbContours").addEventListener("change", e => { syncLayerVisibility(); updateLayerCount(); if (e.target.checked) { refreshContours(false); if (state.zoom > 1.15) scheduleZoomedRefresh(0); } });
+  document.getElementById("cbBorders").addEventListener("change", () => { renderBorders(); updateLayerCount(); });
+  document.getElementById("cbCities").addEventListener("change", () => { renderCities(); updateLayerCount(); });
+  document.getElementById("cbExtraCities").addEventListener("change", () => { renderCities(); updateLayerCount(); });
+  document.getElementById("opacitySlider").addEventListener("input", e => { syncLayerVisibility(); document.getElementById("opacityVal").textContent = `${e.target.value}%`; });
+
+  document.getElementById("btnCloseChartModal").addEventListener("click", closeChartModal);
+  document.getElementById("btnModalMembers").addEventListener("click", toggleShowMembers);
+  const btnModalAiconEl = document.getElementById("btnModalAicon");
+  if (btnModalAiconEl) btnModalAiconEl.addEventListener("click", toggleShowAicon);
+  document.getElementById("chartModalBackdrop").addEventListener("click", ev => {
+    if (ev.target === ev.currentTarget) closeChartModal();
+  });
+
+  if (btnExpandMap) btnExpandMap.addEventListener("click", ev => { ev.stopPropagation(); toggleMapExpanded(); });
+  document.addEventListener("keydown", ev => {
+    const tag = ev.target && ev.target.tagName ? ev.target.tagName.toUpperCase() : "";
+    if (ev.key === "Escape" && window.RunCompare && window.RunCompare.isMultiDiffOpen()) return;
+    else if (ev.key === "Escape" && state.modalChartKind) closeChartModal();
+    else if (ev.key === "Escape" && state.mapExpanded) toggleMapExpanded(false);
+    else if ((ev.key === "ArrowLeft" || ev.key === "ArrowRight") && !ev.ctrlKey && !ev.metaKey && !ev.altKey && !ev.shiftKey) {
+      if (window.RunCompare && window.RunCompare.isMultiDiffOpen()) return;
+      const cmBd = document.getElementById("chartModalBackdrop");
+      if (state.modalChartKind || (cmBd && cmBd.classList.contains("open"))) return;
+      const psaBd = document.getElementById("psaBackdrop");
+      if (psaBd && !psaBd.classList.contains("hidden")) return;
+      const isRange = tag === "INPUT" && ev.target.type === "range";
+      const isEditable = tag === "TEXTAREA" || tag === "SELECT" || (ev.target && ev.target.isContentEditable)
+        || (tag === "INPUT" && !isRange && ev.target.type !== "checkbox" && ev.target.type !== "button");
+      if (isEditable) return;
+      if (isRange && ev.target !== timeSlider) return;
+      ev.preventDefault();
+      stepTime(ev.key === "ArrowLeft" ? -1 : 1, { debounce: ev.repeat });
+    }
+    else if ((ev.key === "f" || ev.key === "F") && !ev.ctrlKey && !ev.metaKey && !ev.altKey && !["INPUT", "TEXTAREA", "SELECT"].includes(tag)) { ev.preventDefault(); toggleMapExpanded(); }
+  });
+  window.addEventListener("pagehide", saveViewState);
+  window.addEventListener("beforeunload", saveViewState);
+  btnZoomIn.addEventListener("click", ev => { ev.stopPropagation(); zoomAt(state.zoom * 1.4); });
+  btnZoomOut.addEventListener("click", ev => { ev.stopPropagation(); zoomAt(state.zoom / 1.4); });
+  btnZoomReset.addEventListener("click", ev => { ev.stopPropagation(); state.zoom = 1; state.panX = 0; state.panY = 0; applyZoomTransform(true, true); });
+  mapStage.addEventListener("wheel", ev => { ev.preventDefault(); const r = mapStage.getBoundingClientRect(); zoomAt(state.zoom * (ev.deltaY < 0 ? 1.18 : 1 / 1.18), ev.clientX - r.left, ev.clientY - r.top); }, { passive: false });
+  mapStage.addEventListener("dblclick", ev => { if (ev.target.closest(".map-zoom-controls, .map-expand-btn, .expanded-point-pill")) return; ev.preventDefault(); const r = mapStage.getBoundingClientRect(); if (state.zoom >= 4.5) { state.zoom = 1; state.panX = 0; state.panY = 0; applyZoomTransform(true, true); } else zoomAt(state.zoom * 1.8, ev.clientX - r.left, ev.clientY - r.top); });
+  mapStage.addEventListener("pointerdown", ev => { if (ev.target.closest(".map-zoom-controls, .map-expand-btn, .expanded-point-pill") || ev.button !== 0) return; state.pointerDown = true; state.dragging = false; state.dragMoved = false; state.dragStartX = ev.clientX; state.dragStartY = ev.clientY; state.panStartX = state.panX; state.panStartY = state.panY; mapStage.setPointerCapture(ev.pointerId); });
+  mapStage.addEventListener("pointermove", ev => {
+    if (!state.pointerDown) return;
+    const dx = ev.clientX - state.dragStartX, dy = ev.clientY - state.dragStartY;
+    if (Math.hypot(dx, dy) >= 5) {
+      state.dragMoved = true;
+      if (state.zoom > 1.001) { state.dragging = true; mapStage.classList.add("dragging"); state.panX = state.panStartX + dx; state.panY = state.panStartY + dy; applyZoomTransform(false, true); }
+    }
+  });
+  function endPointer(ev, allowSelect) {
+    if (!state.pointerDown) return;
+    const moved = state.dragMoved;
+    state.pointerDown = false; state.dragging = false; state.dragMoved = false; mapStage.classList.remove("dragging");
+    try { mapStage.releasePointerCapture(ev.pointerId); } catch (_e) {}
+    if (allowSelect && !moved && state.meta && !ev.target.closest(".map-zoom-controls, .map-expand-btn, .expanded-point-pill")) {
+      state.selectedPoint = svgToLatLon(ev.clientX, ev.clientY); renderPin(); refreshPoint();
+    }
+  }
+  mapStage.addEventListener("pointerup", ev => endPointer(ev, true));
+  mapStage.addEventListener("pointercancel", ev => endPointer(ev, false));
+  window.addEventListener("resize", () => applyZoomTransform(false, true));
+
+  document.getElementById("btnStartPreload").addEventListener("click", async () => {
+    if (!state.meta) return;
+    const scope = document.getElementById("preloadScope").value;
+    try {
+      const resp = await fetch("/api/icon-eu/preload", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ run: state.meta.run_id, scope, param: state.param, gust_fast: Boolean(state.gustFast) }) });
+      const res = await resp.json();
+      if (resp.status === 409) { showBanner("ℹ️ Es läuft bereits ein Preload."); startPolling(); return; }
+      if (!resp.ok || !res.ok) throw new Error(res.error || `HTTP ${resp.status}`);
+      hideBanner(); renderPreloadStatus(res.status); startPolling();
+    } catch (err) { showBanner(`❌ Preload-Fehler: ${escHtml(err.message || String(err))}`, "err"); }
+  });
+  document.getElementById("btnCancelPreload").addEventListener("click", async () => { await fetch("/api/icon-eu/preload-cancel", { method: "POST" }); });
+  document.getElementById("btnClearOld").addEventListener("click", async () => {
+    if (!state.meta) return;
+    try {
+      const resp = await fetch("/api/icon-eu/clear-old-cache", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ run: state.meta.run_id }) });
+      const res = await resp.json();
+      state.meta.cache_mb = res.cache_mb; updateCacheFooter();
+      syncCacheStatusFromServer(true);
+      showBanner(`🧹 ${res.removed_runs} alte ICON-EU-Läufe entfernt · Cache gesamt: <strong>${String(res.cache_mb).replace(".", ",")} / ${res.max_cache_mb} MB</strong>.`, "ok");
+    } catch (err) { showBanner(`❌ Fehler: ${escHtml(err.message || String(err))}`, "err"); }
+  });
+  function renderRunSelect() {
+    const sel = document.getElementById("runSelect");
+    if (!sel || !state.meta) return;
+    const runs = Array.isArray(state.meta.available_runs) ? state.meta.available_runs : [];
+    sel.innerHTML = runs.map(r => `<option value="${escHtml(r.run_id)}">Lauf: ${escHtml(r.label)}</option>`).join("");
+    sel.value = state.meta.run_id;
+  }
+
+  document.getElementById("runSelect").addEventListener("change", async ev => {
+    const newRun = ev.target.value;
+    if (!newRun || !state.meta || newRun === state.meta.run_id) return;
+    const prevUtc = getHourMeta(state.hour)?.time_utc;
+    const sel = ev.target;
+    sel.disabled = true;
+    try {
+      const gfQs = state.gustFast ? "&gust_fast=1" : "";
+      const resp = await fetch(`/api/icon-eu/meta?run=${encodeURIComponent(newRun)}${gfQs}`, { cache: "no-store" });
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      state.meta = await resp.json();
+      document.getElementById("metaLine").textContent =
+        `Lauf: ${state.meta.run_local} (${state.meta.run_id}Z) · Det ~6,5 km (3h) · EPS 40 Member (6h) · Max. Cache gesamt: ${state.meta.max_cache_mb} MB`;
+      if (new URLSearchParams(location.search).get("mode") === "aicon") state.mode = "aicon";
+      renderRunSelect();
+      renderCompareBar();
+      if (prevUtc && Array.isArray(state.meta.hours)) {
+        const match = state.meta.hours.find(hm => hm.time_utc === prevUtc);
+        if (match) {
+          state.hour = match.hour;
+          timeSlider.value = String(state.hour);
+        }
+      }
+      state.lastContourKey = "";
+      syncModeButtons();
+      updateTimeLabel();
+      showBanner(`🕒 Modelllauf gewechselt: <strong>${escHtml(state.meta.run_local)}</strong>`, "ok");
+      await refreshLayer(true);
+    } catch (err) {
+      showBanner(`❌ Laufwechsel fehlgeschlagen: ${escHtml(err.message || String(err))}`, "err");
+      sel.value = state.meta.run_id;
+    } finally {
+      sel.disabled = false;
+    }
+  });
+
+  const cbGustFastEl = document.getElementById("cbGustFast");
+  if (cbGustFastEl) {
+    cbGustFastEl.checked = Boolean(state.gustFast);
+    cbGustFastEl.addEventListener("change", async () => {
+      state.gustFast = cbGustFastEl.checked;
+      try { localStorage.setItem("icon_gust_fast_mode", state.gustFast ? "1" : "0"); } catch (_e) {}
+      state.lastContourKey = "";
+      renderParamMenu();
+      if (state.meta) {
+        try {
+          const gfQs = state.gustFast ? "&gust_fast=1" : "";
+          const resp = await fetch(`/api/icon-eu/preload-status?run=${encodeURIComponent(state.meta.run_id)}${gfQs}`, { cache: "no-store" });
+          if (resp.ok) {
+            const data = await resp.json();
+            if (data.cached) state.meta.cached = data.cached;
+          }
+        } catch (_e) {}
+        updateTimeLabel();
+        if (isGustParam(state.param) && state.mode !== "det") {
+          refreshLayer(true);
+        } else if (isGustParam(state.param)) {
+          refreshPoint();
+        }
+      }
+    });
+  }
+
+  const btnCmpToggle = document.getElementById("btnCompareToggle");
+  if (btnCmpToggle) {
+    btnCmpToggle.addEventListener("click", () => {
+      if (state.compareActive && state.compareMapMode === "mean") {
+        state.compareMapMode = "diff";
+      } else {
+        state.compareActive = !state.compareActive;
+        if (state.compareActive && state.compareMapMode === "mean") state.compareMapMode = "diff";
+      }
+      syncCompareRunsWithMeta();
+      state.lastContourKey = "";
+      renderCompareBar();
+      syncScaleInputs();
+      refreshLayer(true);
+    });
+  }
+  const btnMeanToggle = document.getElementById("btnMeanToggle");
+  if (btnMeanToggle) {
+    btnMeanToggle.addEventListener("click", () => {
+      if (state.compareActive && state.compareMapMode === "mean") {
+        state.compareActive = false;
+      } else {
+        state.compareActive = true;
+        state.compareMapMode = "mean";
+        if (state.meta) {
+          const others = (state.meta.available_runs || []).map(r => r.run_id).filter(r => r !== state.meta.run_id);
+          if (state.compareRuns.length < 2 && others.length >= 2) {
+            state.compareRuns = others.slice(0, 2); // Aktueller + 2 vorherige = 3 Läufe (z. B. 12Z + 06Z + 00Z)
+          }
+        }
+      }
+      syncCompareRunsWithMeta();
+      state.lastContourKey = "";
+      renderCompareBar();
+      syncScaleInputs();
+      refreshLayer(true);
+    });
+  }
+  document.querySelectorAll("#compareMapMode button").forEach(b => {
+    b.addEventListener("click", () => {
+      state.compareMapMode = b.dataset.cmap;
+      if (state.compareMapMode === "mean" && state.meta && state.compareRuns.length < 2) {
+        const others = (state.meta.available_runs || []).map(r => r.run_id).filter(r => r !== state.meta.run_id);
+        if (others.length >= 2) state.compareRuns = others.slice(0, 2);
+      }
+      state.lastContourKey = "";
+      renderCompareBar();
+      syncScaleInputs();
+      refreshLayer(true);
+    });
+  });
+
+  const regionCtrl = window.RegionStats ? window.RegionStats.mount({
+    apiPrefix: "/api/icon-eu",
+    detailHeaderEl: document.querySelector(".detail-header"),
+    detailBodyEl: document.getElementById("detailBody"),
+    mapStageEl: mapStage,
+    getQueryContext: () => ({
+      run: state.meta?.run_id || "",
+      param: state.param,
+      hour: state.hour,
+      mode: state.mode,
+      threshold: state.threshold,
+      op: state.op,
+      gustFast: state.gustFast && isGustParam(state.param) && state.mode !== "det",
+      refRun: getActiveRefRun(),
+      meanRuns: getActiveMeanRuns(),
+      visibleBounds: state.meta ? getVisibleBounds() : null,
+    }),
+    onRegionHighlight: rings => renderRegionHighlight(rings),
+    onTabChange: tab => {
+      const bt = document.getElementById("btnRegionToggle");
+      if (bt) bt.classList.toggle("active", tab === "region");
+    },
+    onSwitchToPoint: () => { if (state.lastPointData) renderPointDetails(state.lastPointData); },
+    onRequestLoadEps: () => { state.mode = "eps_mean"; syncModeButtons(); refreshLayer(true); },
+    onOpenLargeChart: (title, sub, html) => {
+      const bd = document.getElementById("chartModalBackdrop");
+      if (!bd) return;
+      document.getElementById("chartModalTitle").textContent = title;
+      document.getElementById("chartModalSub").textContent = sub;
+      document.getElementById("chartModalBody").innerHTML = html;
+      const mBtn = document.getElementById("btnModalMembers"); if (mBtn) mBtn.style.display = "none";
+      const aBtn = document.getElementById("btnModalAicon"); if (aBtn) aBtn.style.display = "none";
+      const cSeg = document.getElementById("modalCompareSeg"); if (cSeg) cSeg.style.display = "none";
+      bd.classList.add("open");
+      bd.setAttribute("aria-hidden", "false");
+    },
+  }) : null;
+  const btnRegionToggle = document.getElementById("btnRegionToggle");
+  if (btnRegionToggle && regionCtrl) {
+    btnRegionToggle.addEventListener("click", () => {
+      const next = regionCtrl.isActive() ? "point" : "region";
+      regionCtrl.setTab(next);
+      btnRegionToggle.classList.toggle("active", next === "region");
+      if (next === "region") document.querySelector(".detail-header")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    });
+  }
+  const btnMultiDiff = document.getElementById("btnOpenMultiDiff");
+  if (btnMultiDiff) btnMultiDiff.addEventListener("click", openMultiDiffView);
+  document.querySelectorAll("#modalCompareSeg button[data-modal-rc]").forEach(b => {
+    b.addEventListener("click", () => {
+      state.compareChartStyle = b.dataset.modalRc;
+      if (state.lastPointData) renderPointDetails(state.lastPointData);
+      renderChartModal();
+    });
+  });
+
+  window.addEventListener("portal-cache-updated", ev => {
+    const isRunning = Boolean(ev?.detail?.running);
+    syncCacheStatusFromServer(!isRunning);
+  });
+  window.addEventListener("portal-gust-fast-changed", ev => {
+    const nextFast = Boolean(ev?.detail?.gustFast);
+    state.gustFast = nextFast;
+    const gfCb = document.getElementById("cbGustFast");
+    if (gfCb) gfCb.checked = nextFast;
+    state.lastContourKey = "";
+    renderParamMenu();
+    syncCacheStatusFromServer(true);
+  });
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") syncCacheStatusFromServer(false);
+  });
+  window.addEventListener("focus", () => syncCacheStatusFromServer(false));
+
+  document.getElementById("btnRefreshRun").addEventListener("click", async () => {
+    const btn = document.getElementById("btnRefreshRun"); btn.disabled = true;
+    try {
+      const resp = await fetch("/api/icon-eu/refresh-runs", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ gust_fast: Boolean(state.gustFast) }),
+      });
+      const res = await resp.json();
+      if (!resp.ok || !res.ok) throw new Error(res.error || `HTTP ${resp.status}`);
+      const oldRun = state.meta?.run_id; state.meta = res.meta;
+      if (new URLSearchParams(location.search).get("mode") === "aicon") state.mode = "aicon";
+      renderRunSelect();
+      renderCompareBar();
+      document.getElementById("metaLine").textContent = `Lauf: ${state.meta.run_local} (${state.meta.run_id}Z) · Det ~6,5 km (3h) · EPS 40 Member (6h) · Max. Cache gesamt: ${state.meta.max_cache_mb} MB`;
+      showBanner(oldRun !== state.meta.run_id ? `✅ Neuer vollständiger Lauf: <strong>${escHtml(state.meta.run_local)}</strong>` : `ℹ️ Bereits auf dem neuesten Lauf (<strong>${escHtml(state.meta.run_local)}</strong>).`, oldRun !== state.meta.run_id ? "ok" : "");
+      syncModeButtons();
+      updateTimeLabel(); refreshLayer();
+    } catch (err) { showBanner(`❌ Laufprüfung fehlgeschlagen: ${escHtml(err.message || String(err))}`, "err"); }
+    finally { btn.disabled = false; }
+  });
+
+  init();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,537 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Notizen &amp; Einfälle – Wetter-Prognose</title>
+<style>
+  :root {
+    --bg: #f4f6f9;
+    --panel: #ffffff;
+    --border: #d9e0e8;
+    --text: #1c2733;
+    --muted: #5c6b7a;
+    --accent: #0f62fe;
+    --accent-soft: #e8f0fe;
+    --shadow: 0 2px 10px rgba(15, 30, 50, 0.08);
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    line-height: 1.45;
+  }
+  .top-nav { background: #091e32; border-bottom: 1px solid rgba(255,255,255,0.12); color: #fff; }
+  .top-nav-inner { max-width: 1520px; margin: 0 auto; padding: 0 20px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; min-height: 44px; }
+  .nav-brand {
+    display: inline-flex; align-items: center; gap: 7px;
+    font-weight: 700; font-size: 0.92rem; letter-spacing: -0.01em; color: #fff; margin-right: 8px; white-space: nowrap;
+  }
+  .nav-brand svg { width: 17px; height: 17px; color: #60a5fa; flex-shrink: 0; }
+  .nav-links { display: flex; flex-wrap: wrap; gap: 2px; }
+  .nav-links a {
+    display: inline-flex; align-items: center; gap: 6px;
+    color: rgba(255,255,255,0.76); text-decoration: none; font-size: 0.83rem; font-weight: 550;
+    padding: 11px 12px; border-bottom: 2px solid transparent; transition: color 0.15s, border-color 0.15s, background 0.15s; white-space: nowrap;
+  }
+  .nav-links a:hover { color: #fff; background: rgba(255,255,255,0.06); }
+  .nav-links a.active { color: #fff; border-bottom-color: #60a5fa; background: rgba(255,255,255,0.07); }
+  .nav-tag {
+    font-size: 0.69rem; font-weight: 600; padding: 1px 5px; border-radius: 4px;
+    background: rgba(255,255,255,0.12); color: rgba(255,255,255,0.82); font-variant-numeric: tabular-nums;
+  }
+  header { background: linear-gradient(120deg, #0d2b45 0%, #1d4e7a 100%); color: #fff; padding: 13px 20px; box-shadow: var(--shadow); }
+  .header-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; max-width: 1520px; margin: 0 auto; }
+  header h1 { margin: 0; font-size: 1.16rem; font-weight: 650; letter-spacing: -0.01em; }
+  .subtitle { margin-top: 2px; font-size: 0.81rem; color: rgba(255,255,255,0.82); }
+  .container { max-width: 1320px; margin: 16px auto; padding: 0 16px 28px; }
+  .notes-shell {
+    display: grid;
+    grid-template-columns: 310px minmax(0, 1fr);
+    gap: 14px;
+    min-height: calc(100vh - 175px);
+    align-items: stretch;
+  }
+  @media (max-width: 820px) {
+    .notes-shell { grid-template-columns: 1fr; }
+  }
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    box-shadow: var(--shadow);
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+  .sidebar-head {
+    padding: 12px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    background: #fafbfd;
+  }
+  .sidebar-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .sidebar-count { font-size: 0.78rem; font-weight: 600; color: var(--muted); }
+  button {
+    font: inherit;
+    cursor: pointer;
+    border: 1px solid var(--border);
+    background: #fff;
+    color: var(--text);
+    border-radius: 8px;
+    padding: 6px 11px;
+    font-size: 0.82rem;
+    font-weight: 550;
+    transition: background 0.14s, color 0.14s, border-color 0.14s;
+  }
+  button:hover:not(:disabled) { background: #f0f4f8; }
+  button.primary {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: #fff;
+    font-weight: 600;
+  }
+  button.primary:hover { background: #0353e9; }
+  button.danger { color: #b91c1c; border-color: #fca5a5; }
+  button.danger:hover { background: #fef2f2; }
+  .search-box {
+    width: 100%;
+    font: inherit;
+    font-size: 0.82rem;
+    padding: 6px 10px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: #fff;
+    color: var(--text);
+  }
+  .notes-list {
+    flex: 1;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    padding: 8px;
+    gap: 5px;
+  }
+  .note-item {
+    text-align: left;
+    width: 100%;
+    padding: 9px 11px;
+    border-radius: 9px;
+    border: 1px solid transparent;
+    background: transparent;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+  .note-item:hover { background: #f3f6fa; }
+  .note-item.active {
+    background: var(--accent-soft);
+    border-color: rgba(15, 98, 254, 0.28);
+  }
+  .note-item-title {
+    font-weight: 650;
+    font-size: 0.85rem;
+    color: var(--text);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .note-item-preview {
+    font-size: 0.76rem;
+    color: var(--muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .note-item-date {
+    font-size: 0.7rem;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .editor-head {
+    padding: 12px 16px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+    background: #fafbfd;
+  }
+  .title-input {
+    flex: 1 1 240px;
+    font: inherit;
+    font-size: 1.05rem;
+    font-weight: 650;
+    border: 1px solid transparent;
+    border-radius: 8px;
+    padding: 6px 9px;
+    background: transparent;
+    color: var(--text);
+  }
+  .title-input:focus {
+    outline: none;
+    background: #fff;
+    border-color: var(--border);
+  }
+  .editor-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .editor-body {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    padding: 12px 16px;
+  }
+  .content-area {
+    flex: 1;
+    width: 100%;
+    min-height: 360px;
+    resize: vertical;
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    padding: 12px 14px;
+    font: inherit;
+    font-size: 0.92rem;
+    line-height: 1.6;
+    background: #fff;
+    color: var(--text);
+  }
+  .content-area:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 2px rgba(15, 98, 254, 0.12); }
+  .editor-foot {
+    padding: 9px 16px;
+    border-top: 1px solid var(--border);
+    background: #fafbfd;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 0.76rem;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .save-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-weight: 600;
+  }
+  .save-dot { width: 7px; height: 7px; border-radius: 50%; background: #16a34a; display: inline-block; }
+  .save-dot.pending { background: #eab308; }
+  .save-dot.err { background: #dc2626; }
+  .empty-state {
+    padding: 24px 14px;
+    text-align: center;
+    color: var(--muted);
+    font-size: 0.83rem;
+  }
+
+  /* Dark Mode */
+  html.dark-mode .sidebar-head,
+  html.dark-mode .editor-head,
+  html.dark-mode .editor-foot { background: #132036; border-color: var(--border); }
+  html.dark-mode .note-item:hover { background: #172740; }
+  html.dark-mode .note-item.active { background: #172b47; border-color: #2d4d7a; }
+  html.dark-mode .title-input:focus { background: #0f172a; border-color: #334155; }
+  html.dark-mode .content-area { background: #0f172a; color: #e2e8f0; border-color: #263852; }
+  html.dark-mode .content-area:focus { border-color: #3b82f6; box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.2); }
+  html.dark-mode button.primary { background: #1d4ed8; border-color: #3b82f6; color: #fff; }
+  html.dark-mode button.primary:hover { background: #2563eb; }
+  html.dark-mode button.danger { background: #3b1219; color: #fecaca; border-color: #7f1d1d; }
+  html.dark-mode button.danger:hover { background: #521822; }
+</style>
+</head>
+<body>
+<nav class="top-nav" aria-label="Hauptmenü">
+  <div class="top-nav-inner">
+    <div class="nav-brand">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></svg>
+      Wetter-Prognose
+    </div>
+    <div class="nav-links">
+      <a href="/mosmix">MOSMIX Sichtweiten <span class="nav-tag">72h</span></a>
+      <a href="/icon-d2">ICON-D2 Deutschland <span class="nav-tag">48h</span></a>
+      <a href="/icon-eu">ICON-EU Europa <span class="nav-tag">120h</span></a>
+      <a href="/aifs">AIFS Europa <span class="nav-tag">180h</span></a>
+    </div>
+  </div>
+</nav>
+
+<header>
+  <div class="header-row">
+    <div>
+      <h1>Notizen &amp; Einfälle</h1>
+      <div class="subtitle">Eigene Beobachtungen, Wetterlagen und Ideen – automatisch lokal gespeichert</div>
+    </div>
+  </div>
+</header>
+
+<div class="container">
+  <div class="notes-shell">
+    <aside class="card" aria-label="Notizenliste">
+      <div class="sidebar-head">
+        <div class="sidebar-top">
+          <span class="sidebar-count" id="notesCount">0 Notizen</span>
+          <button type="button" id="btnNewNote" class="primary">+ Neue Notiz</button>
+        </div>
+        <input id="noteSearch" class="search-box" type="search" placeholder="Notizen durchsuchen…" />
+      </div>
+      <div class="notes-list" id="notesList"></div>
+    </aside>
+
+    <main class="card" aria-label="Notizeditor">
+      <div class="editor-head">
+        <input id="noteTitle" class="title-input" type="text" placeholder="Titel der Notiz…" />
+        <div class="editor-actions">
+          <button type="button" id="btnCopyNote" title="Inhalt in die Zwischenablage kopieren">Kopieren</button>
+          <button type="button" id="btnDeleteNote" class="danger" title="Aktuelle Notiz löschen">Löschen</button>
+        </div>
+      </div>
+      <div class="editor-body">
+        <textarea id="noteContent" class="content-area" placeholder="Einfälle, Wetterbeobachtungen, Ideen für das Portal oder Modellvergleiche hier notieren…"></textarea>
+      </div>
+      <div class="editor-foot">
+        <span class="save-pill"><span id="saveDot" class="save-dot"></span><span id="saveStatus">Bereit</span></span>
+        <span id="editorStats">0 Wörter · 0 Zeichen</span>
+      </div>
+    </main>
+  </div>
+</div>
+
+<script>
+(() => {
+  const LS_KEY = "portal_notes_backup_v1";
+  let notes = [];
+  let activeId = null;
+  let searchQuery = "";
+  let saveTimer = null;
+
+  const listEl = document.getElementById("notesList");
+  const countEl = document.getElementById("notesCount");
+  const searchEl = document.getElementById("noteSearch");
+  const titleEl = document.getElementById("noteTitle");
+  const contentEl = document.getElementById("noteContent");
+  const saveDot = document.getElementById("saveDot");
+  const saveStatus = document.getElementById("saveStatus");
+  const statsEl = document.getElementById("editorStats");
+
+  function escHtml(s) {
+    return String(s ?? "").replace(/[&<>"']/g, ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
+  }
+
+  function newId() {
+    return `n_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+  }
+
+  function fmtDate(iso) {
+    if (!iso) return "";
+    try {
+      const d = new Date(iso);
+      return d.toLocaleString("de-DE", { day: "2-digit", month: "2-digit", year: "2-digit", hour: "2-digit", minute: "2-digit" });
+    } catch (_e) { return ""; }
+  }
+
+  function setSaveState(kind, text) {
+    saveDot.className = "save-dot" + (kind ? ` ${kind}` : "");
+    saveStatus.textContent = text;
+  }
+
+  function getActiveNote() {
+    return notes.find(n => n.id === activeId) || null;
+  }
+
+  function updateStats() {
+    const txt = contentEl.value || "";
+    const words = txt.trim() ? txt.trim().split(/\s+/).length : 0;
+    statsEl.textContent = `${words} ${words === 1 ? "Wort" : "Wörter"} · ${txt.length} Zeichen`;
+  }
+
+  function renderList() {
+    const q = searchQuery.trim().toLowerCase();
+    const sorted = [...notes].sort((a, b) => String(b.updatedAt || "").localeCompare(String(a.updatedAt || "")));
+    const filtered = q
+      ? sorted.filter(n => (n.title || "").toLowerCase().includes(q) || (n.content || "").toLowerCase().includes(q))
+      : sorted;
+
+    countEl.textContent = `${notes.length} ${notes.length === 1 ? "Notiz" : "Notizen"}`;
+    if (!filtered.length) {
+      listEl.innerHTML = `<div class="empty-state">${q ? "Keine passenden Notizen gefunden." : "Noch keine Notizen vorhanden."}</div>`;
+      return;
+    }
+
+    listEl.innerHTML = filtered.map(n => {
+      const act = n.id === activeId ? " active" : "";
+      const title = (n.title || "").trim() || "Unbenannte Notiz";
+      const preview = (n.content || "").trim().replace(/\s+/g, " ") || "Kein Inhalt";
+      return `
+        <button type="button" class="note-item${act}" data-id="${escHtml(n.id)}">
+          <span class="note-item-title">${escHtml(title)}</span>
+          <span class="note-item-preview">${escHtml(preview)}</span>
+          <span class="note-item-date">${escHtml(fmtDate(n.updatedAt || n.createdAt))}</span>
+        </button>
+      `;
+    }).join("");
+
+    listEl.querySelectorAll(".note-item").forEach(btn => {
+      btn.addEventListener("click", () => {
+        flushSave();
+        activeId = btn.dataset.id;
+        syncEditor();
+        renderList();
+      });
+    });
+  }
+
+  function syncEditor() {
+    const n = getActiveNote();
+    const has = Boolean(n);
+    titleEl.disabled = !has;
+    contentEl.disabled = !has;
+    document.getElementById("btnCopyNote").disabled = !has;
+    document.getElementById("btnDeleteNote").disabled = !has;
+    titleEl.value = n ? (n.title || "") : "";
+    contentEl.value = n ? (n.content || "") : "";
+    updateStats();
+  }
+
+  function createNote(focusTitle = true) {
+    flushSave();
+    const now = new Date().toISOString();
+    const note = { id: newId(), title: "", content: "", createdAt: now, updatedAt: now };
+    notes.unshift(note);
+    activeId = note.id;
+    syncEditor();
+    renderList();
+    persistNotes();
+    if (focusTitle) titleEl.focus();
+  }
+
+  async function persistNotes() {
+    try { localStorage.setItem(LS_KEY, JSON.stringify(notes)); } catch (_e) {}
+    try {
+      const resp = await fetch("/api/portal/notes", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ notes }),
+      });
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      const now = new Date().toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" });
+      setSaveState("", `Gespeichert · ${now}`);
+    } catch (_e) {
+      setSaveState("pending", "Lokal im Browser gespeichert");
+    }
+  }
+
+  function scheduleSave() {
+    setSaveState("pending", "Speichert…");
+    if (saveTimer) clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => {
+      saveTimer = null;
+      persistNotes();
+    }, 350);
+  }
+
+  function flushSave() {
+    if (saveTimer) {
+      clearTimeout(saveTimer);
+      saveTimer = null;
+      persistNotes();
+    }
+  }
+
+  function onEdit() {
+    const n = getActiveNote();
+    if (!n) return;
+    n.title = titleEl.value;
+    n.content = contentEl.value;
+    n.updatedAt = new Date().toISOString();
+    updateStats();
+    renderList();
+    scheduleSave();
+  }
+
+  titleEl.addEventListener("input", onEdit);
+  contentEl.addEventListener("input", onEdit);
+  searchEl.addEventListener("input", () => {
+    searchQuery = searchEl.value;
+    renderList();
+  });
+  document.getElementById("btnNewNote").addEventListener("click", () => createNote(true));
+  document.getElementById("btnCopyNote").addEventListener("click", async () => {
+    const n = getActiveNote();
+    if (!n) return;
+    const text = (n.title ? `${n.title}\n\n` : "") + (n.content || "");
+    try {
+      await navigator.clipboard.writeText(text);
+      setSaveState("", "In Zwischenablage kopiert");
+    } catch (_e) {}
+  });
+  document.getElementById("btnDeleteNote").addEventListener("click", () => {
+    const n = getActiveNote();
+    if (!n) return;
+    const lbl = (n.title || "").trim() || "diese Notiz";
+    if ((n.title || n.content) && !window.confirm(`„${lbl}“ wirklich löschen?`)) return;
+    notes = notes.filter(item => item.id !== n.id);
+    if (!notes.length) {
+      createNote(false);
+    } else {
+      activeId = notes[0].id;
+      syncEditor();
+      renderList();
+      persistNotes();
+    }
+  });
+
+  document.addEventListener("keydown", ev => {
+    if ((ev.metaKey || ev.ctrlKey) && ev.key.toLowerCase() === "s") {
+      ev.preventDefault();
+      flushSave();
+      persistNotes();
+    }
+  });
+  window.addEventListener("beforeunload", flushSave);
+
+  async function init() {
+    setSaveState("pending", "Lade Notizen…");
+    let loaded = null;
+    try {
+      const resp = await fetch("/api/portal/notes", { cache: "no-store" });
+      if (resp.ok) {
+        const data = await resp.json();
+        if (Array.isArray(data.notes)) loaded = data.notes;
+      }
+    } catch (_e) {}
+    if (loaded === null) {
+      try {
+        const raw = JSON.parse(localStorage.getItem(LS_KEY) || "[]");
+        if (Array.isArray(raw)) loaded = raw;
+      } catch (_e) { loaded = []; }
+    }
+    notes = Array.isArray(loaded) ? loaded : [];
+    if (!notes.length) {
+      const now = new Date().toISOString();
+      notes = [{ id: newId(), title: "", content: "", createdAt: now, updatedAt: now }];
+    }
+    notes.sort((a, b) => String(b.updatedAt || "").localeCompare(String(a.updatedAt || "")));
+    activeId = notes[0].id;
+    syncEditor();
+    renderList();
+    setSaveState("", "Bereit");
+  }
+
+  init();
+})();
+</script>
+</body>
+</html>
