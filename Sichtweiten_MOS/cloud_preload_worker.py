@@ -19,6 +19,7 @@ import pathlib
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import threading
 import time
@@ -123,6 +124,19 @@ def save_remote_manifest(remote: str, manifest: Dict[str, Any]) -> None:
             pass
 
 
+def _pack_run_tar(local_dir: pathlib.Path, tar_path: pathlib.Path) -> Tuple[float, int]:
+    """Packt alle Cache-Dateien eines Modelllaufs unkomprimiert in 1 .tar-Archiv (<1s).
+    Vermeidet hunderte langsame Einzel-API-Uploads bei Google Drive."""
+    n_files = 0
+    with tarfile.open(tar_path, "w") as tf:
+        for fp in sorted(local_dir.iterdir()):
+            if fp.is_file() and not fp.name.endswith(icon_d2_engine._TEMP_CACHE_SUFFIXES):
+                tf.add(fp, arcname=fp.name)
+                n_files += 1
+    size_mb = round(tar_path.stat().st_size / (1024 * 1024), 1) if tar_path.exists() else 0.0
+    return size_mb, n_files
+
+
 def _dir_stats(path: pathlib.Path) -> Tuple[float, int]:
     total = 0
     files = 0
@@ -208,10 +222,11 @@ def prune_remote_runs(
         drop = entries[max(1, keep_runs_per_model) :]
         for item in drop:
             slug = str(item["slug"])
-            target = f"{remote_clean}/cache/{model}/{slug}"
+            is_tar = item.get("format") == "tar"
+            target = f"{remote_clean}/cache/{model}/{slug}.tar" if is_tar else f"{remote_clean}/cache/{model}/{slug}"
             print(f"[Cloud-Cleanup] Lösche alten Lauf ({model}): {slug} ({item.get('size_mb', '?')} MB)", flush=True)
             if not dry_run:
-                _run_rclone(["purge", target], check=False, timeout=180)
+                _run_rclone(["deletefile" if is_tar else "purge", target], check=False, timeout=180)
             removed.append(f"{model}/{slug}")
         manifest["models"][model] = keep
 
@@ -233,13 +248,14 @@ def prune_remote_runs(
         all_items.sort(key=lambda pair: str(pair[1].get("slug") or ""))
         old_model, old_entry = all_items[0]
         slug = str(old_entry["slug"])
-        target = f"{remote_clean}/cache/{old_model}/{slug}"
+        is_tar = old_entry.get("format") == "tar"
+        target = f"{remote_clean}/cache/{old_model}/{slug}.tar" if is_tar else f"{remote_clean}/cache/{old_model}/{slug}"
         print(
             f"[Cloud-Cleanup] Limit {total_mb:.0f}/{max_mb:.0f} MB -> lösche {old_model}/{slug}",
             flush=True,
         )
         if not dry_run:
-            _run_rclone(["purge", target], check=False, timeout=180)
+            _run_rclone(["deletefile" if is_tar else "purge", target], check=False, timeout=180)
         manifest["models"][old_model] = [
             e for e in manifest["models"][old_model] if e.get("slug") != slug
         ]
@@ -415,25 +431,37 @@ def run_cloud_preload(
 
             if not dry_run:
                 t_up = time.time()
-                remote_target = f"{rclone_remote.rstrip('/')}/cache/{model}/{slug}"
-                _run_rclone(
-                    [
-                        "copy",
-                        str(local_dir),
-                        remote_target,
-                        "--transfers", "8",
-                        "--checkers", "16",
-                        "--fast-list",
-                        "--exclude", "*.tmp.*",
-                    ],
-                    check=True,
-                    timeout=1800,
+                tar_tmp = local_dir.parent / f"{slug}.tmp.tar"
+                try:
+                    tar_mb, tar_files = _pack_run_tar(local_dir, tar_tmp)
+                    size_mb = tar_mb
+                    n_files = tar_files
+                    remote_tar = f"{rclone_remote.rstrip('/')}/cache/{model}/{slug}.tar"
+                    _run_rclone(
+                        [
+                            "copyto",
+                            str(tar_tmp),
+                            remote_tar,
+                            "--drive-chunk-size", "64M",
+                        ],
+                        check=True,
+                        timeout=1800,
+                    )
+                finally:
+                    try:
+                        if tar_tmp.exists():
+                            tar_tmp.unlink()
+                    except OSError:
+                        pass
+                print(
+                    f"[{model.upper()}] Upload als 1 .tar-Paket ({size_mb} MB) nach Google Drive fertig in {time.time() - t_up:.1f} s.",
+                    flush=True,
                 )
-                print(f"[{model.upper()}] Upload nach Google Drive fertig in {time.time() - t_up:.1f} s.", flush=True)
 
                 entry = {
                     "run_id": run_id,
                     "slug": slug,
+                    "format": "tar",
                     "size_mb": size_mb,
                     "files": n_files,
                     "det_step_h": 6 if model == "aifs" else det_step_h,

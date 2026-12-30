@@ -16,6 +16,7 @@ import re
 import shutil
 import socket
 import subprocess
+import tarfile
 import threading
 import time
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
@@ -31,6 +32,36 @@ DEFAULT_CONFIG: Dict[str, Any] = {
 _PCT_RE = re.compile(r"(\d{1,3})%")
 _SPEED_RE = re.compile(r"([0-9.,]+\s*[kKMGT]?i?B/s)")
 _XFER_RE = re.compile(r"([0-9.,]+\s*[kKMGT]?i?B\s*/\s*[0-9.,]+\s*[kKMGT]?i?B)")
+
+
+def _safe_extract_tar(tar_path: pathlib.Path, dest_dir: pathlib.Path) -> int:
+    """Entpackt reguläre Cache-Dateien sicher (ohne Pfad-Traversal) in dest_dir."""
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    extracted = 0
+    with tarfile.open(tar_path, "r") as tf:
+        for member in tf.getmembers():
+            if not member.isfile():
+                continue
+            safe_name = pathlib.Path(member.name).name
+            if not safe_name or safe_name in (".", "..") or safe_name.startswith("."):
+                continue
+            src = tf.extractfile(member)
+            if src is None:
+                continue
+            target = dest_dir / safe_name
+            tmp = dest_dir / f"{safe_name}.tmp.part"
+            try:
+                with open(tmp, "wb") as out_f:
+                    shutil.copyfileobj(src, out_f, length=1024 * 1024)
+                os.replace(tmp, target)
+                extracted += 1
+            finally:
+                try:
+                    if tmp.exists():
+                        tmp.unlink()
+                except OSError:
+                    pass
+    return extracted
 
 
 def find_rclone_binary() -> Optional[str]:
@@ -283,7 +314,8 @@ class CloudSyncManager:
             results: List[str] = []
             try:
                 manifest = self.fetch_remote_manifest(force=True)
-                tasks: List[Tuple[str, str, float]] = []
+                # (model, slug, size_mb, fmt, updated_utc)
+                tasks: List[Tuple[str, str, float, str, str]] = []
                 if manifest and isinstance(manifest.get("models"), dict):
                     for m in req_models:
                         entries = manifest["models"].get(m) or []
@@ -293,23 +325,34 @@ class CloudSyncManager:
                             reverse=True,
                         )
                         for e in entries[:max_runs]:
-                            tasks.append((m, str(e["slug"]), float(e.get("size_mb") or 0.0)))
+                            fmt = "tar" if e.get("format") == "tar" else "dir"
+                            tasks.append((
+                                m,
+                                str(e["slug"]),
+                                float(e.get("size_mb") or 0.0),
+                                fmt,
+                                str(e.get("updated_utc") or ""),
+                            ))
                 else:
-                    # Fallback ohne manifest.json: direkt Verzeichnisliste via rclone lsf abfragen
+                    # Fallback ohne manifest.json: .tar-Archive oder Verzeichnisse via rclone lsf
                     for m in req_models:
                         proc = subprocess.run(
-                            [rclone_bin, "lsf", "--dirs-only", f"{remote}/cache/{m}"],
+                            [rclone_bin, "lsf", f"{remote}/cache/{m}"],
                             capture_output=True,
                             text=True,
                             timeout=20,
                         )
                         if proc.returncode == 0:
-                            slugs = sorted(
-                                [s.strip().rstrip("/") for s in proc.stdout.splitlines() if s.strip()],
-                                reverse=True,
-                            )
-                            for slug in slugs[:max_runs]:
-                                tasks.append((m, slug, 0.0))
+                            found: Dict[str, str] = {}
+                            for raw_entry in proc.stdout.splitlines():
+                                item = raw_entry.strip()
+                                if item.endswith(".tar"):
+                                    found[item[:-4]] = "tar"
+                                elif item.endswith("/"):
+                                    slug_d = item.rstrip("/")
+                                    found.setdefault(slug_d, "dir")
+                            for slug in sorted(found.keys(), reverse=True)[:max_runs]:
+                                tasks.append((m, slug, 0.0, found[slug], ""))
 
                 if not tasks:
                     self.status.update(
@@ -324,36 +367,64 @@ class CloudSyncManager:
                     return
 
                 self.status["total_runs"] = len(tasks)
-                for idx, (model, slug, size_mb) in enumerate(tasks, start=1):
+                for idx, (model, slug, size_mb, fmt, updated_utc) in enumerate(tasks, start=1):
                     if self._cancel_event.is_set():
                         break
                     local_target = self.cache_dir / model / slug
                     local_target.mkdir(parents=True, exist_ok=True)
-                    remote_src = f"{remote}/cache/{model}/{slug}"
                     size_hint = f" (~{size_mb:.0f} MB)" if size_mb > 0 else ""
+
+                    # Schneller Skip, wenn exakt dieses .tar-Archiv bereits lokal entpackt vorliegt
+                    marker_path = local_target / ".cloud_synced.json"
+                    if fmt == "tar" and updated_utc and marker_path.exists():
+                        try:
+                            mk = json.loads(marker_path.read_text(encoding="utf-8"))
+                            if mk.get("slug") == slug and mk.get("updated_utc") == updated_utc:
+                                results.append(f"{model.upper()} {slug} (aktuell)")
+                                self.status["done_runs"] = idx
+                                self.status["pct"] = int((idx / len(tasks)) * 100)
+                                continue
+                        except Exception:
+                            pass
+
                     self.status.update(
                         {
                             "stage": f"Cloud-Sync: {model.upper()} {slug}{size_hint}",
-                            "detail": f"Lauf {idx}/{len(tasks)} wird synchronisiert…",
+                            "detail": f"Lauf {idx}/{len(tasks)} wird geladen…",
                             "done_runs": idx - 1,
                             "pct": int(((idx - 1) / len(tasks)) * 100),
                             "elapsed_s": round(time.time() - t0, 1),
                         }
                     )
 
-                    cmd = [
-                        rclone_bin,
-                        "copy",
-                        remote_src,
-                        str(local_target),
-                        "--transfers", "16",
-                        "--checkers", "16",
-                        "--fast-list",
-                        "--stats", "1s",
-                        "--stats-one-line",
-                        "--stats-log-level", "NOTICE",
-                        "--exclude", "*.tmp.*",
-                    ]
+                    tmp_tar: Optional[pathlib.Path] = None
+                    if fmt == "tar":
+                        tmp_tar = local_target.parent / f"{slug}.dl.tmp.tar"
+                        remote_src = f"{remote}/cache/{model}/{slug}.tar"
+                        cmd = [
+                            rclone_bin,
+                            "copyto",
+                            remote_src,
+                            str(tmp_tar),
+                            "--stats", "1s",
+                            "--stats-one-line",
+                            "--stats-log-level", "NOTICE",
+                        ]
+                    else:
+                        remote_src = f"{remote}/cache/{model}/{slug}"
+                        cmd = [
+                            rclone_bin,
+                            "copy",
+                            remote_src,
+                            str(local_target),
+                            "--transfers", "16",
+                            "--checkers", "16",
+                            "--fast-list",
+                            "--stats", "1s",
+                            "--stats-one-line",
+                            "--stats-log-level", "NOTICE",
+                            "--exclude", "*.tmp.*",
+                        ]
                     proc = subprocess.Popen(
                         cmd,
                         stdout=subprocess.PIPE,
@@ -399,11 +470,37 @@ class CloudSyncManager:
                             self._active_proc = None
 
                     if self._cancel_event.is_set():
+                        if tmp_tar is not None and tmp_tar.exists():
+                            try:
+                                tmp_tar.unlink()
+                            except OSError:
+                                pass
                         break
                     if rc != 0:
+                        if tmp_tar is not None and tmp_tar.exists():
+                            try:
+                                tmp_tar.unlink()
+                            except OSError:
+                                pass
                         raise RuntimeError(
-                            f"rclone copy fehlgeschlagen ({model}/{slug}, Exit {rc}): {last_err_line}"
+                            f"rclone fehlgeschlagen ({model}/{slug}, Exit {rc}): {last_err_line}"
                         )
+
+                    if fmt == "tar" and tmp_tar is not None:
+                        try:
+                            self.status["detail"] = f"Entpacke {model.upper()} {slug}…"
+                            _safe_extract_tar(tmp_tar, local_target)
+                            marker_path.write_text(
+                                json.dumps({"slug": slug, "updated_utc": updated_utc}),
+                                encoding="utf-8",
+                            )
+                        finally:
+                            try:
+                                if tmp_tar.exists():
+                                    tmp_tar.unlink()
+                            except OSError:
+                                pass
+
                     results.append(f"{model.upper()} {slug}")
                     self.status["done_runs"] = idx
 
