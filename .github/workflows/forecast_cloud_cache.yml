@@ -51,9 +51,11 @@ jobs:
           cache-dependency-path: Sichtweiten_MOS/requirements-cloud.txt
 
       - name: System-Pakete (ecCodes & rclone) installieren
+        env:
+          DEBIAN_FRONTEND: noninteractive
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq libeccodes0 libeccodes-tools rclone
+          sudo -E apt-get update -qq -o Acquire::http::Timeout=30 -o Acquire::Retries=3
+          sudo -E apt-get install -y --no-install-recommends -o Acquire::http::Timeout=30 -o Acquire::Retries=3 libeccodes0 libeccodes-data rclone
 
       - name: Python-Abhängigkeiten installieren
         run: |
