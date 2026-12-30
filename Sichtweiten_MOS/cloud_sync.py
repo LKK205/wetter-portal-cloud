@@ -482,6 +482,11 @@ class CloudSyncManager:
                                 tmp_tar.unlink()
                             except OSError:
                                 pass
+                        # Exit 3 = Quelle auf Drive nicht (mehr) vorhanden (z. B. veralteter Manifest-Eintrag) -> sauber überspringen
+                        if rc == 3 or "not found" in last_err_line.lower():
+                            results.append(f"{model.upper()} {slug} (übersprungen: nicht auf Drive)")
+                            self.status["done_runs"] = idx
+                            continue
                         raise RuntimeError(
                             f"rclone fehlgeschlagen ({model}/{slug}, Exit {rc}): {last_err_line}"
                         )

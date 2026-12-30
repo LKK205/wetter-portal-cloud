@@ -211,6 +211,26 @@ def prune_remote_runs(
     removed: List[str] = []
     remote_clean = remote.rstrip("/")
 
+    # 0) Selbstheilung: verwaiste Manifest-Einträge entfernen, die auf Google Drive nicht mehr existieren
+    if not dry_run:
+        for model in ALL_MODELS:
+            entries = manifest.get("models", {}).get(model, [])
+            if not entries:
+                continue
+            proc = _run_rclone(["lsf", f"{remote_clean}/cache/{model}"], check=False, timeout=30)
+            if proc.returncode == 0:
+                existing = {line.strip().rstrip("/") for line in proc.stdout.splitlines() if line.strip()}
+                kept_existing = []
+                for e in entries:
+                    slug = str(e.get("slug") or "")
+                    expected_name = f"{slug}.tar" if e.get("format") == "tar" else slug
+                    if expected_name in existing:
+                        kept_existing.append(e)
+                    else:
+                        print(f"[Cloud-Cleanup] Entferne verwaisten Manifest-Eintrag: {model}/{slug}", flush=True)
+                        removed.append(f"{model}/{slug} (verwaist)")
+                manifest["models"][model] = kept_existing
+
     # 1) Pro Modell auf keep_runs_per_model begrenzen
     for model in ALL_MODELS:
         entries = sorted(
