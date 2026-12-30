@@ -563,10 +563,18 @@ def main() -> int:
         dry_run=args.dry_run,
         cleanup_local_after_upload=not args.keep_local,
     )
+    # Multiprocessing-Pool sauber schließen und sofort beenden (verhindert Exit-Hänger auf Linux)
+    try:
+        import grib_mp_worker
+
+        grib_mp_worker._shutdown_decode_pool()
+    except Exception:
+        pass
+    sys.stdout.flush()
+    sys.stderr.flush()
     # Nur fehlgeschlagen, wenn KEIN Modell hochgeladen/übersprungen wurde und Fehler auftraten
-    if res["errors"] and not res["uploaded"] and not res["skipped"]:
-        return 1
-    return 0
+    rc = 1 if (res["errors"] and not res["uploaded"] and not res["skipped"]) else 0
+    os._exit(rc)
 
 
 if __name__ == "__main__":
