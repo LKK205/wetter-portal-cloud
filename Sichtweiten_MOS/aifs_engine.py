@@ -77,6 +77,17 @@ AIFS_MAX_AVAILABLE_RUNS = 4
 AIFS_DOWNLOAD_WORKERS = 16
 AIFS_USER_AGENT = "WetterPortal-AIFS/1.0"
 
+_AIFS_HTTP_POOL = (
+    base_mod.urllib3.PoolManager(
+        num_pools=4,
+        maxsize=24,
+        retries=False,
+        headers={"User-Agent": AIFS_USER_AGENT, "Accept-Encoding": "identity"},
+    )
+    if getattr(base_mod, "_HAS_URLLIB3", False) and getattr(base_mod, "urllib3", None) is not None
+    else None
+)
+
 # Exakt gleicher Europa-Ausschnitt wie ICON-EU (Zeile 0 = Nord / EU_LAT_MAX)
 EU_LAT_MIN = eu_mod.EU_LAT_MIN
 EU_LAT_MAX = eu_mod.EU_LAT_MAX
@@ -1395,11 +1406,19 @@ class AifsEngine:
                         time.sleep(0.4 * (attempt + 1))
         raise RuntimeError(f"ECMWF AIFS Download fehlgeschlagen ({rel_path}): {last_err}")
 
-    def _http_exists_rel(self, rel_path: str, timeout: int = 10) -> bool:
+    def _http_exists_rel(self, rel_path: str, timeout: int = 6) -> bool:
         for m_idx, base_url in self._ordered_mirrors():
             url = base_url + rel_path.lstrip("/")
-            req = urllib.request.Request(url, method="HEAD", headers={"User-Agent": AIFS_USER_AGENT})
             try:
+                if _AIFS_HTTP_POOL is not None:
+                    resp = _AIFS_HTTP_POOL.request("HEAD", url, timeout=float(timeout))
+                    if resp.status in (200, 206):
+                        self._preferred_mirror_idx = m_idx
+                        return True
+                    if resp.status == 404:
+                        continue
+                    continue
+                req = urllib.request.Request(url, method="HEAD", headers={"User-Agent": AIFS_USER_AGENT})
                 with urllib.request.urlopen(req, timeout=timeout) as resp:
                     if resp.status in (200, 206):
                         self._preferred_mirror_idx = m_idx
@@ -1586,14 +1605,19 @@ class AifsEngine:
                 return self._http_exists_rel(op_180) and self._http_exists_rel(pf_180)
 
             found: List[str] = []
+            batch1 = candidates[: min(len(candidates), limit + 2)]
+            batch2 = candidates[len(batch1):]
             try:
                 with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
-                    statuses = list(pool.map(_check_complete, candidates))
-                for rid, ok in zip(candidates, statuses):
-                    if ok:
-                        found.append(rid)
-                        if len(found) >= limit:
+                    for batch in (batch1, batch2):
+                        if not batch or len(found) >= limit:
                             break
+                        statuses = list(pool.map(_check_complete, batch))
+                        for rid, ok in zip(batch, statuses):
+                            if ok:
+                                found.append(rid)
+                                if len(found) >= limit:
+                                    break
             except Exception:
                 pass
 

@@ -904,21 +904,26 @@ class AiconEngine:
                     exp_h = self._expected_max_hour(r)
                     if exp_h >= 180:
                         u180 = f"{DWD_NWP_BASE}/aicon/p/T_2M/r/{r_enc}/s/PT180H00M.grib2"
-                        if base_mod.http_exists(u180):
+                        if base_mod.http_exists(u180, timeout=6):
                             return r, 180
                     u120 = f"{DWD_NWP_BASE}/aicon/p/T_2M/r/{r_enc}/s/PT120H00M.grib2"
-                    if base_mod.http_exists(u120):
+                    if base_mod.http_exists(u120, timeout=6):
                         return r, 120
                     return r, 0
 
+                batch1 = candidates[: min(len(candidates), limit + 2)]
+                batch2 = candidates[len(batch1):]
                 with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
-                    results = list(pool.map(_check_run, candidates))
-                for r, mh in results:
-                    if mh > 0:
-                        found.append(r)
-                        max_h_map[r] = mh
-                        if len(found) >= limit:
+                    for batch in (batch1, batch2):
+                        if not batch or len(found) >= limit:
                             break
+                        results = list(pool.map(_check_run, batch))
+                        for r, mh in results:
+                            if mh > 0:
+                                found.append(r)
+                                max_h_map[r] = mh
+                                if len(found) >= limit:
+                                    break
             except Exception:
                 pass
 

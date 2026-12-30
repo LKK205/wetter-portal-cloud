@@ -11,6 +11,8 @@
   let navPillEl = null;
   let themeBtnEl = null;
   let isOpen = false;
+  let modalOpenSeq = 0;
+  const userEditedRuns = new Set();
 
   function isDark() {
     try { return localStorage.getItem(THEME_KEY) === "dark"; } catch (_e) { return false; }
@@ -743,6 +745,9 @@
       return `<div style="font-size:0.78rem;color:#475569;margin:4px 0 6px;">ℹ️ Google-Drive-Remote <code>${esc(cs.config?.remote || "gdrive:ForecastCache")}</code> ist noch nicht eingerichtet (<code>rclone config</code>, siehe <code>CLOUD_SETUP.md</code>).</div>`;
     }
     if (!manifest || !manifest.models) {
+      if (cs?.manifest_stale) {
+        return `<div style="font-size:0.78rem;color:#475569;margin:4px 0 6px;">⏳ Prüfe verfügbare Läufe auf Google Drive…</div>`;
+      }
       if (cs?.manifest_error) {
         return `<div style="font-size:0.78rem;color:#b91c1c;margin:4px 0 6px;">⚠️ Cloud-Status konnte gerade nicht geladen werden (${esc(cs.manifest_error)}). Klicke auf <strong>Neu prüfen</strong> oder starte den Sync direkt.</div>`;
       }
@@ -760,14 +765,16 @@
       }
     }
     const upd = manifest.updated_utc ? ` · Stand Cloud: ${esc(manifest.updated_utc.replace("T", " ").replace("Z", " UTC"))}` : "";
+    const staleNote = cs?.manifest_stale ? ` · <em>aktualisiere…</em>` : "";
     return (
-      `<div style="font-size:0.76rem;color:#475569;">Fertige Läufe auf Google Drive${upd}:</div>` +
+      `<div style="font-size:0.76rem;color:#475569;">Fertige Läufe auf Google Drive${upd}${staleNote}:</div>` +
       `<div class="psa-cloud-runs">${tags.length ? tags.join("") : '<span class="psa-cloud-tag">Noch keine Läufe</span>'}</div>`
     );
   }
 
   function renderModalContent() {
     if (!modalEl || !info) return;
+    userEditedRuns.clear();
     const d2Inv = info.icon_d2?.inventory || {};
     const euInv = info.icon_eu?.inventory || {};
     const aifsInv = info.aifs?.inventory || {};
@@ -927,7 +934,7 @@
                 <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 10px;padding:4px 0;">
                   <div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;">
                     <span style="font-size:0.74rem;font-weight:600;color:#475569;">Läufe:</span>
-                    ${buildAvailableRunChecks("d2", info.icon_d2?.available_runs)}
+                    <span id="psaD2AvailRuns" style="display:inline-flex;flex-wrap:wrap;align-items:center;gap:6px 12px;">${buildAvailableRunChecks("d2", info.icon_d2?.available_runs)}</span>
                   </div>
                   <span style="display:inline-flex;gap:5px;">
                     <button type="button" class="psa-chip" data-run-sel="d2-latest">Nur aktuell</button>
@@ -985,7 +992,7 @@
                 <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 10px;padding:4px 0;">
                   <div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;">
                     <span style="font-size:0.74rem;font-weight:600;color:#475569;">Läufe:</span>
-                    ${buildAvailableRunChecks("eu", info.icon_eu?.available_runs)}
+                    <span id="psaEuAvailRuns" style="display:inline-flex;flex-wrap:wrap;align-items:center;gap:6px 12px;">${buildAvailableRunChecks("eu", info.icon_eu?.available_runs)}</span>
                   </div>
                   <span style="display:inline-flex;gap:5px;">
                     <button type="button" class="psa-chip" data-run-sel="eu-latest">Nur aktuell</button>
@@ -1050,7 +1057,7 @@
                 <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 10px;padding:4px 0;">
                   <div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;">
                     <span style="font-size:0.74rem;font-weight:600;color:#475569;">Läufe:</span>
-                    ${buildAvailableRunChecks("aifs", info.aifs?.available_runs)}
+                    <span id="psaAifsAvailRuns" style="display:inline-flex;flex-wrap:wrap;align-items:center;gap:6px 12px;">${buildAvailableRunChecks("aifs", info.aifs?.available_runs)}</span>
                   </div>
                   <span style="display:inline-flex;gap:5px;">
                     <button type="button" class="psa-chip" data-run-sel="aifs-latest">Nur aktuell</button>
@@ -1110,7 +1117,7 @@
                 <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 10px;padding:4px 0;">
                   <div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;">
                     <span style="font-size:0.74rem;font-weight:600;color:#475569;">Läufe:</span>
-                    ${buildAvailableRunChecks("aicon", info.aicon?.available_runs)}
+                    <span id="psaAiconAvailRuns" style="display:inline-flex;flex-wrap:wrap;align-items:center;gap:6px 12px;">${buildAvailableRunChecks("aicon", info.aicon?.available_runs)}</span>
                   </div>
                   <span style="display:inline-flex;gap:5px;">
                     <button type="button" class="psa-chip" data-run-sel="aicon-latest">Nur aktuell</button>
@@ -1321,10 +1328,21 @@
     const cloudMaxRuns = modalEl.querySelector("#psaCloudMaxRuns");
     if (cloudSyncBtn) cloudSyncBtn.addEventListener("click", startCloudSync);
     if (cloudCancelBtn) cloudCancelBtn.addEventListener("click", cancelCloudSync);
-    if (cloudRefreshBtn) cloudRefreshBtn.addEventListener("click", refreshCloudManifest);
+    if (cloudRefreshBtn) cloudRefreshBtn.addEventListener("click", () => refreshCloudManifest(true));
     if (cloudSaveCfgBtn) cloudSaveCfgBtn.addEventListener("click", () => saveCloudConfig(true));
     if (cloudAutoStart) cloudAutoStart.addEventListener("change", () => saveCloudConfig(false));
     if (cloudMaxRuns) cloudMaxRuns.addEventListener("change", () => saveCloudConfig(false));
+
+    const innerModal = modalEl.querySelector(".psa-modal");
+    if (innerModal) {
+      innerModal.addEventListener("change", (ev) => {
+        const target = ev.target;
+        if (target && target.matches && target.matches("input[data-pre-run]")) {
+          const pfx = target.getAttribute("data-pre-run");
+          if (pfx) userEditedRuns.add(pfx);
+        }
+      });
+    }
 
     syncCustomBoxes();
 
@@ -1332,6 +1350,7 @@
       btn.addEventListener("click", () => {
         const s = btn.dataset.runSel;
         const prefix = s.startsWith("d2-") ? "d2" : (s.startsWith("aifs-") ? "aifs" : (s.startsWith("aicon-") ? "aicon" : "eu"));
+        userEditedRuns.add(prefix);
         const all = s.endsWith("-all");
         modalEl.querySelectorAll(`input[data-pre-run="${prefix}"]`).forEach((cb, i) => {
           cb.checked = all ? true : (i === 0);
@@ -1400,7 +1419,7 @@
     const reloadBtn = modalEl.querySelector("#psaReloadPage");
     const badge = modalEl.querySelector("#psaCacheBadge");
     if (badge && st.cache_mb !== undefined) {
-      badge.textContent = `Cache gesamt: ${fmtMb(st.cache_mb)} / ${st.max_cache_mb ?? 4760} MB`;
+      badge.textContent = `Cache gesamt: ${fmtMb(st.cache_mb)} / ${st.max_cache_mb ?? 8000} MB`;
     }
     if (st.running) {
       const pct = Math.max(0, Math.min(100, Number(st.pct || 0)));
@@ -1448,15 +1467,56 @@
     }, 1000);
   }
 
-  async function refreshCloudManifest() {
+  function updateAvailableRunsDOM(prefix, availRuns) {
+    if (!modalEl) return;
+    const idMap = {
+      d2: "#psaD2AvailRuns",
+      eu: "#psaEuAvailRuns",
+      aifs: "#psaAifsAvailRuns",
+      aicon: "#psaAiconAvailRuns",
+    };
+    const sel = idMap[prefix];
+    if (!sel) return;
+    const container = modalEl.querySelector(sel);
+    if (!container) return;
+
+    const runs = Array.isArray(availRuns) ? availRuns : [];
+    const existingInputs = Array.from(container.querySelectorAll(`input[data-pre-run="${prefix}"]`));
+    const sameList =
+      existingInputs.length === runs.length &&
+      existingInputs.every((cb, i) => {
+        const r = runs[i];
+        const expectedText = `${r.label}${r.cached_mb > 0 ? ` (${fmtMb(r.cached_mb)})` : ""}`;
+        const labelSpan = cb.nextElementSibling;
+        return cb.value === String(r.run_id) && labelSpan && labelSpan.textContent.trim() === expectedText.trim();
+      });
+    if (sameList) return;
+
+    const prevChecked = new Set(existingInputs.filter((cb) => cb.checked).map((cb) => cb.value));
+    container.innerHTML = buildAvailableRunChecks(prefix, runs);
+
+    if (userEditedRuns.has(prefix) && prevChecked.size > 0) {
+      const newInputs = Array.from(container.querySelectorAll(`input[data-pre-run="${prefix}"]`));
+      const matched = newInputs.filter((cb) => prevChecked.has(cb.value));
+      if (matched.length > 0) {
+        newInputs.forEach((cb) => { cb.checked = prevChecked.has(cb.value); });
+      }
+    }
+  }
+
+  async function refreshCloudManifest(force = true, seq = null) {
     if (!modalEl) return;
     const btn = modalEl.querySelector("#psaCloudRefreshBtn");
-    if (btn) { btn.disabled = true; btn.textContent = "⏳ Prüfe…"; }
+    if (btn && force) { btn.disabled = true; btn.textContent = "⏳ Prüfe…"; }
     try {
-      const resp = await fetch("/api/portal/cloud-sync/info?refresh=1", { cache: "no-store" });
+      const resp = await fetch(`/api/portal/cloud-sync/info${force ? "?refresh=1" : ""}`, { cache: "no-store" });
       const res = await resp.json();
       if (!resp.ok || !res.ok) throw new Error(res.error || `HTTP ${resp.status}`);
-      if (info) info.cloud_sync = res;
+      if (info) {
+        info.cloud_sync = res;
+        info.cloud_stale = Boolean(res.manifest_stale);
+      }
+      if (seq !== null && (!isOpen || seq !== modalOpenSeq)) return;
       const manEl = modalEl.querySelector("#psaCloudManifest");
       if (manEl) manEl.innerHTML = buildCloudManifestHtml(res);
       const badgeEl = modalEl.querySelector("#psaCloudBadge");
@@ -1464,10 +1524,33 @@
       const syncBtn = modalEl.querySelector("#psaCloudSyncBtn");
       if (syncBtn) syncBtn.disabled = !res.configured;
     } catch (err) {
-      showCloudStatusMessage(`❌ ${esc(err.message || String(err))}`, "err");
+      if (seq === null || (isOpen && seq === modalOpenSeq)) {
+        showCloudStatusMessage(`❌ ${esc(err.message || String(err))}`, "err");
+      }
     } finally {
-      if (btn) { btn.disabled = false; btn.textContent = "🔄 Neu prüfen"; }
+      if (btn && force) { btn.disabled = false; btn.textContent = "🔄 Neu prüfen"; }
     }
+  }
+
+  async function refreshOnlineRunsInBackground(seq) {
+    try {
+      const resp = await fetch("/api/portal/startup-runs", { cache: "no-store" });
+      if (!resp.ok) return;
+      const res = await resp.json();
+      if (!res || !res.ok) return;
+      if (info) {
+        if (info.icon_d2 && Array.isArray(res.icon_d2)) info.icon_d2.available_runs = res.icon_d2;
+        if (info.icon_eu && Array.isArray(res.icon_eu)) info.icon_eu.available_runs = res.icon_eu;
+        if (info.aifs && Array.isArray(res.aifs)) info.aifs.available_runs = res.aifs;
+        if (info.aicon && Array.isArray(res.aicon)) info.aicon.available_runs = res.aicon;
+        info.runs_stale = false;
+      }
+      if (!isOpen || seq !== modalOpenSeq) return;
+      updateAvailableRunsDOM("d2", res.icon_d2);
+      updateAvailableRunsDOM("eu", res.icon_eu);
+      updateAvailableRunsDOM("aifs", res.aifs);
+      updateAvailableRunsDOM("aicon", res.aicon);
+    } catch (_e) {}
   }
 
   async function saveCloudConfig(showFeedback = false) {
@@ -1544,7 +1627,7 @@
     const reloadBtn = modalEl.querySelector("#psaReloadPage");
     const badge = modalEl.querySelector("#psaCacheBadge");
     if (badge && st.cache_mb !== undefined) {
-      badge.textContent = `Cache gesamt: ${fmtMb(st.cache_mb)} / ${st.max_cache_mb ?? 4760} MB`;
+      badge.textContent = `Cache gesamt: ${fmtMb(st.cache_mb)} / ${st.max_cache_mb ?? 8000} MB`;
     }
     if (st.running) {
       const pct = st.sub_total > 0 ? Math.min(100, Math.round((st.sub_done / st.sub_total) * 100)) : 0;
@@ -1798,7 +1881,7 @@
         if (res.info) info = res.info;
         freedMsg = `🧹 ${fmtMb(res.freed_mb)} freigegeben (neu: ${fmtMb(res.after_mb)}).`;
         const badge = modalEl.querySelector("#psaCacheBadge");
-        if (badge) badge.textContent = `Cache gesamt: ${fmtMb(res.after_mb)} / ${info.max_cache_mb ?? 4760} MB`;
+        if (badge) badge.textContent = `Cache gesamt: ${fmtMb(res.after_mb)} / ${info.max_cache_mb ?? 8000} MB`;
         emitCacheUpdated({ running: false, cleared: true });
       }
 
@@ -1839,9 +1922,10 @@
 
   async function openModal(refreshInfo = false) {
     ensureModal();
+    const seq = ++modalOpenSeq;
     if (refreshInfo || !info) {
       try {
-        const resp = await fetch("/api/portal/startup-info", { cache: "no-store" });
+        const resp = await fetch("/api/portal/startup-info?fast=1", { cache: "no-store" });
         if (resp.ok) info = await resp.json();
       } catch (_e) {}
     }
@@ -1849,6 +1933,12 @@
     renderModalContent();
     modalEl.classList.remove("hidden");
     isOpen = true;
+    if (info.cloud_sync?.configured && info.cloud_sync?.manifest_stale) {
+      refreshCloudManifest(false, seq);
+    }
+    if (info.runs_stale) {
+      refreshOnlineRunsInBackground(seq);
+    }
   }
 
   function closeModal() {
@@ -1863,7 +1953,7 @@
     ensureNavButton();
     applyTheme(isDark());
     try {
-      const resp = await fetch("/api/portal/startup-info", { cache: "no-store" });
+      const resp = await fetch("/api/portal/startup-info?fast=1", { cache: "no-store" });
       if (!resp.ok) return;
       info = await resp.json();
       const seenId = sessionStorage.getItem(SEEN_KEY);

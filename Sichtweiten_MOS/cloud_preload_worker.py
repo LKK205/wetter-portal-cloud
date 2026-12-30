@@ -293,8 +293,11 @@ def run_cloud_preload(
     rclone_remote: str,
     models: Sequence[str],
     cycles: Sequence[int],
+    d2_cycles: Optional[Sequence[int]] = None,
     det_step_h: int = 3,
     eps_step_h: int = 6,
+    d2_det_step_h: int = 1,
+    d2_eps_step_h: int = 3,
     eu_horizon: str = "120h",
     aifs_horizon: str = "180h",
     gust_fast: bool = True,
@@ -323,7 +326,8 @@ def run_cloud_preload(
         try:
             if model == "icon_d2":
                 avail = d2_eng.list_complete_runs(force=True, limit=8)
-                run_id = select_latest_cycle_run(avail, cycles)
+                eff_d2_cycles = d2_cycles if d2_cycles else cycles
+                run_id = select_latest_cycle_run(avail, eff_d2_cycles)
                 if not run_id:
                     raise RuntimeError("Kein vollständiger ICON-D2-Lauf gefunden.")
                 slug = icon_d2_engine.run_to_slug(run_id)
@@ -339,14 +343,14 @@ def run_cloud_preload(
                     k for k, v in icon_d2_engine.PARAM_CONFIG.items()
                     if not v.get("derived_from") and v.get("eps_supported", True)
                 ]
-                print(f"[ICON-D2] Lade Lauf {run_id}Z (Det {det_step_h}h, EPS {eps_step_h}h, gust_fast={gust_fast})…", flush=True)
+                print(f"[ICON-D2] Lade Lauf {run_id}Z (Det {d2_det_step_h}h, EPS {d2_eps_step_h}h, gust_fast={gust_fast})…", flush=True)
                 res = d2_eng.start_preload_job(
                     run_id=run_id,
                     scope="custom",
                     custom_det=det_params,
                     custom_eps=eps_params,
-                    det_step_h=det_step_h,
-                    eps_step_h=eps_step_h,
+                    det_step_h=d2_det_step_h,
+                    eps_step_h=d2_eps_step_h,
                     gust_fast=gust_fast,
                 )
                 if not res.get("ok"):
@@ -488,8 +492,8 @@ def run_cloud_preload(
                     "format": "tar",
                     "size_mb": size_mb,
                     "files": n_files,
-                    "det_step_h": 6 if model == "aifs" else det_step_h,
-                    "eps_step_h": 0 if model == "aicon" else eps_step_h,
+                    "det_step_h": 6 if model == "aifs" else (d2_det_step_h if model == "icon_d2" else det_step_h),
+                    "eps_step_h": 0 if model == "aicon" else (d2_eps_step_h if model == "icon_d2" else eps_step_h),
                     "gust_fast": bool(gust_fast) if model in ("icon_d2", "icon_eu") else False,
                     "updated_utc": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
                     "status": "complete",
@@ -554,9 +558,12 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Cloud-Preload-Worker für Google Drive (via rclone).")
     parser.add_argument("--rclone-remote", default=os.environ.get("RCLONE_REMOTE", "gdrive:ForecastCache"))
     parser.add_argument("--models", default="icon_d2,icon_eu,aifs,aicon", help="Komma-getrennte Modellliste.")
-    parser.add_argument("--cycles", default="00,06,12,18", help="Erlaubte UTC-Laufstunden (Standard: 00,06,12,18).")
+    parser.add_argument("--cycles", default="00,06,12,18", help="Erlaubte UTC-Laufstunden für EU/AIFS/AICON (Standard: 00,06,12,18).")
+    parser.add_argument("--d2-cycles", default="00,03,06,09,12,15,18,21", help="Erlaubte UTC-Laufstunden für ICON-D2 (Standard: alle 3h).")
     parser.add_argument("--det-step", type=int, default=3)
     parser.add_argument("--eps-step", type=int, default=6)
+    parser.add_argument("--d2-det-step", type=int, default=1, help="ICON-D2 Det-Schrittweite (Standard: 1h).")
+    parser.add_argument("--d2-eps-step", type=int, default=3, help="ICON-D2 EPS-Schrittweite (Standard: 3h).")
     parser.add_argument("--eu-horizon", default="120h")
     parser.add_argument("--aifs-horizon", default="180h")
     parser.add_argument("--exact-gust", action="store_true", help="Exakte 1h-Böen statt 2h-Schnellmodus laden.")
@@ -569,19 +576,25 @@ def main() -> int:
 
     models = [m.strip() for m in args.models.split(",") if m.strip() in ALL_MODELS]
     cycles = [int(c.strip()) for c in args.cycles.split(",") if c.strip().isdigit()]
+    d2_cycles = [int(c.strip()) for c in args.d2_cycles.split(",") if c.strip().isdigit()]
     if not models:
         print("Keine gültigen Modelle angegeben.", file=sys.stderr)
         return 2
     if not cycles:
         cycles = [0, 6, 12, 18]
+    if not d2_cycles:
+        d2_cycles = [0, 3, 6, 9, 12, 15, 18, 21]
 
     res = run_cloud_preload(
         base_dir=SCRIPT_DIR,
         rclone_remote=args.rclone_remote,
         models=models,
         cycles=cycles,
+        d2_cycles=d2_cycles,
         det_step_h=args.det_step,
         eps_step_h=args.eps_step,
+        d2_det_step_h=args.d2_det_step,
+        d2_eps_step_h=args.d2_eps_step,
         eu_horizon=args.eu_horizon,
         aifs_horizon=args.aifs_horizon,
         gust_fast=not args.exact_gust,

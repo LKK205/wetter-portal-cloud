@@ -147,39 +147,73 @@ class PortalState:
         }
         return meta
 
-    def get_startup_info(self) -> Dict[str, Any]:
-        d2_inv = self.icon_engine.get_cache_inventory()
-        eu_inv = self.icon_eu_engine.get_cache_inventory()
-        aifs_inv = self.aifs_engine.get_cache_inventory()
-        aicon_inv = self.aicon_engine.get_cache_inventory()
-        d2_sizes = {r["slug"]: r["size_mb"] for r in d2_inv.get("runs", [])}
-        eu_sizes = {r["slug"]: r["size_mb"] for r in eu_inv.get("runs", [])}
-        aifs_sizes = {r["slug"]: r["size_mb"] for r in aifs_inv.get("runs", [])}
-        aicon_sizes = {r["slug"]: r["size_mb"] for r in aicon_inv.get("runs", [])}
+    @staticmethod
+    def _local_runs_from_inv(inv: Dict[str, Any], limit: int) -> List[str]:
+        out: List[str] = []
+        for r in inv.get("runs", []):
+            slug = r.get("slug", "")
+            if len(slug) == 13 and "T" in slug:
+                out.append(f"{slug[:4]}-{slug[4:6]}-{slug[6:8]}T{slug[9:11]}:{slug[11:13]}")
+                if len(out) >= limit:
+                    break
+        return out
 
-        def _safe_runs(engine: Any, limit: int, inv: Dict[str, Any]) -> List[str]:
-            try:
-                return engine.list_complete_runs(force=False, limit=limit)
-            except Exception:
-                out: List[str] = []
-                for r in inv.get("runs", []):
-                    slug = r.get("slug", "")
-                    if len(slug) == 13 and "T" in slug:
-                        out.append(f"{slug[:4]}-{slug[4:6]}-{slug[6:8]}T{slug[9:11]}:{slug[11:13]}")
-                        if len(out) >= limit:
-                            break
-                return out
+    def _safe_runs_for_engine(
+        self, engine: Any, limit: int, inv: Dict[str, Any], force: bool = False
+    ) -> List[str]:
+        try:
+            return engine.list_complete_runs(force=force, limit=limit)
+        except Exception:
+            return self._local_runs_from_inv(inv, limit)
+
+    def _collect_available_runs(
+        self,
+        d2_inv: Dict[str, Any],
+        eu_inv: Dict[str, Any],
+        aifs_inv: Dict[str, Any],
+        aicon_inv: Dict[str, Any],
+        fast: bool = False,
+        force: bool = False,
+    ) -> Tuple[List[str], List[str], List[str], List[str], bool]:
+        if fast:
+            now = time.time()
+            any_stale = False
+            results: List[List[str]] = []
+            for engine, limit, inv in (
+                (self.icon_engine, icon_d2_engine.MAX_AVAILABLE_RUNS, d2_inv),
+                (self.icon_eu_engine, icon_eu_engine.EU_MAX_AVAILABLE_RUNS, eu_inv),
+                (self.aifs_engine, aifs_engine.AIFS_MAX_AVAILABLE_RUNS, aifs_inv),
+                (self.aicon_engine, aicon_engine.AICON_MAX_AVAILABLE_RUNS, aicon_inv),
+            ):
+                cached = list(engine._available_runs)
+                checked_at = float(engine._active_run_checked_at)
+                if cached:
+                    results.append(cached[:limit])
+                    if (now - checked_at) >= 300:
+                        any_stale = True
+                else:
+                    results.append(self._local_runs_from_inv(inv, limit))
+                    any_stale = True
+            return results[0], results[1], results[2], results[3], any_stale
 
         with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
-            fd = pool.submit(_safe_runs, self.icon_engine, icon_d2_engine.MAX_AVAILABLE_RUNS, d2_inv)
-            fe = pool.submit(_safe_runs, self.icon_eu_engine, icon_eu_engine.EU_MAX_AVAILABLE_RUNS, eu_inv)
-            fa = pool.submit(_safe_runs, self.aifs_engine, aifs_engine.AIFS_MAX_AVAILABLE_RUNS, aifs_inv)
-            fc = pool.submit(_safe_runs, self.aicon_engine, aicon_engine.AICON_MAX_AVAILABLE_RUNS, aicon_inv)
-            d2_raw_runs = fd.result()
-            eu_raw_runs = fe.result()
-            aifs_raw_runs = fa.result()
-            aicon_raw_runs = fc.result()
+            fd = pool.submit(self._safe_runs_for_engine, self.icon_engine, icon_d2_engine.MAX_AVAILABLE_RUNS, d2_inv, force)
+            fe = pool.submit(self._safe_runs_for_engine, self.icon_eu_engine, icon_eu_engine.EU_MAX_AVAILABLE_RUNS, eu_inv, force)
+            fa = pool.submit(self._safe_runs_for_engine, self.aifs_engine, aifs_engine.AIFS_MAX_AVAILABLE_RUNS, aifs_inv, force)
+            fc = pool.submit(self._safe_runs_for_engine, self.aicon_engine, aicon_engine.AICON_MAX_AVAILABLE_RUNS, aicon_inv, force)
+            return fd.result(), fe.result(), fa.result(), fc.result(), False
 
+    def _format_available_runs(
+        self,
+        d2_raw_runs: List[str],
+        eu_raw_runs: List[str],
+        aifs_raw_runs: List[str],
+        aicon_raw_runs: List[str],
+        d2_sizes: Dict[str, float],
+        eu_sizes: Dict[str, float],
+        aifs_sizes: Dict[str, float],
+        aicon_sizes: Dict[str, float],
+    ) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]], List[Dict[str, Any]], List[Dict[str, Any]]]:
         def _fmt_runs(raw_runs: List[str], sizes: Dict[str, float], extra_suffix: Optional[Any] = None) -> List[Dict[str, Any]]:
             out: List[Dict[str, Any]] = []
             for i, r in enumerate(raw_runs):
@@ -206,6 +240,64 @@ class PortalState:
             aicon_raw_runs,
             aicon_sizes,
             extra_suffix=lambda r, i: f" ({self.aicon_engine.get_run_max_hour(r)}h" + (", aktuell)" if i == 0 else ")"),
+        )
+        return d2_avail, eu_avail, aifs_avail, aicon_avail
+
+    def get_startup_runs(self, force: bool = False) -> Dict[str, Any]:
+        d2_inv = self.icon_engine.get_cache_inventory()
+        eu_inv = self.icon_eu_engine.get_cache_inventory()
+        aifs_inv = self.aifs_engine.get_cache_inventory()
+        aicon_inv = self.aicon_engine.get_cache_inventory()
+        d2_sizes = {r["slug"]: r["size_mb"] for r in d2_inv.get("runs", [])}
+        eu_sizes = {r["slug"]: r["size_mb"] for r in eu_inv.get("runs", [])}
+        aifs_sizes = {r["slug"]: r["size_mb"] for r in aifs_inv.get("runs", [])}
+        aicon_sizes = {r["slug"]: r["size_mb"] for r in aicon_inv.get("runs", [])}
+        d2_raw, eu_raw, aifs_raw, aicon_raw, _ = self._collect_available_runs(
+            d2_inv, eu_inv, aifs_inv, aicon_inv, fast=False, force=force
+        )
+        d2_avail, eu_avail, aifs_avail, aicon_avail = self._format_available_runs(
+            d2_raw, eu_raw, aifs_raw, aicon_raw, d2_sizes, eu_sizes, aifs_sizes, aicon_sizes
+        )
+        return {
+            "ok": True,
+            "icon_d2": d2_avail,
+            "icon_eu": eu_avail,
+            "aifs": aifs_avail,
+            "aicon": aicon_avail,
+            "runs_stale": False,
+        }
+
+    def get_startup_info(self, fast: bool = False) -> Dict[str, Any]:
+        d2_inv = self.icon_engine.get_cache_inventory()
+        eu_inv = self.icon_eu_engine.get_cache_inventory()
+        aifs_inv = self.aifs_engine.get_cache_inventory()
+        aicon_inv = self.aicon_engine.get_cache_inventory()
+        d2_sizes = {r["slug"]: r["size_mb"] for r in d2_inv.get("runs", [])}
+        eu_sizes = {r["slug"]: r["size_mb"] for r in eu_inv.get("runs", [])}
+        aifs_sizes = {r["slug"]: r["size_mb"] for r in aifs_inv.get("runs", [])}
+        aicon_sizes = {r["slug"]: r["size_mb"] for r in aicon_inv.get("runs", [])}
+
+        if fast:
+            d2_raw_runs, eu_raw_runs, aifs_raw_runs, aicon_raw_runs, runs_stale = self._collect_available_runs(
+                d2_inv, eu_inv, aifs_inv, aicon_inv, fast=True, force=False
+            )
+            cs_info = self.cloud_sync.get_info(include_manifest=True, force_manifest=False, cached_only=True)
+        else:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=5) as pool:
+                fd = pool.submit(self._safe_runs_for_engine, self.icon_engine, icon_d2_engine.MAX_AVAILABLE_RUNS, d2_inv, False)
+                fe = pool.submit(self._safe_runs_for_engine, self.icon_eu_engine, icon_eu_engine.EU_MAX_AVAILABLE_RUNS, eu_inv, False)
+                fa = pool.submit(self._safe_runs_for_engine, self.aifs_engine, aifs_engine.AIFS_MAX_AVAILABLE_RUNS, aifs_inv, False)
+                fc = pool.submit(self._safe_runs_for_engine, self.aicon_engine, aicon_engine.AICON_MAX_AVAILABLE_RUNS, aicon_inv, False)
+                fcs = pool.submit(self.cloud_sync.get_info, True, False, False)
+                d2_raw_runs = fd.result()
+                eu_raw_runs = fe.result()
+                aifs_raw_runs = fa.result()
+                aicon_raw_runs = fc.result()
+                cs_info = fcs.result()
+            runs_stale = False
+
+        d2_avail, eu_avail, aifs_avail, aicon_avail = self._format_available_runs(
+            d2_raw_runs, eu_raw_runs, aifs_raw_runs, aicon_raw_runs, d2_sizes, eu_sizes, aifs_sizes, aicon_sizes
         )
 
         mos_file = self.output_dir / "sichtweiten_karte.html"
@@ -288,7 +380,9 @@ class PortalState:
                 "hours": self.mosmix_hours,
             },
             "preload": dict(self.portal_preload_status),
-            "cloud_sync": self.cloud_sync.get_info(include_manifest=True, force_manifest=False),
+            "runs_stale": runs_stale,
+            "cloud_stale": bool(cs_info.get("manifest_stale")),
+            "cloud_sync": cs_info,
             "lan_url": (
                 f"http://{lan_ip}:{self.bind_port}/"
                 if (self.bind_host in ("0.0.0.0", "::") and (lan_ip := cloud_sync.detect_lan_ip()))
@@ -340,7 +434,7 @@ class PortalState:
             "icon_eu": eu_res,
             "aifs": aifs_res,
             "aicon": aicon_res,
-            "info": self.get_startup_info(),
+            "info": self.get_startup_info(fast=True),
         }
 
     def start_portal_preload(self, body: Dict[str, Any]) -> Dict[str, Any]:
@@ -918,7 +1012,13 @@ class PortalRequestHandler(http.server.BaseHTTPRequestHandler):
             return
 
         if path == "/api/portal/startup-info":
-            self._send_json(200, self.state.get_startup_info())
+            fast = q("fast") in ("1", "true", "yes")
+            self._send_json(200, self.state.get_startup_info(fast=fast))
+            return
+
+        if path == "/api/portal/startup-runs":
+            force = q("refresh") in ("1", "true", "yes")
+            self._send_json(200, self.state.get_startup_runs(force=force))
             return
 
         if path == "/api/portal/preload-status":

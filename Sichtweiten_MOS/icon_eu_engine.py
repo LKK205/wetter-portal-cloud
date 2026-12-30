@@ -1183,7 +1183,17 @@ class IconEuEngine:
         gust_fast: bool = False,
     ) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
         """Gecachte float16-(mean, p10, p50, p90)-Zusammenfassungen (RAM-LRU + persistenter Disk-Cache)."""
-        use_fast = bool(gust_fast and param in ("gust6h", "gust24h") and not self.is_eps_cached(run_id, param, hour, gust_fast=False))
+        has_exact = (
+            self.is_eps_cached(run_id, param, hour, gust_fast=False, allow_fast_fallback=False)
+            if param in ("gust6h", "gust24h")
+            else True
+        )
+        has_fast = (
+            self.is_eps_cached(run_id, param, hour, gust_fast=True, allow_fast_fallback=True)
+            if (param in ("gust6h", "gust24h") and not has_exact)
+            else False
+        )
+        use_fast = bool(param in ("gust6h", "gust24h") and not has_exact and (gust_fast or has_fast))
         key = (run_id, param, int(hour), use_fast)
         with self._mem_lock:
             hit = self._eps_summary_cache.get(key)
@@ -1329,30 +1339,38 @@ class IconEuEngine:
                     r_enc = urllib.parse.quote(r, safe="")
                     det_120 = f"{DWD_NWP_BASE}/icon-eu/p/T_2M/r/{r_enc}/s/PT120H00M.grib2"
                     eps_120 = f"{DWD_NWP_BASE}/icon-eu-eps/p/T_2M/r/{r_enc}/e/40/s/PT120H00M.grib2"
-                    return base_mod.http_exists(det_120) and base_mod.http_exists(eps_120)
+                    return base_mod.http_exists(det_120, timeout=6) and base_mod.http_exists(eps_120, timeout=6)
 
+                batch1 = candidates[: min(len(candidates), limit + 2)]
+                batch2 = candidates[len(batch1):]
                 with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
-                    statuses = list(pool.map(_check_complete, candidates))
-                for r, ok in zip(candidates, statuses):
-                    if ok:
-                        found.append(r)
-                        if len(found) >= limit:
+                    for batch in (batch1, batch2):
+                        if not batch or len(found) >= limit:
                             break
+                        statuses = list(pool.map(_check_complete, batch))
+                        for r, ok in zip(batch, statuses):
+                            if ok:
+                                found.append(r)
+                                if len(found) >= limit:
+                                    break
 
                 if not found:
                     def _check_00(r: str) -> bool:
                         r_enc = urllib.parse.quote(r, safe="")
                         det_00 = f"{DWD_NWP_BASE}/icon-eu/p/T_2M/r/{r_enc}/s/PT000H00M.grib2"
                         eps_00 = f"{DWD_NWP_BASE}/icon-eu-eps/p/T_2M/r/{r_enc}/e/01/s/PT000H00M.grib2"
-                        return base_mod.http_exists(det_00) and base_mod.http_exists(eps_00)
+                        return base_mod.http_exists(det_00, timeout=6) and base_mod.http_exists(eps_00, timeout=6)
 
                     with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
-                        statuses0 = list(pool.map(_check_00, candidates))
-                    for r, ok in zip(candidates, statuses0):
-                        if ok:
-                            found.append(r)
-                            if len(found) >= limit:
+                        for batch in (batch1, batch2):
+                            if not batch or len(found) >= limit:
                                 break
+                            statuses0 = list(pool.map(_check_00, batch))
+                            for r, ok in zip(batch, statuses0):
+                                if ok:
+                                    found.append(r)
+                                    if len(found) >= limit:
+                                        break
 
             if len(found) < limit and self.cache_dir.exists():
                 cached_runs = sorted(
@@ -2099,7 +2117,14 @@ class IconEuEngine:
         ck = EU_PARAM_CONFIG[param]["cache_key"]
         return (self._run_dir(run_id) / f"det_{ck}_h{hour:03d}.npy").exists()
 
-    def is_eps_cached(self, run_id: str, param: str, hour: int, gust_fast: bool = False) -> bool:
+    def is_eps_cached(
+        self,
+        run_id: str,
+        param: str,
+        hour: int,
+        gust_fast: bool = False,
+        allow_fast_fallback: bool = True,
+    ) -> bool:
         if param == "sun3h":
             return self._is_eps_sun_3h_cached(run_id, hour)
         if param == "sun24h":
@@ -2128,7 +2153,13 @@ class IconEuEngine:
             if int(hour) <= 0:
                 return True
             return all(
-                self.is_eps_cached(run_id, "gust6h", k, gust_fast=gust_fast)
+                self.is_eps_cached(
+                    run_id,
+                    "gust6h",
+                    k,
+                    gust_fast=gust_fast,
+                    allow_fast_fallback=allow_fast_fallback,
+                )
                 for k in base_mod._gust24h_eps_sub_hours(hour)
             )
         if param == "gust6h":
@@ -2137,7 +2168,7 @@ class IconEuEngine:
             run_dir = self._run_dir(run_id)
             if base_mod.eps_cache_exists(run_dir, f"eps_VMAX_10M_6H_h{hour:03d}"):
                 return True
-            return bool(gust_fast and base_mod.eps_cache_exists(run_dir, f"eps_VMAX_10M_6H_FAST_h{hour:03d}"))
+            return bool((gust_fast or allow_fast_fallback) and base_mod.eps_cache_exists(run_dir, f"eps_VMAX_10M_6H_FAST_h{hour:03d}"))
         ck = EU_PARAM_CONFIG[param]["cache_key"]
         return base_mod.eps_cache_exists(self._run_dir(run_id), f"eps_{ck}_h{hour:03d}")
 
@@ -2320,6 +2351,7 @@ class IconEuEngine:
         submit_lock: Optional[threading.Lock] = None,
         enforce_cache: bool = True,
         gust_fast: bool = False,
+        allow_fast_fallback: bool = True,
     ) -> np.ndarray:
         if param == "sun3h":
             if int(hour) <= 0:
@@ -2419,7 +2451,7 @@ class IconEuEngine:
         use_fast_gust = bool(param == "gust6h" and gust_fast)
         ck = EU_PARAM_CONFIG[param]["cache_key"]
         run_dir = self._run_dir(run_id)
-        if use_fast_gust:
+        if param == "gust6h":
             # Exakt gecachter 6h-Stack hat immer Vorrang (kein unnötiger Download)
             exact_mem = self._get_eps_raw_mem(run_id, param, hour)
             if exact_mem is not None:
@@ -2428,6 +2460,15 @@ class IconEuEngine:
             if exact_cached is not None:
                 self._put_eps_raw_mem(run_id, param, hour, exact_cached)
                 return exact_cached
+            # Automatischer Fallback auf bereits gecachten 2h-Schnellmodus (z. B. aus Cloud-Cache)
+            if not use_fast_gust and allow_fast_fallback:
+                fast_mem = self._get_eps_raw_mem(run_id, "gust6h_fast", hour)
+                if fast_mem is not None:
+                    return fast_mem
+                fast_cached = base_mod.load_eps_stack(run_dir, f"eps_VMAX_10M_6H_FAST_h{hour:03d}")
+                if fast_cached is not None:
+                    self._put_eps_raw_mem(run_id, "gust6h_fast", hour, fast_cached)
+                    return fast_cached
 
         cache_param = "gust6h_fast" if use_fast_gust else param
         cache_ck = "VMAX_10M_6H_FAST" if use_fast_gust else ck
@@ -4063,7 +4104,7 @@ class IconEuEngine:
 
                 to_fetch_eps: List[Tuple[str, int]] = []
                 for _k, p, h in eps_tasks:
-                    if self.is_eps_cached(run_id, p, h, gust_fast=gust_fast):
+                    if self.is_eps_cached(run_id, p, h, gust_fast=gust_fast, allow_fast_fallback=False):
                         done += 1
                         skipped += 1
                     else:
@@ -4137,6 +4178,7 @@ class IconEuEngine:
                                 submit_lock=submit_lock,
                                 enforce_cache=False,
                                 gust_fast=gust_fast,
+                                allow_fast_fallback=False,
                             )
 
                         fetched_eps = 0

@@ -29,6 +29,13 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "models": list(ALL_MODELS),
 }
 
+MANIFEST_TTL_S = 300.0
+MANIFEST_NOT_FOUND_TTL_S = 60.0
+REMOTES_TTL_S = 300.0
+LAN_IP_TTL_S = 60.0
+_LAN_IP_LOCK = threading.Lock()
+_LAN_IP_CACHE: Optional[Tuple[float, Optional[str]]] = None
+
 _PCT_RE = re.compile(r"(\d{1,3})%")
 _SPEED_RE = re.compile(r"([0-9.,]+\s*[kKMGT]?i?B/s)")
 _XFER_RE = re.compile(r"([0-9.,]+\s*[kKMGT]?i?B\s*/\s*[0-9.,]+\s*[kKMGT]?i?B)")
@@ -79,24 +86,35 @@ def find_rclone_binary() -> Optional[str]:
 
 def detect_lan_ip() -> Optional[str]:
     """Ermittelt die lokale WLAN-/LAN-IP des Macs (für Tablet/Handy-Zugriff im Heimnetz)."""
+    global _LAN_IP_CACHE
+    now = time.time()
+    with _LAN_IP_LOCK:
+        if _LAN_IP_CACHE is not None and (now - _LAN_IP_CACHE[0]) < LAN_IP_TTL_S:
+            return _LAN_IP_CACHE[1]
+
+    ip_result: Optional[str] = None
     try:
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         try:
             sock.connect(("8.8.8.8", 80))
             ip = sock.getsockname()[0]
             if ip and not ip.startswith("127."):
-                return ip
+                ip_result = ip
         finally:
             sock.close()
     except Exception:
         pass
-    try:
-        host_ip = socket.gethostbyname(socket.gethostname())
-        if host_ip and not host_ip.startswith("127."):
-            return host_ip
-    except Exception:
-        pass
-    return None
+    if ip_result is None:
+        try:
+            host_ip = socket.gethostbyname(socket.gethostname())
+            if host_ip and not host_ip.startswith("127."):
+                ip_result = host_ip
+        except Exception:
+            pass
+
+    with _LAN_IP_LOCK:
+        _LAN_IP_CACHE = (time.time(), ip_result)
+    return ip_result
 
 
 class CloudSyncManager:
@@ -113,7 +131,8 @@ class CloudSyncManager:
         self._cfg_lock = threading.Lock()
         self._sync_lock = threading.Lock()
         self._manifest_lock = threading.Lock()
-        self._manifest_cache: Optional[Tuple[float, str, Dict[str, Any]]] = None
+        self._manifest_cache: Optional[Tuple[float, str, Optional[Dict[str, Any]]]] = None
+        self._remotes_cache: Optional[Tuple[float, List[str]]] = None
         self._last_manifest_error: str = ""
         self._cancel_event = threading.Event()
         self._active_proc: Optional[subprocess.Popen[str]] = None
@@ -184,6 +203,7 @@ class CloudSyncManager:
             os.replace(tmp, self.config_path)
         with self._manifest_lock:
             self._manifest_cache = None
+            self._remotes_cache = None
         return cfg
 
     # ---------------- Umgebung & Remote-Manifest ----------------
@@ -191,20 +211,30 @@ class CloudSyncManager:
     def _remote_name(self, remote_path: str) -> str:
         return remote_path.split(":", 1)[0].strip() if ":" in remote_path else ""
 
-    def list_rclone_remotes(self) -> List[str]:
+    def list_rclone_remotes(self, force: bool = False) -> List[str]:
         rclone_bin = find_rclone_binary()
         if not rclone_bin:
             return []
+        with self._manifest_lock:
+            if (
+                not force
+                and self._remotes_cache is not None
+                and (time.time() - self._remotes_cache[0]) < REMOTES_TTL_S
+            ):
+                return list(self._remotes_cache[1])
         try:
             proc = subprocess.run(
                 [rclone_bin, "listremotes"],
                 capture_output=True,
                 text=True,
-                timeout=8,
+                timeout=5,
             )
             if proc.returncode != 0:
                 return []
-            return [line.strip().rstrip(":") for line in proc.stdout.splitlines() if line.strip()]
+            remotes = [line.strip().rstrip(":") for line in proc.stdout.splitlines() if line.strip()]
+            with self._manifest_lock:
+                self._remotes_cache = (time.time(), remotes)
+            return remotes
         except Exception:
             return []
 
@@ -219,17 +249,19 @@ class CloudSyncManager:
                 not force
                 and self._manifest_cache is not None
                 and self._manifest_cache[1] == remote
-                and (time.time() - self._manifest_cache[0]) < 60.0
             ):
-                return self._manifest_cache[2]
+                ttl = MANIFEST_TTL_S if self._manifest_cache[2] is not None else MANIFEST_NOT_FOUND_TTL_S
+                if (time.time() - self._manifest_cache[0]) < ttl:
+                    return self._manifest_cache[2]
+        attempts = 2 if force else 1
         last_err = ""
-        for attempt in range(2):
+        for attempt in range(attempts):
             try:
                 proc = subprocess.run(
                     [rclone_bin, "cat", f"{remote}/manifest.json"],
                     capture_output=True,
                     text=True,
-                    timeout=30,
+                    timeout=12,
                 )
                 if proc.returncode == 0 and proc.stdout.strip():
                     data = json.loads(proc.stdout)
@@ -241,14 +273,15 @@ class CloudSyncManager:
                 err_txt = (proc.stderr or "").strip()
                 if proc.returncode == 3 or "object not found" in err_txt.lower() or "directory not found" in err_txt.lower():
                     with self._manifest_lock:
+                        self._manifest_cache = (time.time(), remote, None)
                         self._last_manifest_error = ""
                     return None
                 last_err = err_txt.splitlines()[-1] if err_txt else f"Exit {proc.returncode}"
             except subprocess.TimeoutExpired:
-                last_err = "Timeout beim Abruf von Google Drive (30 s)"
+                last_err = "Timeout beim Abruf von Google Drive (12 s)"
             except Exception as exc:
                 last_err = str(exc)
-            if attempt == 0:
+            if attempt + 1 < attempts:
                 time.sleep(0.8)
 
         with self._manifest_lock:
@@ -257,13 +290,33 @@ class CloudSyncManager:
             print(f"[Cloud-Sync] Manifest-Abruf fehlgeschlagen: {last_err}", flush=True)
         return None
 
-    def get_info(self, include_manifest: bool = True, force_manifest: bool = False) -> Dict[str, Any]:
+    def get_info(
+        self,
+        include_manifest: bool = True,
+        force_manifest: bool = False,
+        cached_only: bool = False,
+    ) -> Dict[str, Any]:
         cfg = self.load_config()
+        remote = cfg["remote"].rstrip("/")
         rclone_bin = find_rclone_binary()
-        remotes = self.list_rclone_remotes() if rclone_bin else []
+        remotes = self.list_rclone_remotes(force=force_manifest) if rclone_bin else []
         rname = self._remote_name(cfg["remote"])
         configured = bool(rclone_bin and rname and rname in remotes)
-        manifest = self.fetch_remote_manifest(force=force_manifest) if (configured and include_manifest) else None
+        manifest: Optional[Dict[str, Any]] = None
+        manifest_stale = False
+        if configured and include_manifest:
+            if cached_only and not force_manifest:
+                with self._manifest_lock:
+                    if self._manifest_cache is not None and self._manifest_cache[1] == remote:
+                        manifest = self._manifest_cache[2]
+                        ttl = MANIFEST_TTL_S if manifest is not None else MANIFEST_NOT_FOUND_TTL_S
+                        manifest_stale = (time.time() - self._manifest_cache[0]) >= ttl
+                    else:
+                        manifest = None
+                        manifest_stale = True
+            else:
+                manifest = self.fetch_remote_manifest(force=force_manifest)
+                manifest_stale = False
         return {
             "rclone_installed": bool(rclone_bin),
             "rclone_path": rclone_bin or "",
@@ -271,7 +324,8 @@ class CloudSyncManager:
             "configured": configured,
             "config": cfg,
             "manifest": manifest,
-            "manifest_error": self._last_manifest_error if (configured and manifest is None) else "",
+            "manifest_stale": manifest_stale,
+            "manifest_error": self._last_manifest_error if (configured and manifest is None and not manifest_stale) else "",
             "status": dict(self.status),
         }
 
