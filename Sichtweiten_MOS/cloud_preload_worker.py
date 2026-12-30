@@ -217,7 +217,11 @@ def prune_remote_runs(
             entries = manifest.get("models", {}).get(model, [])
             if not entries:
                 continue
-            proc = _run_rclone(["lsf", f"{remote_clean}/cache/{model}"], check=False, timeout=30)
+            try:
+                proc = _run_rclone(["lsf", f"{remote_clean}/cache/{model}"], check=False, timeout=90)
+            except Exception as exc:
+                print(f"[Cloud-Cleanup] Hinweis: lsf für {model} übersprungen ({exc})", flush=True)
+                continue
             if proc.returncode == 0:
                 existing = {line.strip().rstrip("/") for line in proc.stdout.splitlines() if line.strip()}
                 kept_existing = []
@@ -524,18 +528,22 @@ def run_cloud_preload(
     for th in threads:
         th.join()
 
-    # Altdaten auf Google Drive bereinigen & finales Manifest sichern
+    # Altdaten auf Google Drive bereinigen & finales Manifest sichern (darf Upload nie fehlschlagen lassen)
     if not dry_run:
-        removed = prune_remote_runs(
-            rclone_remote,
-            manifest,
-            keep_runs_per_model=keep_runs_per_model,
-            max_drive_gb=max_drive_gb,
-            dry_run=dry_run,
-        )
-        if removed:
-            save_remote_manifest(rclone_remote, manifest)
-        summary["removed"] = removed
+        try:
+            removed = prune_remote_runs(
+                rclone_remote,
+                manifest,
+                keep_runs_per_model=keep_runs_per_model,
+                max_drive_gb=max_drive_gb,
+                dry_run=dry_run,
+            )
+            if removed:
+                save_remote_manifest(rclone_remote, manifest)
+            summary["removed"] = removed
+        except Exception as exc:
+            print(f"[Cloud-Cleanup] Warnung (Upload bleibt erfolgreich): {exc}", file=sys.stderr, flush=True)
+            summary["removed"] = []
 
     summary["elapsed_s"] = round(time.time() - t_start, 1)
     print(f"\n[Cloud-Preload] Abgeschlossen in {summary['elapsed_s']} s: {json.dumps(summary, ensure_ascii=False)}", flush=True)

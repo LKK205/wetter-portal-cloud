@@ -743,6 +743,9 @@
       return `<div style="font-size:0.78rem;color:#475569;margin:4px 0 6px;">ℹ️ Google-Drive-Remote <code>${esc(cs.config?.remote || "gdrive:ForecastCache")}</code> ist noch nicht eingerichtet (<code>rclone config</code>, siehe <code>CLOUD_SETUP.md</code>).</div>`;
     }
     if (!manifest || !manifest.models) {
+      if (cs?.manifest_error) {
+        return `<div style="font-size:0.78rem;color:#b91c1c;margin:4px 0 6px;">⚠️ Cloud-Status konnte gerade nicht geladen werden (${esc(cs.manifest_error)}). Klicke auf <strong>Neu prüfen</strong> oder starte den Sync direkt.</div>`;
+      }
       return `<div style="font-size:0.78rem;color:#475569;margin:4px 0 6px;">ℹ️ Verbunden mit <code>${esc(cs.config?.remote)}</code>, aber es liegt noch kein Cloud-Lauf vor (Workflow auf GitHub einmal starten).</div>`;
     }
     const labels = { icon_d2: "ICON-D2", icon_eu: "ICON-EU", aifs: "AIFS", aicon: "AICON" };
@@ -791,7 +794,10 @@
           <section class="psa-section psa-cloud-box">
             <div class="psa-sec-head">
               <span class="psa-sec-title">☁️ Cloud-Cache (Google Drive via rclone)</span>
-              <span class="psa-badge" id="psaCloudBadge">${csReady ? "✅ Bereit" : (cs.rclone_installed ? "⚙️ Remote fehlt" : "⚙️ Setup nötig")}</span>
+              <span style="display:inline-flex;align-items:center;gap:6px;">
+                <button type="button" class="psa-chip" id="psaCloudRefreshBtn" title="Verfügbare Läufe auf Google Drive neu abfragen">🔄 Neu prüfen</button>
+                <span class="psa-badge" id="psaCloudBadge">${csReady ? "✅ Bereit" : (cs.rclone_installed ? "⚙️ Remote fehlt" : "⚙️ Setup nötig")}</span>
+              </span>
             </div>
             <div id="psaCloudManifest">${buildCloudManifestHtml(cs)}</div>
             <div id="psaCloudStatus" class="psa-status" style="margin:6px 0;"></div>
@@ -1309,11 +1315,13 @@
 
     const cloudSyncBtn = modalEl.querySelector("#psaCloudSyncBtn");
     const cloudCancelBtn = modalEl.querySelector("#psaCloudCancelBtn");
+    const cloudRefreshBtn = modalEl.querySelector("#psaCloudRefreshBtn");
     const cloudSaveCfgBtn = modalEl.querySelector("#psaCloudSaveCfg");
     const cloudAutoStart = modalEl.querySelector("#psaCloudAutoStart");
     const cloudMaxRuns = modalEl.querySelector("#psaCloudMaxRuns");
     if (cloudSyncBtn) cloudSyncBtn.addEventListener("click", startCloudSync);
     if (cloudCancelBtn) cloudCancelBtn.addEventListener("click", cancelCloudSync);
+    if (cloudRefreshBtn) cloudRefreshBtn.addEventListener("click", refreshCloudManifest);
     if (cloudSaveCfgBtn) cloudSaveCfgBtn.addEventListener("click", () => saveCloudConfig(true));
     if (cloudAutoStart) cloudAutoStart.addEventListener("change", () => saveCloudConfig(false));
     if (cloudMaxRuns) cloudMaxRuns.addEventListener("change", () => saveCloudConfig(false));
@@ -1438,6 +1446,28 @@
         }
       } catch (_e) {}
     }, 1000);
+  }
+
+  async function refreshCloudManifest() {
+    if (!modalEl) return;
+    const btn = modalEl.querySelector("#psaCloudRefreshBtn");
+    if (btn) { btn.disabled = true; btn.textContent = "⏳ Prüfe…"; }
+    try {
+      const resp = await fetch("/api/portal/cloud-sync/info?refresh=1", { cache: "no-store" });
+      const res = await resp.json();
+      if (!resp.ok || !res.ok) throw new Error(res.error || `HTTP ${resp.status}`);
+      if (info) info.cloud_sync = res;
+      const manEl = modalEl.querySelector("#psaCloudManifest");
+      if (manEl) manEl.innerHTML = buildCloudManifestHtml(res);
+      const badgeEl = modalEl.querySelector("#psaCloudBadge");
+      if (badgeEl) badgeEl.textContent = res.configured ? "✅ Bereit" : (res.rclone_installed ? "⚙️ Remote fehlt" : "⚙️ Setup nötig");
+      const syncBtn = modalEl.querySelector("#psaCloudSyncBtn");
+      if (syncBtn) syncBtn.disabled = !res.configured;
+    } catch (err) {
+      showCloudStatusMessage(`❌ ${esc(err.message || String(err))}`, "err");
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = "🔄 Neu prüfen"; }
+    }
   }
 
   async function saveCloudConfig(showFeedback = false) {

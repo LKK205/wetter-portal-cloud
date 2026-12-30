@@ -114,6 +114,7 @@ class CloudSyncManager:
         self._sync_lock = threading.Lock()
         self._manifest_lock = threading.Lock()
         self._manifest_cache: Optional[Tuple[float, str, Dict[str, Any]]] = None
+        self._last_manifest_error: str = ""
         self._cancel_event = threading.Event()
         self._active_proc: Optional[subprocess.Popen[str]] = None
         self._proc_lock = threading.Lock()
@@ -221,23 +222,40 @@ class CloudSyncManager:
                 and (time.time() - self._manifest_cache[0]) < 60.0
             ):
                 return self._manifest_cache[2]
-        try:
-            proc = subprocess.run(
-                [rclone_bin, "cat", f"{remote}/manifest.json"],
-                capture_output=True,
-                text=True,
-                timeout=15,
-            )
-            if proc.returncode != 0 or not proc.stdout.strip():
-                return None
-            data = json.loads(proc.stdout)
-            if not isinstance(data, dict):
-                return None
-            with self._manifest_lock:
-                self._manifest_cache = (time.time(), remote, data)
-            return data
-        except Exception:
-            return None
+        last_err = ""
+        for attempt in range(2):
+            try:
+                proc = subprocess.run(
+                    [rclone_bin, "cat", f"{remote}/manifest.json"],
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                )
+                if proc.returncode == 0 and proc.stdout.strip():
+                    data = json.loads(proc.stdout)
+                    if isinstance(data, dict):
+                        with self._manifest_lock:
+                            self._manifest_cache = (time.time(), remote, data)
+                            self._last_manifest_error = ""
+                        return data
+                err_txt = (proc.stderr or "").strip()
+                if proc.returncode == 3 or "object not found" in err_txt.lower() or "directory not found" in err_txt.lower():
+                    with self._manifest_lock:
+                        self._last_manifest_error = ""
+                    return None
+                last_err = err_txt.splitlines()[-1] if err_txt else f"Exit {proc.returncode}"
+            except subprocess.TimeoutExpired:
+                last_err = "Timeout beim Abruf von Google Drive (30 s)"
+            except Exception as exc:
+                last_err = str(exc)
+            if attempt == 0:
+                time.sleep(0.8)
+
+        with self._manifest_lock:
+            self._last_manifest_error = last_err
+        if last_err:
+            print(f"[Cloud-Sync] Manifest-Abruf fehlgeschlagen: {last_err}", flush=True)
+        return None
 
     def get_info(self, include_manifest: bool = True, force_manifest: bool = False) -> Dict[str, Any]:
         cfg = self.load_config()
@@ -253,6 +271,7 @@ class CloudSyncManager:
             "configured": configured,
             "config": cfg,
             "manifest": manifest,
+            "manifest_error": self._last_manifest_error if (configured and manifest is None) else "",
             "status": dict(self.status),
         }
 
