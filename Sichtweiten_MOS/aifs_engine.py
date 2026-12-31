@@ -2480,14 +2480,16 @@ class AifsEngine:
         mode: str,
         bbox: Optional[Tuple[float, float, float, float]] = None,
         out_w: int = 1000,
+        scale: float = 1.0,
     ) -> bytes:
         if param not in ("t2m", "tmax24h", "tmin24h", "tot_prec", "prec6h", "prec12h", "prec24h", "prec48h", "gust", "gust24h", "wind10m", "sun12h", "sun24h") or mode in ("eps_prob", "eps_spread"):
             return base_mod._EMPTY_PNG_1X1
 
+        sc = max(0.5, min(2.5, float(scale)))
         fx0, fy0, fx1, fy1, is_full = eu_mod.eu_parse_bbox_fractions(bbox)
         rw, rh = eu_mod.eu_compute_output_size(fx0, fy0, fx1, fy1, out_w=out_w)
         bbox_key = "full" if is_full else (round(fx0, 4), round(fy0, 4), round(fx1, 4), round(fy1, 4))
-        ckey = (run_id, param, int(hour), mode, bbox_key, rw, rh)
+        ckey = (run_id, param, int(hour), mode, bbox_key, rw, rh, round(sc, 2))
         with self._mem_lock:
             hit = self._contour_png_cache.get(ckey)
             if hit is not None:
@@ -2495,85 +2497,7 @@ class AifsEngine:
                 return hit
 
         field, _legend, _cutoff, _bins = self.compute_layer(run_id, param, hour, mode)
-        valid = np.isfinite(field)
-        if not np.any(valid):
-            return base_mod._EMPTY_PNG_1X1
-        sigma = 0.85
-        w = gaussian_filter(valid.astype(np.float32), sigma=sigma)
-        filled = np.where(valid, field, 0.0).astype(np.float32)
-        sm = np.where(w > 0.5, gaussian_filter(filled, sigma=sigma) / np.maximum(w, 1e-6), np.nan)
-        fmin = float(np.nanmin(sm))
-        fmax = float(np.nanmax(sm))
-
-        ny, nx = sm.shape
-        x_lo, x_hi = fx0 * (nx - 1), fx1 * (nx - 1)
-        y_lo, y_hi = fy0 * (ny - 1), fy1 * (ny - 1)
-
-        with self._mpl_lock:
-            fig = Figure(figsize=(rw / 100.0, rh / 100.0), dpi=100)
-            canvas = FigureCanvasAgg(fig)
-            ax = fig.add_axes([0, 0, 1, 1])
-            ax.set_xlim(x_lo, x_hi)
-            ax.set_ylim(y_hi, y_lo)
-            ax.axis("off")
-            fig.patch.set_alpha(0.0)
-            ax.patch.set_alpha(0.0)
-
-            drew_any = False
-            if param in ("t2m", "tmax24h", "tmin24h"):
-                other = [lv for lv in base_mod.TEMP_CONTOUR_LEVELS if lv != 0 and fmin < lv < fmax]
-                if other:
-                    cs = ax.contour(sm, levels=other, colors="#111827", linewidths=1.05, alpha=0.84)
-                    for txt in ax.clabel(cs, inline=True, inline_spacing=4, fmt="%d°", fontsize=9.0, colors="#111827"):
-                        txt.set_path_effects([pe.withStroke(linewidth=2.4, foreground="white", alpha=0.92)])
-                    drew_any = True
-                if fmin < 0.0 < fmax:
-                    cs0 = ax.contour(sm, levels=[0.0], colors="#0f3d7a", linewidths=1.85, alpha=0.96)
-                    for txt in ax.clabel(cs0, inline=True, inline_spacing=4, fmt="0°", fontsize=9.6, colors="#0f3d7a"):
-                        txt.set_fontweight("bold")
-                        txt.set_path_effects([pe.withStroke(linewidth=2.8, foreground="white", alpha=0.95)])
-                    drew_any = True
-            elif param in ("gust", "gust24h"):
-                active_lv = [lv for lv in base_mod.GUST_CONTOUR_LEVELS if fmin < lv < fmax]
-                if active_lv:
-                    lws = [1.55 if lv in (75, 105, 120) else 1.0 for lv in active_lv]
-                    cs = ax.contour(sm, levels=active_lv, colors="#0f172a", linewidths=lws, alpha=0.88)
-                    for txt in ax.clabel(cs, inline=True, inline_spacing=4, fmt="%d", fontsize=8.5, colors="#0f172a"):
-                        txt.set_path_effects([pe.withStroke(linewidth=2.4, foreground="white", alpha=0.92)])
-                    drew_any = True
-            elif param == "wind10m":
-                active_lv = [lv for lv in WIND10M_CONTOUR_LEVELS if fmin < lv < fmax]
-                if active_lv:
-                    lws = [1.45 if lv in (50, 75) else 1.0 for lv in active_lv]
-                    cs = ax.contour(sm, levels=active_lv, colors="#0f172a", linewidths=lws, alpha=0.86)
-                    for txt in ax.clabel(cs, inline=True, inline_spacing=4, fmt="%d", fontsize=8.5, colors="#0f172a"):
-                        txt.set_path_effects([pe.withStroke(linewidth=2.4, foreground="white", alpha=0.92)])
-                    drew_any = True
-            elif param in ("sun12h", "sun24h"):
-                sun_lv = base_mod.SUN12H_CONTOUR_LEVELS if param == "sun12h" else base_mod.SUN24H_CONTOUR_LEVELS
-                active_lv = [lv for lv in sun_lv if fmin < lv < fmax]
-                if active_lv:
-                    cs = ax.contour(sm, levels=active_lv, colors="#7c2d12", linewidths=1.05, alpha=0.86)
-                    for txt in ax.clabel(cs, inline=True, inline_spacing=4, fmt="%dh", fontsize=8.5, colors="#7c2d12"):
-                        txt.set_path_effects([pe.withStroke(linewidth=2.4, foreground="white", alpha=0.92)])
-                    drew_any = True
-            else:
-                prec_lvs = base_mod.PREC_CONTOUR_LEVELS_BY_PARAM.get(param, base_mod.PREC_CONTOUR_LEVELS)
-                active_lv = [lv for lv in prec_lvs if fmin < lv < fmax]
-                if active_lv:
-                    lws = [1.55 if lv >= 30 else 1.05 for lv in active_lv]
-                    cs = ax.contour(sm, levels=active_lv, colors="#0f172a", linewidths=lws, alpha=0.88)
-                    for txt in ax.clabel(cs, inline=True, inline_spacing=4, fmt="%d", fontsize=8.5, colors="#0f172a"):
-                        txt.set_path_effects([pe.withStroke(linewidth=2.4, foreground="white", alpha=0.92)])
-                    drew_any = True
-
-            if not drew_any:
-                png_out = base_mod._EMPTY_PNG_1X1
-            else:
-                buf = io.BytesIO()
-                canvas.print_png(buf)
-                png_out = buf.getvalue()
-
+        png_out = base_mod.render_scalar_contours_from_field(self._mpl_lock, field, param, fx0, fy0, fx1, fy1, rw, rh, sigma=0.85, scale=sc)
         with self._mem_lock:
             self._contour_png_cache[ckey] = png_out
             self._contour_png_cache.move_to_end(ckey)
@@ -2741,12 +2665,14 @@ class AifsEngine:
         op: str = "ge",
         bbox: Optional[Tuple[float, float, float, float]] = None,
         out_w: int = 1000,
+        scale: float = 1.0,
     ) -> bytes:
+        sc = max(0.5, min(2.5, float(scale)))
         fx0, fy0, fx1, fy1, is_full = eu_mod.eu_parse_bbox_fractions(bbox)
         rw, rh = eu_mod.eu_compute_output_size(fx0, fy0, fx1, fy1, out_w=out_w)
         bbox_key = "full" if is_full else (round(fx0, 4), round(fy0, 4), round(fx1, 4), round(fy1, 4))
         thr_key = round(float(threshold), 3) if (mode == "eps_prob" and threshold is not None) else None
-        ckey = ("diff", run_id, ref_run_id, param, int(hour), mode, thr_key, op if mode == "eps_prob" else "", bbox_key, rw, rh)
+        ckey = ("diff", run_id, ref_run_id, param, int(hour), mode, thr_key, op if mode == "eps_prob" else "", bbox_key, rw, rh, round(sc, 2))
         with self._mem_lock:
             hit = self._contour_png_cache.get(ckey)
             if hit is not None:
@@ -2791,13 +2717,13 @@ class AifsEngine:
             fig.patch.set_alpha(0.0)
             ax.patch.set_alpha(0.0)
             if act_neg:
-                csn = ax.contour(sm, levels=act_neg, colors="#1e3a8a", linewidths=1.1, linestyles="dashed", alpha=0.88)
-                for txt in ax.clabel(csn, inline=True, inline_spacing=4, fmt="%+g", fontsize=8.4, colors="#1e3a8a"):
-                    txt.set_path_effects([pe.withStroke(linewidth=2.3, foreground="white", alpha=0.92)])
+                csn = ax.contour(sm, levels=act_neg, colors="#1e3a8a", linewidths=1.1 * sc, linestyles="dashed", alpha=0.88)
+                for txt in ax.clabel(csn, inline=True, inline_spacing=4, fmt="%+g", fontsize=8.4 * sc, colors="#1e3a8a"):
+                    txt.set_path_effects([pe.withStroke(linewidth=2.3 * sc, foreground="white", alpha=0.92)])
             if act_pos:
-                csp = ax.contour(sm, levels=act_pos, colors="#991b1b", linewidths=1.15, alpha=0.9)
-                for txt in ax.clabel(csp, inline=True, inline_spacing=4, fmt="%+g", fontsize=8.4, colors="#991b1b"):
-                    txt.set_path_effects([pe.withStroke(linewidth=2.3, foreground="white", alpha=0.92)])
+                csp = ax.contour(sm, levels=act_pos, colors="#991b1b", linewidths=1.15 * sc, alpha=0.9)
+                for txt in ax.clabel(csp, inline=True, inline_spacing=4, fmt="%+g", fontsize=8.4 * sc, colors="#991b1b"):
+                    txt.set_path_effects([pe.withStroke(linewidth=2.3 * sc, foreground="white", alpha=0.92)])
             buf = io.BytesIO()
             canvas.print_png(buf)
             png_out = buf.getvalue()
@@ -2963,14 +2889,16 @@ class AifsEngine:
         op: str = "ge",
         bbox: Optional[Tuple[float, float, float, float]] = None,
         out_w: int = 1000,
+        scale: float = 1.0,
     ) -> bytes:
         if param not in ("t2m", "tmax24h", "tmin24h", "tot_prec", "prec6h", "prec12h", "prec24h", "prec48h", "gust", "gust24h", "wind10m", "sun12h", "sun24h") or mode in ("eps_prob", "eps_spread"):
             return base_mod._EMPTY_PNG_1X1
+        sc = max(0.5, min(2.5, float(scale)))
         fx0, fy0, fx1, fy1, is_full = eu_mod.eu_parse_bbox_fractions(bbox)
         rw, rh = eu_mod.eu_compute_output_size(fx0, fy0, fx1, fy1, out_w=out_w)
         bbox_key = "full" if is_full else (round(fx0, 4), round(fy0, 4), round(fx1, 4), round(fy1, 4))
         runs_key = tuple(dict.fromkeys([run_id] + [str(r).strip() for r in ref_run_ids if str(r or "").strip()][:3]))
-        ckey = ("mean", runs_key, param, int(hour), mode, bbox_key, rw, rh)
+        ckey = ("mean", runs_key, param, int(hour), mode, bbox_key, rw, rh, round(sc, 2))
         with self._mem_lock:
             hit = self._contour_png_cache.get(ckey)
             if hit is not None:
@@ -2986,7 +2914,226 @@ class AifsEngine:
             threshold=threshold,
             op=op,
         )
-        png_out = base_mod.render_scalar_contours_from_field(self._mpl_lock, field, param, fx0, fy0, fx1, fy1, rw, rh, sigma=0.85)
+        png_out = base_mod.render_scalar_contours_from_field(self._mpl_lock, field, param, fx0, fy0, fx1, fy1, rw, rh, sigma=0.85, scale=sc)
+        with self._mem_lock:
+            self._contour_png_cache[ckey] = png_out
+            self._contour_png_cache.move_to_end(ckey)
+            while len(self._contour_png_cache) > 32:
+                self._contour_png_cache.popitem(last=False)
+        return png_out
+
+    # ---------------- Kombi-Lauf (Lagged Super-Ensemble) ----------------
+
+    def _get_aligned_det(self, run_id: str, param: str, hour: int, align_start_h: int = 0) -> np.ndarray:
+        if align_start_h > 0 and param in ("tot_prec", "snow_prec"):
+            cur = self.get_det_grid(run_id, param, hour)
+            if hour == align_start_h:
+                return np.where(np.isfinite(cur), 0.0, np.nan).astype(np.float32)
+            base = self.get_det_grid(run_id, param, align_start_h)
+            return np.where(np.isfinite(cur) & np.isfinite(base), np.maximum(0.0, cur - base), np.nan).astype(np.float32)
+        return self.get_det_grid(run_id, param, hour)
+
+    def _get_aligned_eps_stack(self, run_id: str, param: str, hour: int, align_start_h: int = 0) -> np.ndarray:
+        if align_start_h > 0 and param in ("tot_prec", "snow_prec"):
+            cur = self.get_eps_grid(run_id, param, hour)
+            if hour == align_start_h:
+                return np.where(np.isfinite(cur), 0.0, np.nan).astype(np.float32)
+            base = self.get_eps_grid(run_id, param, align_start_h)
+            return np.where(np.isfinite(cur) & np.isfinite(base), np.maximum(0.0, cur - base), np.nan).astype(np.float32)
+        return self.get_eps_grid(run_id, param, hour)
+
+    def get_merged_eps_stack(
+        self,
+        run_id: str,
+        merge_run_ids: Sequence[str],
+        param: str,
+        hour: int,
+    ) -> Tuple[np.ndarray, Dict[str, Any]]:
+        all_runs, common_start_dt, ov_min_h, ov_max_h = base_mod.compute_merge_overlap(
+            run_id, merge_run_ids, lambda _r: AIFS_MAX_HOUR
+        )
+        if ov_max_h < ov_min_h:
+            raise ValueError("Die gewählten AIFS-Läufe haben keinen gemeinsamen Überlappungszeitraum.")
+        if int(hour) < ov_min_h or int(hour) > ov_max_h:
+            raise ValueError(f"Zielzeitpunkt +{hour}h liegt außerhalb des gemeinsamen Zeitfensters (+{ov_min_h}..+{ov_max_h}h).")
+        need_align = param in ("tot_prec", "snow_prec") and len(all_runs) > 1
+        newest_rid = max(all_runs, key=lambda r: base_mod.parse_run_dt(r))
+        aligned_any = False
+        stacks: List[np.ndarray] = []
+        for rid in all_runs:
+            rh, _dh = base_mod.compute_ref_hour(run_id, rid, hour, AIFS_MAX_HOUR)
+            if rh is None or rh % 6 != 0 or (param in ("sun12h", "sun24h") and rh <= 0):
+                raise ValueError(f"Zielzeitpunkt +{hour}h ist im AIFS-Lauf {base_mod.format_run_short(rid)} nicht verfügbar.")
+            align_h = 0
+            if need_align:
+                cand = int(round((common_start_dt - base_mod.parse_run_dt(rid)).total_seconds() / 3600.0))
+                if 0 < cand <= rh and cand % 6 == 0:
+                    align_h = cand
+                    aligned_any = True
+            stacks.append(self._get_aligned_eps_stack(rid, param, rh, align_start_h=align_h))
+        pooled = np.concatenate(stacks, axis=0)
+        return pooled, {
+            "used_runs": all_runs,
+            "det_count": len(all_runs),
+            "eps_member_count": int(pooled.shape[0]),
+            "overlap_min_h": ov_min_h,
+            "overlap_max_h": ov_max_h,
+            "aligned_from": newest_rid if aligned_any else None,
+        }
+
+    def compute_merged_layer(
+        self,
+        run_id: str,
+        merge_run_ids: Sequence[str],
+        param: str,
+        hour: int,
+        mode: str,
+        threshold: Optional[float] = None,
+        op: str = "ge",
+        vmin: Optional[float] = None,
+        vmax: Optional[float] = None,
+        cutoff: Optional[float] = None,
+        palette: str = "default",
+        step: Optional[float] = None,
+    ) -> Tuple[np.ndarray, Dict[str, Any], Optional[float], Optional[List[Tuple[float, float, int, int, int, int]]]]:
+        if param not in AIFS_PARAM_CONFIG:
+            raise ValueError(f"Unbekannter AIFS-Parameter: {param}")
+        if mode not in base_mod.VALID_MODES:
+            raise ValueError(f"Unbekannter Modus: {mode}")
+        cfg = AIFS_PARAM_CONFIG[param]
+        all_runs, common_start_dt, ov_min_h, ov_max_h = base_mod.compute_merge_overlap(
+            run_id, merge_run_ids, lambda _r: AIFS_MAX_HOUR
+        )
+        if ov_max_h < ov_min_h:
+            raise ValueError("Die gewählten AIFS-Läufe haben keinen gemeinsamen Überlappungszeitraum.")
+        if int(hour) < ov_min_h or int(hour) > ov_max_h:
+            raise ValueError(f"Zielzeitpunkt +{hour}h liegt außerhalb des gemeinsamen Zeitfensters (+{ov_min_h}..+{ov_max_h}h).")
+
+        thr = cfg["default_threshold"] if threshold is None else float(threshold)
+        op_norm = "le" if op == "le" else "ge"
+        need_align = param in ("tot_prec", "snow_prec") and len(all_runs) > 1
+        newest_rid = max(all_runs, key=lambda r: base_mod.parse_run_dt(r))
+        aligned_from: Optional[str] = None
+        eps_member_count = 0
+
+        if mode == "det":
+            det_grids: List[np.ndarray] = []
+            for rid in all_runs:
+                rh, _dh = base_mod.compute_ref_hour(run_id, rid, hour, AIFS_MAX_HOUR)
+                if rh is None or rh % 6 != 0 or (param in ("sun12h", "sun24h") and rh <= 0):
+                    raise ValueError(f"Zielzeitpunkt +{hour}h ist im AIFS-Lauf {base_mod.format_run_short(rid)} nicht verfügbar.")
+                align_h = 0
+                if need_align:
+                    cand = int(round((common_start_dt - base_mod.parse_run_dt(rid)).total_seconds() / 3600.0))
+                    if 0 < cand <= rh and cand % 6 == 0:
+                        align_h = cand
+                        aligned_from = newest_rid
+                det_grids.append(self._get_aligned_det(rid, param, rh, align_start_h=align_h))
+            field = base_mod.compute_nanmean_fields(det_grids)
+        else:
+            pooled, m_meta = self.get_merged_eps_stack(run_id, merge_run_ids, param, hour)
+            eps_member_count = m_meta["eps_member_count"]
+            aligned_from = m_meta["aligned_from"]
+            if mode == "eps_prob":
+                valid = np.isfinite(pooled)
+                denom = np.sum(valid, axis=0)
+                hits = np.sum((pooled <= thr) if op_norm == "le" else (pooled >= thr), axis=0)
+                field = np.where(denom > 0, (hits / np.maximum(denom, 1)) * 100.0, np.nan).astype(np.float32)
+            else:
+                s_mean, s_p10, s_p50, s_p90 = base_mod.fast_nan_stats(pooled)
+                if mode == "eps_mean":
+                    field = s_mean.astype(np.float32)
+                elif mode == "eps_p50":
+                    field = s_p50.astype(np.float32)
+                elif mode == "eps_p10":
+                    field = s_p10.astype(np.float32)
+                elif mode == "eps_p90":
+                    field = s_p90.astype(np.float32)
+                else:
+                    field = (s_p90 - s_p10).astype(np.float32)
+
+        legend, eff_cutoff, bins = _build_legend_and_bins(
+            param=param, mode=mode, threshold=thr, op=op_norm, vmin=vmin, vmax=vmax, cutoff=cutoff, palette=palette, step=step
+        )
+        base_mod.annotate_merged_legend(
+            legend=legend, label=cfg["label"], unit=cfg["unit"], mode=mode, threshold=thr, op=op_norm,
+            used_runs=all_runs, det_count=len(all_runs), eps_member_count=eps_member_count,
+            overlap_min_h=ov_min_h, overlap_max_h=ov_max_h, aligned_from_run=aligned_from,
+        )
+        return field, legend, eff_cutoff, bins
+
+    def render_merged_overlay_png(
+        self,
+        run_id: str,
+        merge_run_ids: Sequence[str],
+        param: str,
+        hour: int,
+        mode: str,
+        threshold: Optional[float] = None,
+        op: str = "ge",
+        vmin: Optional[float] = None,
+        vmax: Optional[float] = None,
+        cutoff: Optional[float] = None,
+        palette: str = "default",
+        step: Optional[float] = None,
+        bbox: Optional[Tuple[float, float, float, float]] = None,
+        out_w: int = 1000,
+    ) -> Tuple[bytes, Dict[str, Any]]:
+        field, legend, eff_cutoff, bins = self.compute_merged_layer(
+            run_id=run_id, merge_run_ids=merge_run_ids, param=param, hour=hour, mode=mode,
+            threshold=threshold, op=op, vmin=vmin, vmax=vmax, cutoff=cutoff, palette=palette, step=step,
+        )
+        fx0, fy0, fx1, fy1, _is_full = eu_mod.eu_parse_bbox_fractions(bbox)
+        rw, rh = eu_mod.eu_compute_output_size(fx0, fy0, fx1, fy1, out_w=out_w)
+        if bins is not None:
+            clamp_low = (
+                legend.get("palette", "default") != "prec_meteo"
+                and mode != "eps_prob"
+                and param not in ("gust", "gust24h", "wind10m", "sun12h", "sun24h")
+            )
+            field_hi = base_mod.resample_field_bbox(field, fx0, fy0, fx1, fy1, rw, rh)
+            rgba_hi = base_mod.apply_discrete_bins_rgba(field_hi, bins, cutoff=eff_cutoff, clamp_low=clamp_low)
+        else:
+            rgba = base_mod.apply_colormap_rgba(field, legend["stops"], cutoff=eff_cutoff)
+            img_tmp = base_mod.resample_rgba_bbox(rgba, fx0, fy0, fx1, fy1, rw, rh)
+            rgba_hi = np.asarray(img_tmp, dtype=np.uint8).copy()
+
+        img = Image.fromarray(rgba_hi, mode="RGBA")
+        buf = io.BytesIO()
+        img.save(buf, format="PNG", compress_level=3)
+        return buf.getvalue(), legend
+
+    def render_merged_contours_png(
+        self,
+        run_id: str,
+        merge_run_ids: Sequence[str],
+        param: str,
+        hour: int,
+        mode: str,
+        threshold: Optional[float] = None,
+        op: str = "ge",
+        bbox: Optional[Tuple[float, float, float, float]] = None,
+        out_w: int = 1000,
+        scale: float = 1.0,
+    ) -> bytes:
+        if param not in ("t2m", "tmax24h", "tmin24h", "tot_prec", "prec6h", "prec12h", "prec24h", "prec48h", "gust", "gust24h", "wind10m", "sun12h", "sun24h") or mode in ("eps_prob", "eps_spread"):
+            return base_mod._EMPTY_PNG_1X1
+        sc = max(0.5, min(2.5, float(scale)))
+        fx0, fy0, fx1, fy1, is_full = eu_mod.eu_parse_bbox_fractions(bbox)
+        rw, rh = eu_mod.eu_compute_output_size(fx0, fy0, fx1, fy1, out_w=out_w)
+        bbox_key = "full" if is_full else (round(fx0, 4), round(fy0, 4), round(fx1, 4), round(fy1, 4))
+        runs_key = tuple(dict.fromkeys([run_id] + [str(r).strip() for r in merge_run_ids if str(r or "").strip()][:3]))
+        ckey = ("merge", runs_key, param, int(hour), mode, bbox_key, rw, rh, round(sc, 2))
+        with self._mem_lock:
+            hit = self._contour_png_cache.get(ckey)
+            if hit is not None:
+                self._contour_png_cache.move_to_end(ckey)
+                return hit
+
+        field, _leg, _cut, _bins = self.compute_merged_layer(
+            run_id=run_id, merge_run_ids=merge_run_ids, param=param, hour=hour, mode=mode, threshold=threshold, op=op,
+        )
+        png_out = base_mod.render_scalar_contours_from_field(self._mpl_lock, field, param, fx0, fy0, fx1, fy1, rw, rh, sigma=0.85, scale=sc)
         with self._mem_lock:
             self._contour_png_cache[ckey] = png_out
             self._contour_png_cache.move_to_end(ckey)
@@ -3359,6 +3506,244 @@ class AifsEngine:
             "timeline": timeline,
             "runs": runs_payload,
             "mean_run": base_mod.compute_run_compare_mean_series(runs_payload, len(ts_hours), digits=nd),
+        }
+
+    def query_point_merged(
+        self,
+        run_id: str,
+        merge_run_ids: Sequence[str],
+        param: str,
+        hour: int,
+        lat: float,
+        lon: float,
+        threshold: Optional[float] = None,
+        op: str = "ge",
+        include_members: bool = False,
+        include_prob_ts: bool = False,
+    ) -> Dict[str, Any]:
+        if param not in AIFS_PARAM_CONFIG:
+            raise ValueError(f"Unbekannter AIFS-Parameter: {param}")
+        cfg = AIFS_PARAM_CONFIG[param]
+        thr = cfg["default_threshold"] if threshold is None else float(threshold)
+        op_norm = "le" if op == "le" else "ge"
+        decs = int(cfg.get("decimals", 1))
+        nd = 1 if decs == 0 else 2
+
+        all_runs, common_start_dt, ov_min_h, ov_max_h = base_mod.compute_merge_overlap(
+            run_id, merge_run_ids, lambda _r: AIFS_MAX_HOUR
+        )
+        if ov_max_h < ov_min_h:
+            raise ValueError("Die gewählten AIFS-Läufe haben keinen gemeinsamen Überlappungszeitraum.")
+        eff_hour = max(ov_min_h, min(ov_max_h, int(hour)))
+
+        r = int(np.clip(round((EU_LAT_MAX - lat) / AIFS_DLAT), 0, AIFS_NY - 1))
+        c = int(np.clip(round((lon - EU_LON_MIN) / AIFS_DLON), 0, AIFS_NX - 1))
+        snap_lat = float(AIFS_LATS[r])
+        snap_lon = float(AIFS_LONS[c])
+        hsurf_val, is_land = self._lookup_point_topo(snap_lat, snap_lon)
+
+        nearest_city = None
+        min_d2 = 1e9
+        cos_lat = math.cos(math.radians(snap_lat))
+        for city in eu_mod.EUROPE_CITIES:
+            dlat = city["lat"] - snap_lat
+            dlon = (city["lon"] - snap_lon) * cos_lat
+            d2 = dlat * dlat + dlon * dlon
+            if d2 < min_d2:
+                min_d2 = d2
+                nearest_city = (city["name"], math.sqrt(d2) * 111.32)
+
+        def _fmt(v: Any, digits: int = nd) -> Optional[float]:
+            if v is None:
+                return None
+            fv = float(v)
+            return round(fv, digits) if math.isfinite(fv) else None
+
+        need_align = param in ("tot_prec", "snow_prec") and len(all_runs) > 1
+        newest_rid = max(all_runs, key=lambda x: base_mod.parse_run_dt(x))
+        align_hs = [
+            int(round((common_start_dt - base_mod.parse_run_dt(rid)).total_seconds() / 3600.0)) if need_align else 0
+            for rid in all_runs
+        ]
+        aligned_from = newest_rid if any(a > 0 for a in align_hs) else None
+
+        det_bases: List[Optional[float]] = []
+        eps_bases: List[Optional[np.ndarray]] = []
+        for rid, ah in zip(all_runs, align_hs):
+            db: Optional[float] = None
+            eb: Optional[np.ndarray] = None
+            if ah > 0 and ah <= AIFS_MAX_HOUR and ah % 6 == 0:
+                if self.is_det_cached(rid, param, ah):
+                    db = float(self.get_det_grid(rid, param, ah)[r, c])
+                if self.is_eps_cached(rid, param, ah):
+                    eb = self.get_eps_grid(rid, param, ah)[:, r, c].astype(np.float64)
+            det_bases.append(db)
+            eps_bases.append(eb)
+
+        def _det_at(idx_r: int, rh: int) -> Optional[float]:
+            rid = all_runs[idx_r]
+            ah = align_hs[idx_r]
+            if rh < 0 or rh > AIFS_MAX_HOUR or rh % 6 != 0 or (param in ("sun12h", "sun24h") and rh <= 0):
+                return None
+            if not self.is_det_cached(rid, param, rh):
+                return None
+            if ah > 0:
+                if rh == ah:
+                    return 0.0
+                db = det_bases[idx_r]
+                if db is None or not math.isfinite(db):
+                    return None
+                raw_v = float(self.get_det_grid(rid, param, rh)[r, c])
+                return _fmt(max(0.0, raw_v - db)) if math.isfinite(raw_v) else None
+            return _fmt(self.get_det_grid(rid, param, rh)[r, c])
+
+        def _eps_vec_at(idx_r: int, rh: int) -> Optional[np.ndarray]:
+            rid = all_runs[idx_r]
+            ah = align_hs[idx_r]
+            if rh < 0 or rh > AIFS_MAX_HOUR or rh % 6 != 0 or (param in ("sun12h", "sun24h") and rh <= 0):
+                return None
+            if not self.is_eps_cached(rid, param, rh):
+                return None
+            if ah > 0:
+                if rh == ah:
+                    cur = self.get_eps_grid(rid, param, rh)[:, r, c].astype(np.float64)
+                    return np.where(np.isfinite(cur), 0.0, np.nan)
+                eb = eps_bases[idx_r]
+                if eb is None:
+                    return None
+                cur = self.get_eps_grid(rid, param, rh)[:, r, c].astype(np.float64)
+                return np.maximum(0.0, cur - eb)
+            return self.get_eps_grid(rid, param, rh)[:, r, c].astype(np.float64)
+
+        det_values: List[Dict[str, Any]] = []
+        det_finite: List[float] = []
+        eps_vecs: List[np.ndarray] = []
+        eps_member_runs: List[int] = []
+        eps_runs_used = 0
+        for idx_r, rid in enumerate(all_runs):
+            rh, _dh = base_mod.compute_ref_hour(run_id, rid, eff_hour, AIFS_MAX_HOUR)
+            dv = _det_at(idx_r, rh) if rh is not None else None
+            det_values.append({"run_id": rid, "label": base_mod.format_run_short(rid), "value": dv})
+            if dv is not None:
+                det_finite.append(dv)
+            if rh is not None:
+                vec = _eps_vec_at(idx_r, rh)
+                if vec is not None:
+                    eps_vecs.append(vec)
+                    eps_member_runs.extend([idx_r] * int(vec.size))
+                    eps_runs_used += 1
+
+        det_val = _fmt(sum(det_finite) / len(det_finite)) if det_finite else None
+        eps_avail = len(eps_vecs) > 0
+        eps_members: List[Optional[float]] = []
+        eps_stats: Dict[str, Optional[float]] = {
+            "mean": None, "p50": None, "p10": None, "p90": None,
+            "min": None, "max": None, "spread": None, "prob": None,
+        }
+        if eps_avail:
+            pv = np.concatenate(eps_vecs, axis=0)
+            eps_members = [_fmt(x) for x in pv]
+            valid = pv[np.isfinite(pv)]
+            if valid.size:
+                p10, p50, p90 = np.percentile(valid, [10, 50, 90])
+                hits = np.sum((valid <= thr) if op_norm == "le" else (valid >= thr))
+                eps_stats = {
+                    "mean": _fmt(np.mean(valid)),
+                    "p50": _fmt(p50),
+                    "p10": _fmt(p10),
+                    "p90": _fmt(p90),
+                    "min": _fmt(np.min(valid)),
+                    "max": _fmt(np.max(valid)),
+                    "spread": _fmt(p90 - p10),
+                    "prob": round(float(hits / valid.size * 100.0), 1),
+                }
+
+        run_dt = base_mod.parse_run_dt(run_id)
+        raw_ts = base_mod.utc00_hours_for_run(run_id, AIFS_MAX_HOUR) if param in base_mod.PARAMS_24H else AIFS_HOURS
+        ts_hours = [h for h in raw_ts if ov_min_h <= h <= ov_max_h]
+        timeseries: List[Dict[str, Any]] = []
+        for h in ts_hours:
+            vdt = run_dt + dt.timedelta(hours=h)
+            det_runs_h: List[Optional[float]] = []
+            det_fin_h: List[float] = []
+            eps_vecs_h: List[np.ndarray] = []
+            for idx_r, rid in enumerate(all_runs):
+                rh, _dh = base_mod.compute_ref_hour(run_id, rid, h, AIFS_MAX_HOUR)
+                dv = _det_at(idx_r, rh) if rh is not None else None
+                det_runs_h.append(dv)
+                if dv is not None:
+                    det_fin_h.append(dv)
+                if rh is not None:
+                    ev = _eps_vec_at(idx_r, rh)
+                    if ev is not None:
+                        eps_vecs_h.append(ev)
+            d_pt = _fmt(sum(det_fin_h) / len(det_fin_h)) if det_fin_h else None
+            e_mean = e_p10 = e_p50 = e_p90 = e_prob = None
+            e_members: Optional[List[Optional[float]]] = None
+            if len(eps_vecs_h) == len(all_runs) and eps_vecs_h:
+                pvh = np.concatenate(eps_vecs_h, axis=0)
+                valid_h = pvh[np.isfinite(pvh)]
+                if valid_h.size:
+                    p10_h, p50_h, p90_h = np.percentile(valid_h, [10, 50, 90])
+                    e_mean = _fmt(np.mean(valid_h))
+                    e_p10 = _fmt(p10_h)
+                    e_p50 = _fmt(p50_h)
+                    e_p90 = _fmt(p90_h)
+                    if include_prob_ts:
+                        hits_h = np.sum((valid_h <= thr) if op_norm == "le" else (valid_h >= thr))
+                        e_prob = round(float(hits_h / valid_h.size * 100.0), 1)
+                if include_members:
+                    e_members = [_fmt(x) for x in pvh]
+            item: Dict[str, Any] = {
+                "hour": h,
+                "time_local": base_mod.format_local_dt(vdt, short=False),
+                "time_short": base_mod.format_local_dt(vdt, short=True),
+                "det": d_pt,
+                "det_runs": det_runs_h,
+                "eps_mean": e_mean,
+                "eps_p10": e_p10,
+                "eps_p50": e_p50,
+                "eps_p90": e_p90,
+            }
+            if include_prob_ts:
+                item["eps_prob"] = e_prob
+            if include_members:
+                item["eps_members"] = e_members
+            timeseries.append(item)
+
+        return {
+            "run_id": run_id,
+            "param": param,
+            "unit": cfg["unit"],
+            "label": cfg["label"],
+            "decimals": decs,
+            "eps_supported": True,
+            "eps_members_count": len(eps_members) if eps_members else AIFS_EPS_MEMBERS * len(all_runs),
+            "hour": eff_hour,
+            "threshold": thr,
+            "op": op_norm,
+            "lat": round(snap_lat, 4),
+            "lon": round(snap_lon, 4),
+            "hsurf_m": hsurf_val,
+            "is_land": is_land,
+            "nearest_city": nearest_city[0] if nearest_city else None,
+            "nearest_km": round(nearest_city[1], 1) if nearest_city else None,
+            "det": det_val,
+            "eps_available": eps_avail,
+            "eps_members": eps_members,
+            "eps_stats": eps_stats,
+            "timeseries": timeseries,
+            "merged_info": {
+                "runs": [{"run_id": rid, "label": base_mod.format_run_short(rid)} for rid in all_runs],
+                "det_count": len(all_runs),
+                "eps_member_count": len(eps_members),
+                "eps_runs_used": eps_runs_used,
+                "overlap_min_h": ov_min_h,
+                "overlap_max_h": ov_max_h,
+                "aligned_from": aligned_from,
+                "det_values": det_values,
+                "eps_member_runs": eps_member_runs,
+            },
         }
 
     # ---------------- Non-blocking Hintergrund-Preloader ----------------

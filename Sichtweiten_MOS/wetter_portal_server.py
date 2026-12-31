@@ -1120,6 +1120,24 @@ class PortalRequestHandler(http.server.BaseHTTPRequestHandler):
                         out_runs.append(p)
                 return out_runs
 
+            def _parse_merge_runs(base_rid: str) -> List[str]:
+                raw = q("merge_runs", "").strip()
+                if not raw:
+                    return []
+                out_runs: List[str] = []
+                for part in raw.split(","):
+                    p = part.strip()
+                    if p and p != base_rid and p not in out_runs and len(out_runs) < 3:
+                        out_runs.append(p)
+                return out_runs
+
+            def _parse_contour_scale() -> float:
+                raw = q("cscale", "1.0").strip()
+                try:
+                    return max(0.5, min(2.5, float(raw)))
+                except (TypeError, ValueError):
+                    return 1.0
+
             if path == "/api/icon-d2/base-relief.png":
                 bbox, out_w = _parse_bbox_query()
                 png_bytes = self.state.icon_engine.render_relief_png(bbox=bbox, out_w=out_w)
@@ -1156,12 +1174,31 @@ class PortalRequestHandler(http.server.BaseHTTPRequestHandler):
                 run_id = q("run") or self.state.icon_engine.find_latest_complete_run()
                 ref_run = q("ref_run", "").strip()
                 mean_runs = _parse_mean_runs(run_id)
+                merge_runs = _parse_merge_runs(run_id)
+                cscale = _parse_contour_scale()
                 param = q("param", "t2m")
                 hour = int(q("hour", "24"))
                 mode = q("mode", "det")
                 gust_fast = q("gust_fast") in ("1", "true", "yes")
                 bbox, out_w = _parse_bbox_query()
-                if mean_runs:
+                if merge_runs:
+                    thr_raw = q("threshold", "")
+                    threshold = float(thr_raw) if thr_raw != "" else None
+                    op = q("op", "ge")
+                    png_bytes = self.state.icon_engine.render_merged_contours_png(
+                        run_id=run_id,
+                        merge_run_ids=merge_runs,
+                        param=param,
+                        hour=hour,
+                        mode=mode,
+                        threshold=threshold,
+                        op=op,
+                        bbox=bbox,
+                        out_w=out_w,
+                        gust_fast=gust_fast,
+                        scale=cscale,
+                    )
+                elif mean_runs:
                     thr_raw = q("threshold", "")
                     threshold = float(thr_raw) if thr_raw != "" else None
                     op = q("op", "ge")
@@ -1176,6 +1213,7 @@ class PortalRequestHandler(http.server.BaseHTTPRequestHandler):
                         bbox=bbox,
                         out_w=out_w,
                         gust_fast=gust_fast,
+                        scale=cscale,
                     )
                 elif ref_run and ref_run != run_id:
                     thr_raw = q("threshold", "")
@@ -1192,6 +1230,7 @@ class PortalRequestHandler(http.server.BaseHTTPRequestHandler):
                         bbox=bbox,
                         out_w=out_w,
                         gust_fast=gust_fast,
+                        scale=cscale,
                     )
                 else:
                     png_bytes = self.state.icon_engine.render_contours_png(
@@ -1202,6 +1241,7 @@ class PortalRequestHandler(http.server.BaseHTTPRequestHandler):
                         bbox=bbox,
                         out_w=out_w,
                         gust_fast=gust_fast,
+                        scale=cscale,
                     )
                 self._send_bytes(200, png_bytes, "image/png")
                 return
@@ -1210,6 +1250,7 @@ class PortalRequestHandler(http.server.BaseHTTPRequestHandler):
                 run_id = q("run") or self.state.icon_engine.find_latest_complete_run()
                 ref_run = q("ref_run", "").strip()
                 mean_runs = _parse_mean_runs(run_id)
+                merge_runs = _parse_merge_runs(run_id)
                 param = q("param", "t2m")
                 hour = int(q("hour", "24"))
                 mode = q("mode", "det")
@@ -1227,7 +1268,25 @@ class PortalRequestHandler(http.server.BaseHTTPRequestHandler):
                 step = float(step_raw) if step_raw not in ("", "0") else None
                 palette = q("palette", "default") or "default"
                 bbox, out_w = _parse_bbox_query()
-                if mean_runs:
+                if merge_runs:
+                    png_bytes, legend = self.state.icon_engine.render_merged_overlay_png(
+                        run_id=run_id,
+                        merge_run_ids=merge_runs,
+                        param=param,
+                        hour=hour,
+                        mode=mode,
+                        threshold=threshold,
+                        op=op,
+                        vmin=vmin,
+                        vmax=vmax,
+                        cutoff=cutoff,
+                        palette=palette,
+                        step=step,
+                        bbox=bbox,
+                        out_w=out_w,
+                        gust_fast=gust_fast,
+                    )
+                elif mean_runs:
                     png_bytes, legend = self.state.icon_engine.render_mean_overlay_png(
                         run_id=run_id,
                         ref_run_ids=mean_runs,
@@ -1300,6 +1359,7 @@ class PortalRequestHandler(http.server.BaseHTTPRequestHandler):
                 gust_fast = q("gust_fast") in ("1", "true", "yes")
                 ref_run = q("ref_run", "").strip()
                 mean_runs = _parse_mean_runs(run_id)
+                merge_runs = _parse_merge_runs(run_id)
                 bbox, _ow = _parse_bbox_query()
                 data = region_stats.compute_region_stats(
                     catalog=self.state.region_catalog,
@@ -1315,6 +1375,7 @@ class PortalRequestHandler(http.server.BaseHTTPRequestHandler):
                     gust_fast=gust_fast,
                     ref_run=ref_run,
                     mean_runs=mean_runs,
+                    merge_runs=merge_runs,
                     custom_bbox=bbox,
                 )
                 self._send_json(200, data)
@@ -1369,27 +1430,50 @@ class PortalRequestHandler(http.server.BaseHTTPRequestHandler):
                 run_id = q("run") or self.state.icon_eu_engine.find_latest_complete_run()
                 ref_run = q("ref_run", "").strip()
                 mean_runs = _parse_mean_runs(run_id)
+                merge_runs = _parse_merge_runs(run_id)
+                cscale = _parse_contour_scale()
                 param = q("param", "t2m")
                 hour = int(q("hour", "24"))
                 mode = q("mode", "det")
                 gust_fast = q("gust_fast") in ("1", "true", "yes")
                 bbox, out_w = _parse_bbox_query()
                 if mode == "aicon" or param in aicon_engine.AICON_ONLY_PARAMS:
-                    if mean_runs:
+                    if merge_runs:
+                        png_bytes = self.state.aicon_engine.render_merged_contours_png(
+                            run_id=run_id, merge_run_ids=merge_runs, param=param, hour=hour, bbox=bbox, out_w=out_w, scale=cscale
+                        )
+                    elif mean_runs:
                         png_bytes = self.state.aicon_engine.render_mean_contours_png(
-                            run_id=run_id, ref_run_ids=mean_runs, param=param, hour=hour, bbox=bbox, out_w=out_w
+                            run_id=run_id, ref_run_ids=mean_runs, param=param, hour=hour, bbox=bbox, out_w=out_w, scale=cscale
                         )
                     elif ref_run and ref_run != run_id:
                         png_bytes = self.state.aicon_engine.render_diff_contours_png(
-                            run_id=run_id, ref_run_id=ref_run, param=param, hour=hour, bbox=bbox, out_w=out_w
+                            run_id=run_id, ref_run_id=ref_run, param=param, hour=hour, bbox=bbox, out_w=out_w, scale=cscale
                         )
                     else:
                         png_bytes = self.state.aicon_engine.render_contours_png(
-                            run_id=run_id, param=param, hour=hour, bbox=bbox, out_w=out_w
+                            run_id=run_id, param=param, hour=hour, bbox=bbox, out_w=out_w, scale=cscale
                         )
                     self._send_bytes(200, png_bytes, "image/png")
                     return
-                if mean_runs:
+                if merge_runs:
+                    thr_raw = q("threshold", "")
+                    threshold = float(thr_raw) if thr_raw != "" else None
+                    op = q("op", "ge")
+                    png_bytes = self.state.icon_eu_engine.render_merged_contours_png(
+                        run_id=run_id,
+                        merge_run_ids=merge_runs,
+                        param=param,
+                        hour=hour,
+                        mode=mode,
+                        threshold=threshold,
+                        op=op,
+                        bbox=bbox,
+                        out_w=out_w,
+                        gust_fast=gust_fast,
+                        scale=cscale,
+                    )
+                elif mean_runs:
                     thr_raw = q("threshold", "")
                     threshold = float(thr_raw) if thr_raw != "" else None
                     op = q("op", "ge")
@@ -1404,6 +1488,7 @@ class PortalRequestHandler(http.server.BaseHTTPRequestHandler):
                         bbox=bbox,
                         out_w=out_w,
                         gust_fast=gust_fast,
+                        scale=cscale,
                     )
                 elif ref_run and ref_run != run_id:
                     thr_raw = q("threshold", "")
@@ -1420,10 +1505,11 @@ class PortalRequestHandler(http.server.BaseHTTPRequestHandler):
                         bbox=bbox,
                         out_w=out_w,
                         gust_fast=gust_fast,
+                        scale=cscale,
                     )
                 else:
                     png_bytes = self.state.icon_eu_engine.render_contours_png(
-                        run_id=run_id, param=param, hour=hour, mode=mode, bbox=bbox, out_w=out_w, gust_fast=gust_fast
+                        run_id=run_id, param=param, hour=hour, mode=mode, bbox=bbox, out_w=out_w, gust_fast=gust_fast, scale=cscale
                     )
                 self._send_bytes(200, png_bytes, "image/png")
                 return
@@ -1432,6 +1518,7 @@ class PortalRequestHandler(http.server.BaseHTTPRequestHandler):
                 run_id = q("run") or self.state.icon_eu_engine.find_latest_complete_run()
                 ref_run = q("ref_run", "").strip()
                 mean_runs = _parse_mean_runs(run_id)
+                merge_runs = _parse_merge_runs(run_id)
                 param = q("param", "t2m")
                 hour = int(q("hour", "24"))
                 mode = q("mode", "det")
@@ -1447,7 +1534,21 @@ class PortalRequestHandler(http.server.BaseHTTPRequestHandler):
                 palette = q("palette", "default") or "default"
                 bbox, out_w = _parse_bbox_query()
                 if mode == "aicon" or param in aicon_engine.AICON_ONLY_PARAMS:
-                    if mean_runs:
+                    if merge_runs:
+                        png_bytes, legend = self.state.aicon_engine.render_merged_overlay_png(
+                            run_id=run_id,
+                            merge_run_ids=merge_runs,
+                            param=param,
+                            hour=hour,
+                            vmin=vmin,
+                            vmax=vmax,
+                            cutoff=cutoff,
+                            palette=palette,
+                            step=step,
+                            bbox=bbox,
+                            out_w=out_w,
+                        )
+                    elif mean_runs:
                         png_bytes, legend = self.state.aicon_engine.render_mean_overlay_png(
                             run_id=run_id,
                             ref_run_ids=mean_runs,
@@ -1490,7 +1591,25 @@ class PortalRequestHandler(http.server.BaseHTTPRequestHandler):
                     leg_enc = urllib.parse.quote(json.dumps(legend, ensure_ascii=False))
                     self._send_bytes(200, png_bytes, "image/png", extra_headers={"X-Legend-JSON": leg_enc})
                     return
-                if mean_runs:
+                if merge_runs:
+                    png_bytes, legend = self.state.icon_eu_engine.render_merged_overlay_png(
+                        run_id=run_id,
+                        merge_run_ids=merge_runs,
+                        param=param,
+                        hour=hour,
+                        mode=mode,
+                        threshold=threshold,
+                        op=op,
+                        vmin=vmin,
+                        vmax=vmax,
+                        cutoff=cutoff,
+                        palette=palette,
+                        step=step,
+                        bbox=bbox,
+                        out_w=out_w,
+                        gust_fast=gust_fast,
+                    )
+                elif mean_runs:
                     png_bytes, legend = self.state.icon_eu_engine.render_mean_overlay_png(
                         run_id=run_id,
                         ref_run_ids=mean_runs,
@@ -1558,6 +1677,7 @@ class PortalRequestHandler(http.server.BaseHTTPRequestHandler):
                 gust_fast = q("gust_fast") in ("1", "true", "yes")
                 ref_run = q("ref_run", "").strip()
                 mean_runs = _parse_mean_runs(run_id)
+                merge_runs = _parse_merge_runs(run_id)
                 bbox, _ow = _parse_bbox_query()
                 if mode == "aicon" or param in aicon_engine.AICON_ONLY_PARAMS or hour > 120:
                     data = region_stats.compute_region_stats(
@@ -1573,6 +1693,7 @@ class PortalRequestHandler(http.server.BaseHTTPRequestHandler):
                         op=op,
                         ref_run=ref_run,
                         mean_runs=mean_runs,
+                        merge_runs=merge_runs,
                         custom_bbox=bbox,
                     )
                 else:
@@ -1590,6 +1711,7 @@ class PortalRequestHandler(http.server.BaseHTTPRequestHandler):
                         gust_fast=gust_fast,
                         ref_run=ref_run,
                         mean_runs=mean_runs,
+                        merge_runs=merge_runs,
                         custom_bbox=bbox,
                         aicon_eng=self.state.aicon_engine,
                     )
@@ -1605,9 +1727,19 @@ class PortalRequestHandler(http.server.BaseHTTPRequestHandler):
                 thr_raw = q("threshold", "")
                 threshold = float(thr_raw) if thr_raw != "" else None
                 op = q("op", "ge")
+                mode_q = q("mode", "")
+                merge_runs = _parse_merge_runs(run_id)
                 include_members = q("members") in ("1", "true", "yes")
                 include_prob_ts = q("prob_ts") in ("1", "true", "yes")
                 gust_fast = q("gust_fast") in ("1", "true", "yes")
+                if merge_runs and (mode_q == "aicon" or param in aicon_engine.AICON_ONLY_PARAMS):
+                    data = self.state.aicon_engine.query_point_merged(
+                        run_id=run_id, merge_run_ids=merge_runs, param=param, hour=hour, lat=lat, lon=lon
+                    )
+                    if param in aicon_engine.AICON_ONLY_PARAMS:
+                        data["aicon_only"] = True
+                    self._send_json(200, data)
+                    return
                 if param in aicon_engine.AICON_ONLY_PARAMS:
                     data = self.state.aicon_engine.query_point(
                         run_id=run_id, param=param, hour=hour, lat=lat, lon=lon
@@ -1616,6 +1748,23 @@ class PortalRequestHandler(http.server.BaseHTTPRequestHandler):
                     data["aicon"] = self.state.aicon_engine.get_point_overlay_series(
                         run_id=run_id, param=param, hour=hour, lat=lat, lon=lon
                     )
+                    self._send_json(200, data)
+                    return
+                if merge_runs:
+                    data = self.state.icon_eu_engine.query_point_merged(
+                        run_id=run_id,
+                        merge_run_ids=merge_runs,
+                        param=param,
+                        hour=hour,
+                        lat=lat,
+                        lon=lon,
+                        threshold=threshold,
+                        op=op,
+                        include_members=include_members,
+                        include_prob_ts=include_prob_ts,
+                        gust_fast=gust_fast,
+                    )
+                    data["aicon"] = None
                     self._send_json(200, data)
                     return
                 eu_hour = min(120, max(0, hour))
@@ -1717,11 +1866,29 @@ class PortalRequestHandler(http.server.BaseHTTPRequestHandler):
                 run_id = q("run") or self.state.aifs_engine.find_latest_complete_run()
                 ref_run = q("ref_run", "").strip()
                 mean_runs = _parse_mean_runs(run_id)
+                merge_runs = _parse_merge_runs(run_id)
+                cscale = _parse_contour_scale()
                 param = q("param", "t2m")
                 hour = int(q("hour", "24"))
                 mode = q("mode", "det")
                 bbox, out_w = _parse_bbox_query()
-                if mean_runs:
+                if merge_runs:
+                    thr_raw = q("threshold", "")
+                    threshold = float(thr_raw) if thr_raw != "" else None
+                    op = q("op", "ge")
+                    png_bytes = self.state.aifs_engine.render_merged_contours_png(
+                        run_id=run_id,
+                        merge_run_ids=merge_runs,
+                        param=param,
+                        hour=hour,
+                        mode=mode,
+                        threshold=threshold,
+                        op=op,
+                        bbox=bbox,
+                        out_w=out_w,
+                        scale=cscale,
+                    )
+                elif mean_runs:
                     thr_raw = q("threshold", "")
                     threshold = float(thr_raw) if thr_raw != "" else None
                     op = q("op", "ge")
@@ -1735,6 +1902,7 @@ class PortalRequestHandler(http.server.BaseHTTPRequestHandler):
                         op=op,
                         bbox=bbox,
                         out_w=out_w,
+                        scale=cscale,
                     )
                 elif ref_run and ref_run != run_id:
                     thr_raw = q("threshold", "")
@@ -1750,10 +1918,11 @@ class PortalRequestHandler(http.server.BaseHTTPRequestHandler):
                         op=op,
                         bbox=bbox,
                         out_w=out_w,
+                        scale=cscale,
                     )
                 else:
                     png_bytes = self.state.aifs_engine.render_contours_png(
-                        run_id=run_id, param=param, hour=hour, mode=mode, bbox=bbox, out_w=out_w
+                        run_id=run_id, param=param, hour=hour, mode=mode, bbox=bbox, out_w=out_w, scale=cscale
                     )
                 self._send_bytes(200, png_bytes, "image/png")
                 return
@@ -1762,6 +1931,7 @@ class PortalRequestHandler(http.server.BaseHTTPRequestHandler):
                 run_id = q("run") or self.state.aifs_engine.find_latest_complete_run()
                 ref_run = q("ref_run", "").strip()
                 mean_runs = _parse_mean_runs(run_id)
+                merge_runs = _parse_merge_runs(run_id)
                 param = q("param", "t2m")
                 hour = int(q("hour", "24"))
                 mode = q("mode", "det")
@@ -1775,7 +1945,24 @@ class PortalRequestHandler(http.server.BaseHTTPRequestHandler):
                 step = float(step_raw) if step_raw not in ("", "0") else None
                 palette = q("palette", "default") or "default"
                 bbox, out_w = _parse_bbox_query()
-                if mean_runs:
+                if merge_runs:
+                    png_bytes, legend = self.state.aifs_engine.render_merged_overlay_png(
+                        run_id=run_id,
+                        merge_run_ids=merge_runs,
+                        param=param,
+                        hour=hour,
+                        mode=mode,
+                        threshold=threshold,
+                        op=op,
+                        vmin=vmin,
+                        vmax=vmax,
+                        cutoff=cutoff,
+                        palette=palette,
+                        step=step,
+                        bbox=bbox,
+                        out_w=out_w,
+                    )
+                elif mean_runs:
                     png_bytes, legend = self.state.aifs_engine.render_mean_overlay_png(
                         run_id=run_id,
                         ref_run_ids=mean_runs,
@@ -1839,6 +2026,7 @@ class PortalRequestHandler(http.server.BaseHTTPRequestHandler):
                 op = q("op", "ge")
                 ref_run = q("ref_run", "").strip()
                 mean_runs = _parse_mean_runs(run_id)
+                merge_runs = _parse_merge_runs(run_id)
                 bbox, _ow = _parse_bbox_query()
                 data = region_stats.compute_region_stats(
                     catalog=self.state.region_catalog,
@@ -1853,6 +2041,7 @@ class PortalRequestHandler(http.server.BaseHTTPRequestHandler):
                     op=op,
                     ref_run=ref_run,
                     mean_runs=mean_runs,
+                    merge_runs=merge_runs,
                     custom_bbox=bbox,
                 )
                 self._send_json(200, data)
@@ -1867,19 +2056,34 @@ class PortalRequestHandler(http.server.BaseHTTPRequestHandler):
                 thr_raw = q("threshold", "")
                 threshold = float(thr_raw) if thr_raw != "" else None
                 op = q("op", "ge")
+                merge_runs = _parse_merge_runs(run_id)
                 include_members = q("members") in ("1", "true", "yes")
                 include_prob_ts = q("prob_ts") in ("1", "true", "yes")
-                data = self.state.aifs_engine.query_point(
-                    run_id=run_id,
-                    param=param,
-                    hour=hour,
-                    lat=lat,
-                    lon=lon,
-                    threshold=threshold,
-                    op=op,
-                    include_members=include_members,
-                    include_prob_ts=include_prob_ts,
-                )
+                if merge_runs:
+                    data = self.state.aifs_engine.query_point_merged(
+                        run_id=run_id,
+                        merge_run_ids=merge_runs,
+                        param=param,
+                        hour=hour,
+                        lat=lat,
+                        lon=lon,
+                        threshold=threshold,
+                        op=op,
+                        include_members=include_members,
+                        include_prob_ts=include_prob_ts,
+                    )
+                else:
+                    data = self.state.aifs_engine.query_point(
+                        run_id=run_id,
+                        param=param,
+                        hour=hour,
+                        lat=lat,
+                        lon=lon,
+                        threshold=threshold,
+                        op=op,
+                        include_members=include_members,
+                        include_prob_ts=include_prob_ts,
+                    )
                 self._send_json(200, data)
                 return
 
@@ -1944,20 +2148,26 @@ class PortalRequestHandler(http.server.BaseHTTPRequestHandler):
                 run_id = q("run") or self.state.aicon_engine.find_latest_complete_run()
                 ref_run = q("ref_run", "").strip()
                 mean_runs = _parse_mean_runs(run_id)
+                merge_runs = _parse_merge_runs(run_id)
+                cscale = _parse_contour_scale()
                 param = q("param", "t2m")
                 hour = int(q("hour", "24"))
                 bbox, out_w = _parse_bbox_query()
-                if mean_runs:
+                if merge_runs:
+                    png_bytes = self.state.aicon_engine.render_merged_contours_png(
+                        run_id=run_id, merge_run_ids=merge_runs, param=param, hour=hour, bbox=bbox, out_w=out_w, scale=cscale
+                    )
+                elif mean_runs:
                     png_bytes = self.state.aicon_engine.render_mean_contours_png(
-                        run_id=run_id, ref_run_ids=mean_runs, param=param, hour=hour, bbox=bbox, out_w=out_w
+                        run_id=run_id, ref_run_ids=mean_runs, param=param, hour=hour, bbox=bbox, out_w=out_w, scale=cscale
                     )
                 elif ref_run and ref_run != run_id:
                     png_bytes = self.state.aicon_engine.render_diff_contours_png(
-                        run_id=run_id, ref_run_id=ref_run, param=param, hour=hour, bbox=bbox, out_w=out_w
+                        run_id=run_id, ref_run_id=ref_run, param=param, hour=hour, bbox=bbox, out_w=out_w, scale=cscale
                     )
                 else:
                     png_bytes = self.state.aicon_engine.render_contours_png(
-                        run_id=run_id, param=param, hour=hour, bbox=bbox, out_w=out_w
+                        run_id=run_id, param=param, hour=hour, bbox=bbox, out_w=out_w, scale=cscale
                     )
                 self._send_bytes(200, png_bytes, "image/png")
                 return
@@ -1966,6 +2176,7 @@ class PortalRequestHandler(http.server.BaseHTTPRequestHandler):
                 run_id = q("run") or self.state.aicon_engine.find_latest_complete_run()
                 ref_run = q("ref_run", "").strip()
                 mean_runs = _parse_mean_runs(run_id)
+                merge_runs = _parse_merge_runs(run_id)
                 param = q("param", "t2m")
                 hour = int(q("hour", "24"))
                 vmin_raw, vmax_raw, cutoff_raw, step_raw = q("vmin", ""), q("vmax", ""), q("cutoff", ""), q("step", "")
@@ -1975,7 +2186,21 @@ class PortalRequestHandler(http.server.BaseHTTPRequestHandler):
                 step = float(step_raw) if step_raw not in ("", "0") else None
                 palette = q("palette", "default") or "default"
                 bbox, out_w = _parse_bbox_query()
-                if mean_runs:
+                if merge_runs:
+                    png_bytes, legend = self.state.aicon_engine.render_merged_overlay_png(
+                        run_id=run_id,
+                        merge_run_ids=merge_runs,
+                        param=param,
+                        hour=hour,
+                        vmin=vmin,
+                        vmax=vmax,
+                        cutoff=cutoff,
+                        palette=palette,
+                        step=step,
+                        bbox=bbox,
+                        out_w=out_w,
+                    )
+                elif mean_runs:
                     png_bytes, legend = self.state.aicon_engine.render_mean_overlay_png(
                         run_id=run_id,
                         ref_run_ids=mean_runs,
@@ -2026,6 +2251,7 @@ class PortalRequestHandler(http.server.BaseHTTPRequestHandler):
                 region_id = q("region", "DE-ST") or "DE-ST"
                 ref_run = q("ref_run", "").strip()
                 mean_runs = _parse_mean_runs(run_id)
+                merge_runs = _parse_merge_runs(run_id)
                 bbox, _ow = _parse_bbox_query()
                 data = region_stats.compute_region_stats(
                     catalog=self.state.region_catalog,
@@ -2038,6 +2264,7 @@ class PortalRequestHandler(http.server.BaseHTTPRequestHandler):
                     region_id=region_id,
                     ref_run=ref_run,
                     mean_runs=mean_runs,
+                    merge_runs=merge_runs,
                     custom_bbox=bbox,
                 )
                 self._send_json(200, data)
@@ -2049,9 +2276,15 @@ class PortalRequestHandler(http.server.BaseHTTPRequestHandler):
                 hour = int(q("hour", "24"))
                 lat = float(q("lat", "51.0504"))
                 lon = float(q("lon", "13.7373"))
-                data = self.state.aicon_engine.query_point(
-                    run_id=run_id, param=param, hour=hour, lat=lat, lon=lon
-                )
+                merge_runs = _parse_merge_runs(run_id)
+                if merge_runs:
+                    data = self.state.aicon_engine.query_point_merged(
+                        run_id=run_id, merge_run_ids=merge_runs, param=param, hour=hour, lat=lat, lon=lon
+                    )
+                else:
+                    data = self.state.aicon_engine.query_point(
+                        run_id=run_id, param=param, hour=hour, lat=lat, lon=lon
+                    )
                 self._send_json(200, data)
                 return
 
@@ -2108,19 +2341,36 @@ class PortalRequestHandler(http.server.BaseHTTPRequestHandler):
                 include_members = q("members") in ("1", "true", "yes")
                 include_prob_ts = q("prob_ts") in ("1", "true", "yes")
                 gust_fast = q("gust_fast") in ("1", "true", "yes")
-                data = self.state.icon_engine.query_point(
-                    run_id=run_id,
-                    param=param,
-                    hour=hour,
-                    lat=lat,
-                    lon=lon,
-                    threshold=threshold,
-                    op=op,
-                    include_radar=include_radar,
-                    include_members=include_members,
-                    include_prob_ts=include_prob_ts,
-                    gust_fast=gust_fast,
-                )
+                merge_runs = _parse_merge_runs(run_id)
+                if merge_runs:
+                    data = self.state.icon_engine.query_point_merged(
+                        run_id=run_id,
+                        merge_run_ids=merge_runs,
+                        param=param,
+                        hour=hour,
+                        lat=lat,
+                        lon=lon,
+                        threshold=threshold,
+                        op=op,
+                        include_radar=include_radar,
+                        include_members=include_members,
+                        include_prob_ts=include_prob_ts,
+                        gust_fast=gust_fast,
+                    )
+                else:
+                    data = self.state.icon_engine.query_point(
+                        run_id=run_id,
+                        param=param,
+                        hour=hour,
+                        lat=lat,
+                        lon=lon,
+                        threshold=threshold,
+                        op=op,
+                        include_radar=include_radar,
+                        include_members=include_members,
+                        include_prob_ts=include_prob_ts,
+                        gust_fast=gust_fast,
+                    )
                 self._send_json(200, data)
                 return
         except ValueError as exc:

@@ -1425,14 +1425,16 @@ class AiconEngine:
         hour: int,
         bbox: Optional[Tuple[float, float, float, float]] = None,
         out_w: int = 1000,
+        scale: float = 1.0,
     ) -> bytes:
         if param not in ("t2m", "tmax24h", "tmin24h", "tot_prec", "prec3h", "prec6h", "prec12h", "prec24h", "prec48h", "gust6h", "gust24h", "wind10m", "pmsl"):
             return base_mod._EMPTY_PNG_1X1
 
+        sc = max(0.5, min(2.5, float(scale)))
         fx0, fy0, fx1, fy1, is_full = eu_mod.eu_parse_bbox_fractions(bbox)
         rw, rh = eu_mod.eu_compute_output_size(fx0, fy0, fx1, fy1, out_w=out_w)
         bbox_key = "full" if is_full else (round(fx0, 4), round(fy0, 4), round(fx1, 4), round(fy1, 4))
-        ckey = (run_id, param, int(hour), bbox_key, rw, rh)
+        ckey = (run_id, param, int(hour), bbox_key, rw, rh, round(sc, 2))
         with self._mem_lock:
             hit = self._contour_png_cache.get(ckey)
             if hit is not None:
@@ -1440,86 +1442,7 @@ class AiconEngine:
                 return hit
 
         field, _leg, _cut, _bins = self.compute_layer(run_id, param, hour)
-        valid = np.isfinite(field)
-        if not np.any(valid):
-            return base_mod._EMPTY_PNG_1X1
-        sigma = 1.15
-        w = gaussian_filter(valid.astype(np.float32), sigma=sigma)
-        filled = np.where(valid, field, 0.0).astype(np.float32)
-        sm = np.where(w > 0.5, gaussian_filter(filled, sigma=sigma) / np.maximum(w, 1e-6), np.nan)
-        fmin = float(np.nanmin(sm))
-        fmax = float(np.nanmax(sm))
-
-        ny, nx = sm.shape
-        x_lo, x_hi = fx0 * (nx - 1), fx1 * (nx - 1)
-        y_lo, y_hi = fy0 * (ny - 1), fy1 * (ny - 1)
-
-        with self._mpl_lock:
-            fig = Figure(figsize=(rw / 100.0, rh / 100.0), dpi=100)
-            canvas = FigureCanvasAgg(fig)
-            ax = fig.add_axes([0, 0, 1, 1])
-            ax.set_xlim(x_lo, x_hi)
-            ax.set_ylim(y_hi, y_lo)
-            ax.axis("off")
-            fig.patch.set_alpha(0.0)
-            ax.patch.set_alpha(0.0)
-
-            drew_any = False
-            if param in ("t2m", "tmax24h", "tmin24h"):
-                other = [lv for lv in base_mod.TEMP_CONTOUR_LEVELS if lv != 0 and fmin < lv < fmax]
-                if other:
-                    cs = ax.contour(sm, levels=other, colors="#111827", linewidths=1.05, alpha=0.84)
-                    for txt in ax.clabel(cs, inline=True, inline_spacing=4, fmt="%d°", fontsize=9.0, colors="#111827"):
-                        txt.set_path_effects([pe.withStroke(linewidth=2.4, foreground="white", alpha=0.92)])
-                    drew_any = True
-                if fmin < 0.0 < fmax:
-                    cs0 = ax.contour(sm, levels=[0.0], colors="#0f3d7a", linewidths=1.85, alpha=0.96)
-                    for txt in ax.clabel(cs0, inline=True, inline_spacing=4, fmt="0°", fontsize=9.6, colors="#0f3d7a"):
-                        txt.set_fontweight("bold")
-                        txt.set_path_effects([pe.withStroke(linewidth=2.8, foreground="white", alpha=0.95)])
-                    drew_any = True
-            elif param in ("gust6h", "gust24h"):
-                active_lv = [lv for lv in base_mod.GUST_CONTOUR_LEVELS if fmin < lv < fmax]
-                if active_lv:
-                    lws = [1.55 if lv in (75, 105, 120) else 1.0 for lv in active_lv]
-                    cs = ax.contour(sm, levels=active_lv, colors="#0f172a", linewidths=lws, alpha=0.88)
-                    for txt in ax.clabel(cs, inline=True, inline_spacing=4, fmt="%d", fontsize=8.5, colors="#0f172a"):
-                        txt.set_path_effects([pe.withStroke(linewidth=2.4, foreground="white", alpha=0.92)])
-                    drew_any = True
-            elif param == "wind10m":
-                active_lv = [lv for lv in aifs_mod.WIND10M_CONTOUR_LEVELS if fmin < lv < fmax]
-                if active_lv:
-                    lws = [1.45 if lv in (50, 75) else 1.0 for lv in active_lv]
-                    cs = ax.contour(sm, levels=active_lv, colors="#0f172a", linewidths=lws, alpha=0.86)
-                    for txt in ax.clabel(cs, inline=True, inline_spacing=4, fmt="%d", fontsize=8.5, colors="#0f172a"):
-                        txt.set_path_effects([pe.withStroke(linewidth=2.4, foreground="white", alpha=0.92)])
-                    drew_any = True
-            elif param == "pmsl":
-                active_lv = [lv for lv in PMSL_CONTOUR_LEVELS if fmin < lv < fmax]
-                if active_lv:
-                    lws = [1.75 if lv in (1000, 1015, 1030) else 1.1 for lv in active_lv]
-                    cs = ax.contour(sm, levels=active_lv, colors="#0f172a", linewidths=lws, alpha=0.90)
-                    for txt in ax.clabel(cs, inline=True, inline_spacing=4, fmt="%d", fontsize=8.8, colors="#0f172a"):
-                        txt.set_fontweight("bold")
-                        txt.set_path_effects([pe.withStroke(linewidth=2.5, foreground="white", alpha=0.94)])
-                    drew_any = True
-            else:
-                prec_lvs = base_mod.PREC_CONTOUR_LEVELS_BY_PARAM.get(param, base_mod.PREC_CONTOUR_LEVELS)
-                active_lv = [lv for lv in prec_lvs if fmin < lv < fmax]
-                if active_lv:
-                    lws = [1.55 if lv >= 30 else 1.05 for lv in active_lv]
-                    cs = ax.contour(sm, levels=active_lv, colors="#0f172a", linewidths=lws, alpha=0.88)
-                    for txt in ax.clabel(cs, inline=True, inline_spacing=4, fmt="%d", fontsize=8.5, colors="#0f172a"):
-                        txt.set_path_effects([pe.withStroke(linewidth=2.4, foreground="white", alpha=0.92)])
-                    drew_any = True
-
-            if not drew_any:
-                png_out = base_mod._EMPTY_PNG_1X1
-            else:
-                buf = io.BytesIO()
-                canvas.print_png(buf)
-                png_out = buf.getvalue()
-
+        png_out = base_mod.render_scalar_contours_from_field(self._mpl_lock, field, param, fx0, fy0, fx1, fy1, rw, rh, sigma=1.15, scale=sc)
         with self._mem_lock:
             self._contour_png_cache[ckey] = png_out
             self._contour_png_cache.move_to_end(ckey)
@@ -1611,11 +1534,13 @@ class AiconEngine:
         hour: int,
         bbox: Optional[Tuple[float, float, float, float]] = None,
         out_w: int = 1000,
+        scale: float = 1.0,
     ) -> bytes:
+        sc = max(0.5, min(2.5, float(scale)))
         fx0, fy0, fx1, fy1, is_full = eu_mod.eu_parse_bbox_fractions(bbox)
         rw, rh = eu_mod.eu_compute_output_size(fx0, fy0, fx1, fy1, out_w=out_w)
         bbox_key = "full" if is_full else (round(fx0, 4), round(fy0, 4), round(fx1, 4), round(fy1, 4))
-        ckey = ("diff", run_id, ref_run_id, param, int(hour), bbox_key, rw, rh)
+        ckey = ("diff", run_id, ref_run_id, param, int(hour), bbox_key, rw, rh, round(sc, 2))
         with self._mem_lock:
             hit = self._contour_png_cache.get(ckey)
             if hit is not None:
@@ -1652,13 +1577,13 @@ class AiconEngine:
             fig.patch.set_alpha(0.0)
             ax.patch.set_alpha(0.0)
             if act_neg:
-                csn = ax.contour(sm, levels=act_neg, colors="#1e3a8a", linewidths=1.1, linestyles="dashed", alpha=0.88)
-                for txt in ax.clabel(csn, inline=True, inline_spacing=4, fmt="%+g", fontsize=8.4, colors="#1e3a8a"):
-                    txt.set_path_effects([pe.withStroke(linewidth=2.3, foreground="white", alpha=0.92)])
+                csn = ax.contour(sm, levels=act_neg, colors="#1e3a8a", linewidths=1.1 * sc, linestyles="dashed", alpha=0.88)
+                for txt in ax.clabel(csn, inline=True, inline_spacing=4, fmt="%+g", fontsize=8.4 * sc, colors="#1e3a8a"):
+                    txt.set_path_effects([pe.withStroke(linewidth=2.3 * sc, foreground="white", alpha=0.92)])
             if act_pos:
-                csp = ax.contour(sm, levels=act_pos, colors="#991b1b", linewidths=1.15, alpha=0.9)
-                for txt in ax.clabel(csp, inline=True, inline_spacing=4, fmt="%+g", fontsize=8.4, colors="#991b1b"):
-                    txt.set_path_effects([pe.withStroke(linewidth=2.3, foreground="white", alpha=0.92)])
+                csp = ax.contour(sm, levels=act_pos, colors="#991b1b", linewidths=1.15 * sc, alpha=0.9)
+                for txt in ax.clabel(csp, inline=True, inline_spacing=4, fmt="%+g", fontsize=8.4 * sc, colors="#991b1b"):
+                    txt.set_path_effects([pe.withStroke(linewidth=2.3 * sc, foreground="white", alpha=0.92)])
             buf = io.BytesIO()
             canvas.print_png(buf)
             png_out = buf.getvalue()
@@ -1791,14 +1716,16 @@ class AiconEngine:
         hour: int,
         bbox: Optional[Tuple[float, float, float, float]] = None,
         out_w: int = 1000,
+        scale: float = 1.0,
     ) -> bytes:
         if param not in ("t2m", "tmax24h", "tmin24h", "tot_prec", "prec3h", "prec6h", "prec12h", "prec24h", "prec48h", "gust6h", "gust24h", "wind10m", "pmsl"):
             return base_mod._EMPTY_PNG_1X1
+        sc = max(0.5, min(2.5, float(scale)))
         fx0, fy0, fx1, fy1, is_full = eu_mod.eu_parse_bbox_fractions(bbox)
         rw, rh = eu_mod.eu_compute_output_size(fx0, fy0, fx1, fy1, out_w=out_w)
         bbox_key = "full" if is_full else (round(fx0, 4), round(fy0, 4), round(fx1, 4), round(fy1, 4))
         runs_key = tuple(dict.fromkeys([run_id] + [str(r).strip() for r in ref_run_ids if str(r or "").strip()][:3]))
-        ckey = ("mean", runs_key, param, int(hour), bbox_key, rw, rh)
+        ckey = ("mean", runs_key, param, int(hour), bbox_key, rw, rh, round(sc, 2))
         with self._mem_lock:
             hit = self._contour_png_cache.get(ckey)
             if hit is not None:
@@ -1808,7 +1735,134 @@ class AiconEngine:
         field, _leg, _cut, _bins = self.compute_mean_layer(
             run_id=run_id, ref_run_ids=ref_run_ids, param=param, hour=hour
         )
-        png_out = base_mod.render_scalar_contours_from_field(self._mpl_lock, field, param, fx0, fy0, fx1, fy1, rw, rh, sigma=1.15)
+        png_out = base_mod.render_scalar_contours_from_field(self._mpl_lock, field, param, fx0, fy0, fx1, fy1, rw, rh, sigma=1.15, scale=sc)
+        with self._mem_lock:
+            self._contour_png_cache[ckey] = png_out
+            self._contour_png_cache.move_to_end(ckey)
+            while len(self._contour_png_cache) > 32:
+                self._contour_png_cache.popitem(last=False)
+        return png_out
+
+    # ---------------- Kombi-Lauf (Multi-Run Det) ----------------
+
+    def compute_merged_layer(
+        self,
+        run_id: str,
+        merge_run_ids: Sequence[str],
+        param: str,
+        hour: int,
+        vmin: Optional[float] = None,
+        vmax: Optional[float] = None,
+        cutoff: Optional[float] = None,
+        palette: str = "default",
+        step: Optional[float] = None,
+    ) -> Tuple[np.ndarray, Dict[str, Any], Optional[float], Optional[List[Tuple[float, float, int, int, int, int]]]]:
+        if param not in AICON_PARAM_CONFIG:
+            raise ValueError(f"Unbekannter AICON-Parameter: {param}")
+        cfg = AICON_PARAM_CONFIG[param]
+        all_runs, common_start_dt, ov_min_h, ov_max_h = base_mod.compute_merge_overlap(
+            run_id, merge_run_ids, self.get_run_max_hour
+        )
+        if ov_max_h < ov_min_h:
+            raise ValueError("Die gewählten AICON-Läufe haben keinen gemeinsamen Überlappungszeitraum.")
+        if int(hour) < ov_min_h or int(hour) > ov_max_h:
+            raise ValueError(f"Zielzeitpunkt +{hour}h liegt außerhalb des gemeinsamen Zeitfensters (+{ov_min_h}..+{ov_max_h}h).")
+
+        need_align = param in ("tot_prec", "snow_prec") and len(all_runs) > 1
+        newest_rid = max(all_runs, key=lambda r: base_mod.parse_run_dt(r))
+        aligned_from: Optional[str] = None
+        fields: List[np.ndarray] = []
+        for rid in all_runs:
+            rmax = self.get_run_max_hour(rid)
+            rh, _dh = base_mod.compute_ref_hour(run_id, rid, hour, rmax)
+            if rh is None or rh % AICON_STEP_H != 0:
+                raise ValueError(f"Zielzeitpunkt +{hour}h ist im AICON-Lauf {base_mod.format_run_short(rid)} nicht verfügbar.")
+            align_h = 0
+            if need_align:
+                cand = int(round((common_start_dt - base_mod.parse_run_dt(rid)).total_seconds() / 3600.0))
+                if 0 < cand <= rh and cand % AICON_STEP_H == 0:
+                    align_h = cand
+                    aligned_from = newest_rid
+            if align_h > 0 and rh == align_h:
+                cur = self.get_det_grid(rid, param, rh)
+                fields.append(np.where(np.isfinite(cur), 0.0, np.nan).astype(np.float32))
+            else:
+                fields.append(self._get_aligned_field(rid, param, rh, align_start_h=align_h))
+
+        mean_field = base_mod.compute_nanmean_fields(fields)
+        legend, eff_cutoff, bins = _build_legend_and_bins(
+            param=param, vmin=vmin, vmax=vmax, cutoff=cutoff, palette=palette, step=step
+        )
+        base_mod.annotate_merged_legend(
+            legend=legend, label=cfg["label"], unit=cfg["unit"], mode="aicon",
+            threshold=cfg["default_threshold"], op=cfg["default_op"],
+            used_runs=all_runs, det_count=len(all_runs), eps_member_count=0,
+            overlap_min_h=ov_min_h, overlap_max_h=ov_max_h, aligned_from_run=aligned_from,
+        )
+        return mean_field, legend, eff_cutoff, bins
+
+    def render_merged_overlay_png(
+        self,
+        run_id: str,
+        merge_run_ids: Sequence[str],
+        param: str,
+        hour: int,
+        vmin: Optional[float] = None,
+        vmax: Optional[float] = None,
+        cutoff: Optional[float] = None,
+        palette: str = "default",
+        step: Optional[float] = None,
+        bbox: Optional[Tuple[float, float, float, float]] = None,
+        out_w: int = 1000,
+    ) -> Tuple[bytes, Dict[str, Any]]:
+        field, legend, eff_cutoff, bins = self.compute_merged_layer(
+            run_id=run_id, merge_run_ids=merge_run_ids, param=param, hour=hour,
+            vmin=vmin, vmax=vmax, cutoff=cutoff, palette=palette, step=step,
+        )
+        fx0, fy0, fx1, fy1, _is_full = eu_mod.eu_parse_bbox_fractions(bbox)
+        rw, rh = eu_mod.eu_compute_output_size(fx0, fy0, fx1, fy1, out_w=out_w)
+        if bins is not None:
+            clamp_low = legend.get("palette", "default") != "prec_meteo" and param not in ("gust6h", "gust24h", "wind10m")
+            field_hi = base_mod.resample_field_bbox(field, fx0, fy0, fx1, fy1, rw, rh)
+            rgba_hi = base_mod.apply_discrete_bins_rgba(field_hi, bins, cutoff=eff_cutoff, clamp_low=clamp_low)
+        else:
+            rgba = base_mod.apply_colormap_rgba(field, legend["stops"], cutoff=eff_cutoff)
+            img_tmp = base_mod.resample_rgba_bbox(rgba, fx0, fy0, fx1, fy1, rw, rh)
+            rgba_hi = np.asarray(img_tmp, dtype=np.uint8).copy()
+
+        img = Image.fromarray(rgba_hi, mode="RGBA")
+        buf = io.BytesIO()
+        img.save(buf, format="PNG", compress_level=3)
+        return buf.getvalue(), legend
+
+    def render_merged_contours_png(
+        self,
+        run_id: str,
+        merge_run_ids: Sequence[str],
+        param: str,
+        hour: int,
+        bbox: Optional[Tuple[float, float, float, float]] = None,
+        out_w: int = 1000,
+        scale: float = 1.0,
+    ) -> bytes:
+        if param not in ("t2m", "tmax24h", "tmin24h", "tot_prec", "prec3h", "prec6h", "prec12h", "prec24h", "prec48h", "gust6h", "gust24h", "wind10m", "pmsl"):
+            return base_mod._EMPTY_PNG_1X1
+        sc = max(0.5, min(2.5, float(scale)))
+        fx0, fy0, fx1, fy1, is_full = eu_mod.eu_parse_bbox_fractions(bbox)
+        rw, rh = eu_mod.eu_compute_output_size(fx0, fy0, fx1, fy1, out_w=out_w)
+        bbox_key = "full" if is_full else (round(fx0, 4), round(fy0, 4), round(fx1, 4), round(fy1, 4))
+        runs_key = tuple(dict.fromkeys([run_id] + [str(r).strip() for r in merge_run_ids if str(r or "").strip()][:3]))
+        ckey = ("merge", runs_key, param, int(hour), bbox_key, rw, rh, round(sc, 2))
+        with self._mem_lock:
+            hit = self._contour_png_cache.get(ckey)
+            if hit is not None:
+                self._contour_png_cache.move_to_end(ckey)
+                return hit
+
+        field, _leg, _cut, _bins = self.compute_merged_layer(
+            run_id=run_id, merge_run_ids=merge_run_ids, param=param, hour=hour
+        )
+        png_out = base_mod.render_scalar_contours_from_field(self._mpl_lock, field, param, fx0, fy0, fx1, fy1, rw, rh, sigma=1.15, scale=sc)
         with self._mem_lock:
             self._contour_png_cache[ckey] = png_out
             self._contour_png_cache.move_to_end(ckey)
@@ -2167,6 +2221,166 @@ class AiconEngine:
             "timeline": timeline,
             "runs": runs_payload,
             "mean_run": base_mod.compute_run_compare_mean_series(runs_payload, len(ts_hours), digits=nd),
+        }
+
+    def query_point_merged(
+        self,
+        run_id: str,
+        merge_run_ids: Sequence[str],
+        param: str,
+        hour: int,
+        lat: float,
+        lon: float,
+    ) -> Dict[str, Any]:
+        if param not in AICON_PARAM_CONFIG:
+            raise ValueError(f"Unbekannter AICON-Parameter: {param}")
+        cfg = AICON_PARAM_CONFIG[param]
+        decs = int(cfg.get("decimals", 1))
+        nd = 1 if decs == 0 else 2
+
+        all_runs, common_start_dt, ov_min_h, ov_max_h = base_mod.compute_merge_overlap(
+            run_id, merge_run_ids, self.get_run_max_hour
+        )
+        if ov_max_h < ov_min_h:
+            raise ValueError("Die gewählten AICON-Läufe haben keinen gemeinsamen Überlappungszeitraum.")
+        eff_hour = max(ov_min_h, min(ov_max_h, int(hour)))
+
+        grid = self.ensure_grid_cache()
+        rd = int(np.clip(round((EU_LAT_MAX - lat) / AICON_RES), 0, AICON_NY - 1))
+        cd = int(np.clip(round((lon - EU_LON_MIN) / AICON_RES), 0, AICON_NX - 1))
+        snap_lat = float(AICON_LATS[rd])
+        snap_lon = float(AICON_LONS[cd])
+        hsurf_val = grid["hsurf_grid"][rd, cd]
+        fr_land_val = grid["fr_land_grid"][rd, cd]
+
+        nearest_city = None
+        min_d2 = 1e9
+        cos_lat = math.cos(math.radians(snap_lat))
+        for city in eu_mod.EUROPE_CITIES:
+            dlat = city["lat"] - snap_lat
+            dlon = (city["lon"] - snap_lon) * cos_lat
+            d2 = dlat * dlat + dlon * dlon
+            if d2 < min_d2:
+                min_d2 = d2
+                nearest_city = (city["name"], math.sqrt(d2) * 111.32)
+
+        def _fmt(v: Any, digits: int = nd) -> Optional[float]:
+            if v is None:
+                return None
+            fv = float(v)
+            return round(fv, digits) if math.isfinite(fv) else None
+
+        need_align = param in ("tot_prec", "snow_prec") and len(all_runs) > 1
+        newest_rid = max(all_runs, key=lambda x: base_mod.parse_run_dt(x))
+        align_hs = [
+            int(round((common_start_dt - base_mod.parse_run_dt(rid)).total_seconds() / 3600.0)) if need_align else 0
+            for rid in all_runs
+        ]
+        aligned_from = newest_rid if any(a > 0 for a in align_hs) else None
+
+        det_bases: List[Optional[float]] = []
+        for rid, ah in zip(all_runs, align_hs):
+            db: Optional[float] = None
+            rmax = self.get_run_max_hour(rid)
+            if 0 < ah <= rmax and ah % AICON_STEP_H == 0 and self.is_det_cached(rid, param, ah):
+                db = float(self.get_det_grid(rid, param, ah)[rd, cd])
+            det_bases.append(db)
+
+        def _det_at(idx_r: int, rh: int) -> Optional[float]:
+            rid = all_runs[idx_r]
+            ah = align_hs[idx_r]
+            rmax = self.get_run_max_hour(rid)
+            if rh < 0 or rh > rmax or rh % AICON_STEP_H != 0:
+                return None
+            if not self.is_det_cached(rid, param, rh):
+                return None
+            if ah > 0:
+                if rh == ah:
+                    return 0.0
+                db = det_bases[idx_r]
+                if db is None or not math.isfinite(db):
+                    return None
+                raw_v = float(self.get_det_grid(rid, param, rh)[rd, cd])
+                return _fmt(max(0.0, raw_v - db)) if math.isfinite(raw_v) else None
+            return _fmt(self.get_det_grid(rid, param, rh)[rd, cd])
+
+        det_values: List[Dict[str, Any]] = []
+        det_finite: List[float] = []
+        for idx_r, rid in enumerate(all_runs):
+            rh, _dh = base_mod.compute_ref_hour(run_id, rid, eff_hour, self.get_run_max_hour(rid))
+            dv = _det_at(idx_r, rh) if rh is not None else None
+            det_values.append({"run_id": rid, "label": base_mod.format_run_short(rid), "value": dv})
+            if dv is not None:
+                det_finite.append(dv)
+
+        det_val = _fmt(sum(det_finite) / len(det_finite)) if det_finite else None
+
+        run_dt = base_mod.parse_run_dt(run_id)
+        max_h = self.get_run_max_hour(run_id)
+        raw_ts = base_mod.utc00_hours_for_run(run_id, max_h) if param in base_mod.PARAMS_24H else list(range(0, max_h + 1, AICON_STEP_H))
+        ts_hours = [h for h in raw_ts if ov_min_h <= h <= ov_max_h]
+        timeseries: List[Dict[str, Any]] = []
+        for h in ts_hours:
+            vdt = run_dt + dt.timedelta(hours=h)
+            det_runs_h: List[Optional[float]] = []
+            det_fin_h: List[float] = []
+            for idx_r, rid in enumerate(all_runs):
+                rh, _dh = base_mod.compute_ref_hour(run_id, rid, h, self.get_run_max_hour(rid))
+                dv = _det_at(idx_r, rh) if rh is not None else None
+                det_runs_h.append(dv)
+                if dv is not None:
+                    det_fin_h.append(dv)
+            d_pt = _fmt(sum(det_fin_h) / len(det_fin_h)) if det_fin_h else None
+            timeseries.append(
+                {
+                    "hour": h,
+                    "time_local": base_mod.format_local_dt(vdt, short=False),
+                    "time_short": base_mod.format_local_dt(vdt, short=True),
+                    "det": d_pt,
+                    "det_runs": det_runs_h,
+                    "eps_mean": None,
+                    "eps_p10": None,
+                    "eps_p50": None,
+                    "eps_p90": None,
+                }
+            )
+
+        return {
+            "run_id": run_id,
+            "param": param,
+            "unit": cfg["unit"],
+            "label": cfg["label"],
+            "decimals": decs,
+            "eps_supported": False,
+            "hour": eff_hour,
+            "threshold": cfg["default_threshold"],
+            "op": cfg["default_op"],
+            "lat": round(snap_lat, 4),
+            "lon": round(snap_lon, 4),
+            "hsurf_m": _fmt(hsurf_val, digits=0 if decs == 0 else 2),
+            "is_land": bool(fr_land_val >= 0.5),
+            "nearest_city": nearest_city[0] if nearest_city else None,
+            "nearest_km": round(nearest_city[1], 1) if nearest_city else None,
+            "det": det_val,
+            "eps_available": False,
+            "eps_members": [],
+            "eps_stats": {
+                "mean": None, "p50": None, "p10": None, "p90": None,
+                "min": None, "max": None, "spread": None, "prob": None,
+            },
+            "height_analysis": None,
+            "timeseries": timeseries,
+            "merged_info": {
+                "runs": [{"run_id": rid, "label": base_mod.format_run_short(rid)} for rid in all_runs],
+                "det_count": len(all_runs),
+                "eps_member_count": 0,
+                "eps_runs_used": 0,
+                "overlap_min_h": ov_min_h,
+                "overlap_max_h": ov_max_h,
+                "aligned_from": aligned_from,
+                "det_values": det_values,
+                "eps_member_runs": [],
+            },
         }
 
     # ---------------- Non-blocking Hintergrund-Preloader ----------------

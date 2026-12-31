@@ -25,10 +25,14 @@
       .compare-toggle-btn.mean-active {
         background: #0f766e; color: #fff; border-color: #0f766e;
       }
+      .compare-toggle-btn.merge-active {
+        background: #7c3aed; color: #fff; border-color: #7c3aed;
+      }
       html.dark-mode .compare-toggle-btn { background: #162235; border-color: #2c405c; color: #dbe7f5; }
       html.dark-mode .compare-toggle-btn:hover { background: #1e2f47; border-color: #3b82f6; }
       html.dark-mode .compare-toggle-btn.active { background: #2563eb; border-color: #3b82f6; color: #fff; }
       html.dark-mode .compare-toggle-btn.mean-active { background: #0d9488; border-color: #14b8a6; color: #fff; }
+      html.dark-mode .compare-toggle-btn.merge-active { background: #7c3aed; border-color: #a78bfa; color: #fff; }
 
       .compare-bar {
         display: none; flex-wrap: wrap; align-items: center; gap: 8px 10px;
@@ -38,13 +42,30 @@
       }
       .compare-bar.show { display: flex; }
       .compare-bar.mean-mode { background: #ecfdf5; border-color: #99f6e4; }
+      .compare-bar.merge-mode { background: #f5f3ff; border-color: #c4b5fd; }
       html.dark-mode .compare-bar { background: #111f33; border-color: #25436e; color: #e2e8f0; }
       html.dark-mode .compare-bar.mean-mode { background: #0c2626; border-color: #115e59; }
+      html.dark-mode .compare-bar.merge-mode { background: #1e1638; border-color: #5b21b6; }
 
       .compare-bar-title { font-weight: 700; color: #1d4ed8; white-space: nowrap; }
       .compare-bar.mean-mode .compare-bar-title { color: #0f766e; }
+      .compare-bar.merge-mode .compare-bar-title { color: #6d28d9; }
       html.dark-mode .compare-bar-title { color: #93c5fd; }
       html.dark-mode .compare-bar.mean-mode .compare-bar-title { color: #5eead4; }
+      html.dark-mode .compare-bar.merge-mode .compare-bar-title { color: #c4b5fd; }
+
+      .compare-overlap-badge {
+        display: inline-flex; align-items: center; gap: 4px;
+        padding: 2px 8px; border-radius: 999px;
+        font-size: 0.72rem; font-weight: 600;
+        background: rgba(124, 58, 237, 0.12); color: #5b21b6;
+        border: 1px solid rgba(124, 58, 237, 0.25);
+        white-space: nowrap;
+      }
+      html.dark-mode .compare-overlap-badge {
+        background: rgba(139, 92, 246, 0.22); color: #ddd6fe;
+        border-color: rgba(167, 139, 250, 0.35);
+      }
 
       .compare-run-list { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
       .compare-run-chip {
@@ -84,10 +105,12 @@
       .compare-seg button:last-child { border-right: none; }
       .compare-seg button.active { background: var(--accent); color: #fff; }
       .compare-seg button[data-cmap="mean"].active { background: #0f766e; color: #fff; }
+      .compare-seg button[data-cmap="merge"].active { background: #7c3aed; color: #fff; }
       html.dark-mode .compare-seg { background: #0f172a; border-color: #2c405c; }
       html.dark-mode .compare-seg button { color: #cbd5e1; border-right-color: #2c405c; }
       html.dark-mode .compare-seg button.active { background: #2563eb; color: #fff; }
       html.dark-mode .compare-seg button[data-cmap="mean"].active { background: #0d9488; color: #fff; }
+      html.dark-mode .compare-seg button[data-cmap="merge"].active { background: #7c3aed; color: #fff; }
 
       .compare-legend-strip {
         display: flex; flex-wrap: wrap; gap: 6px 12px; font-size: 0.73rem;
@@ -213,8 +236,9 @@
       .mdiff-grid.cols-1 { grid-template-columns: minmax(320px, 920px); justify-content: center; }
       .mdiff-grid.cols-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
       .mdiff-grid.cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+      .mdiff-grid.cols-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
       @media (max-width: 1020px) {
-        .mdiff-grid.cols-2, .mdiff-grid.cols-3 { grid-template-columns: 1fr; }
+        .mdiff-grid.cols-2, .mdiff-grid.cols-3, .mdiff-grid.cols-4 { grid-template-columns: 1fr; }
       }
       .mdiff-panel {
         border: 1px solid var(--border, #d8e1eb); border-radius: 10px;
@@ -263,7 +287,10 @@
       }
       .mdiff-leg-bar {
         height: 14px; border-radius: 6px; border: 1px solid var(--border, #d8e1eb); margin: 5px 0 3px 0;
+        display: flex; overflow: hidden;
       }
+      .mdiff-leg-bin { flex: 1 1 0; height: 100%; }
+      .mdiff-leg-bin.neutral { opacity: 0.45; }
       .mdiff-leg-ticks {
         display: flex; justify-content: space-between; font-size: 0.74rem;
         color: var(--muted, #5c6c7d); font-variant-numeric: tabular-nums;
@@ -797,6 +824,37 @@
     }, delayMs);
   }
 
+  function _getMdiffPanels(cfg) {
+    const viewType = cfg?.viewType === "normal" ? "normal" : "diff";
+    const refRuns = (cfg?.refRuns || []).slice(0, 3);
+    if (viewType === "normal") {
+      const basePanel = {
+        run_id: cfg.baseRunId || "",
+        label: cfg.baseRunLabel || cfg.baseRunId || "Aktuell",
+        isBase: true,
+        deltaH: 0,
+        maxHour: Number.isFinite(Number(cfg.baseMaxHour)) ? Number(cfg.baseMaxHour) : 999,
+      };
+      const others = refRuns.map(r => ({
+        run_id: r.run_id,
+        label: r.label,
+        isBase: false,
+        deltaH: Number.isFinite(Number(r.deltaH)) ? Number(r.deltaH) : 0,
+        deltaText: r.deltaText || "",
+        maxHour: Number.isFinite(Number(r.maxHour)) ? Number(r.maxHour) : 999,
+      }));
+      return { viewType, panels: [basePanel, ...others] };
+    }
+    return { viewType, panels: refRuns };
+  }
+
+  function _isPanelHourValid(cfg, p, targetHour) {
+    if (targetHour < 0 || targetHour > p.maxHour) return false;
+    if (cfg.noZeroHour && targetHour <= 0) return false;
+    if (cfg.stepMod > 1 && targetHour % cfg.stepMod !== 0) return false;
+    return true;
+  }
+
   async function _refreshMdiffHighRes() {
     if (!_mdiffOpen || !_mdiffCfg || !_mdiffCfg.bounds || _mdiffZoom.zoom <= 1.15) {
       _hideMdiffZoomedLayers();
@@ -807,15 +865,16 @@
     const signal = _mdiffZoomAbort.signal;
     const reqId = ++_mdiffZoomReqId;
     const cfg = _mdiffCfg;
-    const refRuns = (cfg.refRuns || []).slice(0, 3);
+    const { viewType, panels } = _getMdiffPanels(cfg);
     const vb = _getMdiffVisibleBounds();
-    const outW = refRuns.length === 1 ? 1200 : (refRuns.length === 2 ? 840 : 680);
+    const outW = panels.length === 1 ? 1200 : (panels.length === 2 ? 840 : 680);
     const showRelief = cfg.showRelief !== false;
     const showContours = Boolean(cfg.showContours);
     const newUrls = [];
+    const baseLP = viewType === "normal" ? (cfg.normalLayerParams || cfg.baseLayerParams) : (cfg.diffLayerParams || cfg.baseLayerParams);
+    const baseCP = viewType === "normal" ? (cfg.normalContourParams || cfg.baseContourParams) : (cfg.diffContourParams || cfg.baseContourParams);
 
     try {
-      // Relief einmal gemeinsam für alle Panels im gleichen Zoom-Ausschnitt laden
       let sharedReliefUrl = "";
       if (showRelief && cfg.apiPrefix) {
         const rqs = new URLSearchParams({
@@ -835,15 +894,25 @@
         }
       }
 
-      await Promise.all(refRuns.map(async (r, idx) => {
+      await Promise.all(panels.map(async (p, idx) => {
         if (!_mdiffPanelsLoaded[idx]) return;
         const zWrap = _mdiffEl.querySelector(`#mdiffZoomWrap_${idx}`);
         const zRel = _mdiffEl.querySelector(`#mdiffZRel_${idx}`);
         const zOv = _mdiffEl.querySelector(`#mdiffZOv_${idx}`);
         const zCt = _mdiffEl.querySelector(`#mdiffZCt_${idx}`);
         if (!zWrap || !zOv) return;
-        const lqs = new URLSearchParams(cfg.baseLayerParams);
-        lqs.set("ref_run", r.run_id);
+        const lqs = new URLSearchParams(baseLP);
+        lqs.delete("ref_run");
+        lqs.delete("mean_runs");
+        lqs.delete("merge_runs");
+        if (viewType === "normal") {
+          const th = Number(cfg.hour) + Number(p.deltaH || 0);
+          if (!_isPanelHourValid(cfg, p, th)) return;
+          lqs.set("run", p.run_id);
+          lqs.set("hour", String(th));
+        } else {
+          lqs.set("ref_run", p.run_id);
+        }
         lqs.set("lat_min", vb.lat_min.toFixed(5));
         lqs.set("lat_max", vb.lat_max.toFixed(5));
         lqs.set("lon_min", vb.lon_min.toFixed(5));
@@ -852,8 +921,17 @@
 
         const promises = [fetch(`${cfg.apiPrefix}/layer.png?${lqs.toString()}`, { cache: "no-store", signal })];
         if (showContours) {
-          const cqs = new URLSearchParams(cfg.baseContourParams);
-          cqs.set("ref_run", r.run_id);
+          const cqs = new URLSearchParams(baseCP);
+          cqs.delete("ref_run");
+          cqs.delete("mean_runs");
+          cqs.delete("merge_runs");
+          if (viewType === "normal") {
+            const th = Number(cfg.hour) + Number(p.deltaH || 0);
+            cqs.set("run", p.run_id);
+            cqs.set("hour", String(th));
+          } else {
+            cqs.set("ref_run", p.run_id);
+          }
           cqs.set("lat_min", vb.lat_min.toFixed(5));
           cqs.set("lat_max", vb.lat_max.toFixed(5));
           cqs.set("lon_min", vb.lon_min.toFixed(5));
@@ -909,6 +987,10 @@
             <div id="mdiffSub" class="mdiff-sub"></div>
           </div>
           <div class="mdiff-tools">
+            <span class="compare-seg" id="mdiffModeSeg" role="group" aria-label="Ansicht">
+              <button type="button" data-mdiff-mode="diff" class="active" title="Differenzkarten (Aktuell − Vergleichslauf)">Δ Diff</button>
+              <button type="button" data-mdiff-mode="normal" title="Normale Karten nebeneinander ohne Differenz">Normal</button>
+            </span>
             <div class="mdiff-zoom-group" aria-label="Synchroner Karten-Zoom">
               <button type="button" id="mdiffZoomOut" title="Synchron herauszoomen" disabled>−</button>
               <span id="mdiffZoomVal" class="mdiff-zoom-val">1,0×</span>
@@ -945,6 +1027,15 @@
     _mdiffEl.querySelector("#mdiffZoomReset").addEventListener("click", () => {
       _mdiffZoom = { zoom: 1, fx0: 0, fy0: 0 };
       _applyMdiffSyncZoom(true, true);
+    });
+    _mdiffEl.querySelectorAll("#mdiffModeSeg button").forEach(btn => {
+      btn.addEventListener("click", () => {
+        if (!_mdiffCfg) return;
+        const nextType = btn.dataset.mdiffMode === "normal" ? "normal" : "diff";
+        if ((_mdiffCfg.viewType === "normal" ? "normal" : "diff") === nextType) return;
+        _mdiffCfg = { ..._mdiffCfg, viewType: nextType };
+        renderMultiDiffModal(_mdiffCfg);
+      });
     });
 
     window.addEventListener("pointermove", ev => {
@@ -1002,10 +1093,37 @@
   }
 
   function renderMdiffLegend(leg) {
-    if (!_mdiffEl || !leg || !Array.isArray(leg.stops) || leg.stops.length < 2) return;
+    if (!_mdiffEl || !leg) return;
+    const barEl = _mdiffEl.querySelector("#mdiffLegBar");
+    const ticksEl = _mdiffEl.querySelector("#mdiffLegTicks");
     const foot = _mdiffEl.querySelector("#mdiffFoot");
+    const isDiff = Boolean(leg.diff);
+
+    if (leg.discrete && Array.isArray(leg.bins) && leg.bins.length > 0) {
+      foot.style.display = "block";
+      _mdiffEl.querySelector("#mdiffLegTitle").textContent = leg.title || "Legende";
+      barEl.style.background = "transparent";
+      const unit = leg.unit || "";
+      barEl.innerHTML = leg.bins.map(b => {
+        const loStr = String(b.lo).replace(".", ",");
+        const tip = b.hi !== null && b.hi !== undefined ? `${loStr} – ${String(b.hi).replace(".", ",")} ${unit}` : `≥ ${loStr} ${unit}`;
+        return `<span class="mdiff-leg-bin${b.neutral ? " neutral" : ""}" style="background:${b.color}" title="${escHtml(tip)}"></span>`;
+      }).join("");
+      const rawTicks = Array.isArray(leg.tickPositions) && leg.tickPositions.length
+        ? leg.tickPositions.map(tp => tp.label)
+        : (Array.isArray(leg.ticks) ? leg.ticks : []);
+      const stride = rawTicks.length > 14 ? 2 : 1;
+      ticksEl.innerHTML = rawTicks
+        .filter((_t, i) => i === 0 || i === rawTicks.length - 1 || i % stride === 0)
+        .map(t => `<span>${escHtml(String(t).replace(".", ","))}</span>`)
+        .join("");
+      return;
+    }
+
+    if (!Array.isArray(leg.stops) || leg.stops.length < 2) return;
     foot.style.display = "block";
-    _mdiffEl.querySelector("#mdiffLegTitle").textContent = leg.title || "Lauf-Differenz";
+    _mdiffEl.querySelector("#mdiffLegTitle").textContent = leg.title || (isDiff ? "Lauf-Differenz" : "Legende");
+    barEl.innerHTML = "";
     const sMin = Number(leg.stops[0][0]);
     const sMax = Number(leg.stops[leg.stops.length - 1][0]);
     const span = Math.max(sMax - sMin, 1e-6);
@@ -1014,11 +1132,11 @@
       const a = Math.max(0.25, Number(s[4]) / 255);
       return `rgba(${s[1]},${s[2]},${s[3]},${a.toFixed(2)}) ${pct.toFixed(1)}%`;
     }).join(", ");
-    _mdiffEl.querySelector("#mdiffLegBar").style.background = `linear-gradient(90deg, ${grad})`;
-    const ticks = Array.isArray(leg.ticks) ? leg.ticks : [leg.vmin, 0, leg.vmax];
-    _mdiffEl.querySelector("#mdiffLegTicks").innerHTML = ticks.map(t => {
+    barEl.style.background = `linear-gradient(90deg, ${grad})`;
+    const ticks = Array.isArray(leg.ticks) ? leg.ticks : [leg.vmin ?? sMin, leg.vmax ?? sMax];
+    ticksEl.innerHTML = ticks.map(t => {
       const n = Number(t);
-      const txt = (n > 0 ? "+" : "") + String(t).replace(".", ",") + (leg.unit ? ` ${leg.unit}` : "");
+      const txt = (isDiff && n > 0 ? "+" : "") + String(t).replace(".", ",") + (leg.unit ? ` ${leg.unit}` : "");
       return `<span>${escHtml(txt)}</span>`;
     }).join("");
   }
@@ -1078,11 +1196,14 @@
     _revokeUrls(_mdiffUrls);
     _revokeUrls(_mdiffZoomUrls);
 
-    const refRuns = (cfg.refRuns || []).slice(0, 3);
-    if (!refRuns.length) {
+    const { viewType, panels } = _getMdiffPanels(cfg);
+    if (!panels.length) {
       closeMultiDiffModal();
       return;
     }
+    el.querySelectorAll("#mdiffModeSeg button").forEach(b => {
+      b.classList.toggle("active", b.dataset.mdiffMode === viewType);
+    });
 
     // Bei erstmaligem Öffnen ggf. aktuellen Zoom der Hauptkarte übernehmen; beim Zeitsteppen Zoom beibehalten!
     if (!wasOpen) {
@@ -1098,13 +1219,19 @@
       _clampMdiffZoom();
     }
 
-    _mdiffPanelsLoaded = refRuns.map(() => false);
+    _mdiffPanelsLoaded = panels.map(() => false);
 
-    el.querySelector("#mdiffTitle").textContent = `Lauf-Differenzkarten (${cfg.modelLabel}) – ${cfg.paramLabel}`;
-    el.querySelector("#mdiffSub").textContent = `${cfg.modeLabel} · Basis: ${cfg.baseRunLabel} minus ${refRuns.map(r => r.label).join(" / ")}`;
+    const isNormal = viewType === "normal";
+    el.querySelector("#mdiffTitle").textContent = isNormal
+      ? `Multi-Ansicht Normal (${cfg.modelLabel}) – ${cfg.paramLabel}`
+      : `Lauf-Differenzkarten (${cfg.modelLabel}) – ${cfg.paramLabel}`;
+    el.querySelector("#mdiffSub").textContent = isNormal
+      ? `${cfg.modeLabel} · Nebeneinander ohne Differenz: ${panels.map(p => p.label).join(" · ")}`
+      : `${cfg.modeLabel} · Basis: ${cfg.baseRunLabel} minus ${panels.map(r => r.label).join(" / ")}`;
     el.querySelector("#mdiffTimeBadge").textContent = cfg.timeText || `+${cfg.hour}h`;
     const grid = el.querySelector("#mdiffGrid");
-    grid.className = `mdiff-grid cols-${Math.min(3, refRuns.length)}`;
+    const colCls = panels.length === 1 ? "cols-1" : (panels.length === 3 ? "cols-3" : (panels.length >= 4 ? "cols-4" : "cols-2"));
+    grid.className = `mdiff-grid ${colCls}`;
     el.querySelector("#mdiffFoot").style.display = "none";
 
     const ar = Number(cfg.aspectRatio || 1);
@@ -1115,13 +1242,24 @@
     const opVal = String(cfg.opacity ?? 0.85);
     const showRelief = cfg.showRelief !== false;
     const showContours = Boolean(cfg.showContours);
-    const outW = refRuns.length === 1 ? 1150 : (refRuns.length === 2 ? 780 : 620);
+    const outW = panels.length === 1 ? 1150 : (panels.length === 2 ? 780 : 620);
+    const baseLP = isNormal ? (cfg.normalLayerParams || cfg.baseLayerParams) : (cfg.diffLayerParams || cfg.baseLayerParams);
+    const baseCP = isNormal ? (cfg.normalContourParams || cfg.baseContourParams) : (cfg.diffContourParams || cfg.baseContourParams);
 
-    grid.innerHTML = refRuns.map((r, idx) => `
+    grid.innerHTML = panels.map((p, idx) => {
+      const swatchColor = isNormal ? RUN_COLORS[idx % RUN_COLORS.length] : RUN_COLORS[(idx + 1) % RUN_COLORS.length];
+      const th = isNormal ? (Number(cfg.hour) + Number(p.deltaH || 0)) : Number(cfg.hour);
+      const headTitle = isNormal
+        ? `${escHtml(p.label)}${p.isBase ? " (Akt.)" : ""}`
+        : `${escHtml(cfg.baseRunLabel)} − ${escHtml(p.label)}`;
+      const headMeta = isNormal
+        ? (p.isBase ? `+${th}h` : (p.deltaH > 0 ? `+${th}h (-${p.deltaH}h Lauf)` : `+${th}h`))
+        : `Δ ${escHtml(p.deltaText || "")}`;
+      return `
       <div class="mdiff-panel" data-mdiff-idx="${idx}">
         <div class="mdiff-panel-head">
-          <span><span class="compare-run-swatch" style="background:${RUN_COLORS[(idx + 1) % RUN_COLORS.length]};margin-right:6px;"></span>${escHtml(cfg.baseRunLabel)} − ${escHtml(r.label)}</span>
-          <span style="color:var(--muted);font-weight:500;font-size:0.75rem;">Δ ${escHtml(r.deltaText || "")}</span>
+          <span><span class="compare-run-swatch" style="background:${swatchColor};margin-right:6px;"></span>${headTitle}</span>
+          <span style="color:var(--muted);font-weight:500;font-size:0.75rem;">${headMeta}</span>
         </div>
         <div class="mdiff-stage" style="aspect-ratio:${ar};" data-stage-idx="${idx}">
           <div class="mdiff-raster-wrap">
@@ -1136,10 +1274,10 @@
           </div>
           ${vectorsHtml ? `<svg class="mdiff-vectors" viewBox="${escHtml(cfg.viewBox || "0 0 1000 1000")}" preserveAspectRatio="none">${vectorsHtml}</svg>` : ""}
           <div class="mdiff-zoom-hint">Mausrad / Doppelklick: synchron zoomen</div>
-          <div class="mdiff-msg" id="mdiffMsg_${idx}">⏳ Berechne Differenz…</div>
+          <div class="mdiff-msg" id="mdiffMsg_${idx}">${isNormal ? "⏳ Lade Karte…" : "⏳ Berechne Differenz…"}</div>
         </div>
-      </div>
-    `).join("");
+      </div>`;
+    }).join("");
 
     grid.querySelectorAll(".mdiff-stage").forEach(_bindMdiffStageEvents);
 
@@ -1149,13 +1287,26 @@
     requestAnimationFrame(() => _applyMdiffSyncZoom(false, false));
 
     let legendRendered = false;
-    await Promise.all(refRuns.map(async (r, idx) => {
+    await Promise.all(panels.map(async (p, idx) => {
       const ovImg = el.querySelector(`#mdiffOv_${idx}`);
       const ctImg = el.querySelector(`#mdiffCt_${idx}`);
       const msgEl = el.querySelector(`#mdiffMsg_${idx}`);
       try {
-        const lqs = new URLSearchParams(cfg.baseLayerParams);
-        lqs.set("ref_run", r.run_id);
+        const lqs = new URLSearchParams(baseLP);
+        lqs.delete("ref_run");
+        lqs.delete("mean_runs");
+        lqs.delete("merge_runs");
+        if (isNormal) {
+          const th = Number(cfg.hour) + Number(p.deltaH || 0);
+          if (!_isPanelHourValid(cfg, p, th)) {
+            if (msgEl) msgEl.textContent = "Zielzeitpunkt liegt außerhalb des Lauf-Horizonts";
+            return;
+          }
+          lqs.set("run", p.run_id);
+          lqs.set("hour", String(th));
+        } else {
+          lqs.set("ref_run", p.run_id);
+        }
         lqs.set("w", String(outW));
         const resp = await fetch(`${cfg.apiPrefix}/layer.png?${lqs.toString()}`, { cache: "no-store", signal });
         if (signal.aborted) return;
@@ -1179,8 +1330,17 @@
         _mdiffPanelsLoaded[idx] = true;
 
         if (showContours) {
-          const cqs = new URLSearchParams(cfg.baseContourParams);
-          cqs.set("ref_run", r.run_id);
+          const cqs = new URLSearchParams(baseCP);
+          cqs.delete("ref_run");
+          cqs.delete("mean_runs");
+          cqs.delete("merge_runs");
+          if (isNormal) {
+            const th = Number(cfg.hour) + Number(p.deltaH || 0);
+            cqs.set("run", p.run_id);
+            cqs.set("hour", String(th));
+          } else {
+            cqs.set("ref_run", p.run_id);
+          }
           cqs.set("w", String(outW));
           const cResp = await fetch(`${cfg.apiPrefix}/contours.png?${cqs.toString()}`, { cache: "no-store", signal });
           if (!signal.aborted && cResp.ok) {

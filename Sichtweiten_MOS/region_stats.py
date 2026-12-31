@@ -522,6 +522,7 @@ def compute_region_stats(
     gust_fast: bool = False,
     ref_run: str = "",
     mean_runs: Sequence[str] = (),
+    merge_runs: Sequence[str] = (),
     custom_bbox: Optional[Tuple[float, float, float, float]] = None,
     aicon_eng: Optional[Any] = None,
 ) -> Dict[str, Any]:
@@ -584,16 +585,68 @@ def compute_region_stats(
             region_id, eps_key, eps_lats, eps_lons, custom_bbox=custom_bbox
         )
 
+    clean_merge_runs = [str(r).strip() for r in merge_runs if str(r or "").strip() and str(r).strip() != run_id][:3]
     clean_mean_runs = [str(r).strip() for r in mean_runs if str(r or "").strip() and str(r).strip() != run_id][:3]
     clean_ref_run = str(ref_run or "").strip()
     if clean_ref_run == run_id:
         clean_ref_run = ""
 
-    # Aktiven Karten-Layer berechnen (inkl. Lauf-Mittel oder Lauf-Diff!)
+    # Aktiven Karten-Layer berechnen (inkl. Kombi-Lauf, Lauf-Mittel oder Lauf-Diff!)
     active_kind = "normal"
     active_legend: Dict[str, Any] = {}
     per_run_area: List[Dict[str, Any]] = []
-    if clean_mean_runs:
+    merged_info: Optional[Dict[str, Any]] = None
+    if clean_merge_runs:
+        active_kind = "merge"
+        if model_norm == "aicon":
+            active_field, active_legend, _c, _b = engine.compute_merged_layer(
+                run_id=run_id, merge_run_ids=clean_merge_runs, param=param, hour=hour
+            )
+        elif model_norm in ("icon-d2", "icon-eu"):
+            active_field, active_legend, _c, _b = engine.compute_merged_layer(
+                run_id=run_id, merge_run_ids=clean_merge_runs, param=param, hour=hour,
+                mode=eff_mode, threshold=thr, op=op_norm, gust_fast=gust_fast,
+            )
+        else:
+            active_field, active_legend, _c, _b = engine.compute_merged_layer(
+                run_id=run_id, merge_run_ids=clean_merge_runs, param=param, hour=hour,
+                mode=eff_mode, threshold=thr, op=op_norm,
+            )
+        merged_info = {
+            "det_count": int(active_legend.get("det_count", 1 + len(clean_merge_runs))),
+            "eps_member_count": int(active_legend.get("eps_member_count", 0)),
+            "overlap_min_h": int(active_legend.get("overlap_min_h", 0)),
+            "overlap_max_h": int(active_legend.get("overlap_max_h", max_h)),
+        }
+        used_runs = active_legend.get("used_runs") or [run_id]
+        aligned_from = active_legend.get("aligned_from")
+        common_start_dt = d2_mod.parse_run_dt(aligned_from) if aligned_from else None
+        use_mask, use_w = (det_mask, det_w) if eff_mode == "det" else (eps_mask, eps_w)
+        for rid in used_runs:
+            rmax_r = engine.get_run_max_hour(rid) if model_norm == "aicon" else max_h
+            rh, dh = d2_mod.compute_ref_hour(run_id, rid, hour, rmax_r)
+            if rh is None:
+                continue
+            align_h = 0
+            if common_start_dt is not None:
+                cand = int(round((common_start_dt - d2_mod.parse_run_dt(rid)).total_seconds() / 3600.0))
+                if 0 < cand <= rh:
+                    align_h = cand
+            if model_norm == "aicon":
+                rf = engine._get_aligned_field(rid, param, rh, align_start_h=align_h)
+            elif model_norm in ("icon-d2", "icon-eu"):
+                rf = engine._get_aligned_field(rid, param, rh, eff_mode, thr, op_norm, gust_fast=gust_fast, align_start_h=align_h)
+            else:
+                rf = engine._get_aligned_field(rid, param, rh, eff_mode, thr, op_norm, align_start_h=align_h)
+            r_mean = _weighted_scalar_mean(rf, use_mask, use_w, digits=digits)
+            per_run_area.append({
+                "run_id": rid,
+                "label": d2_mod.format_run_short(rid),
+                "lead_h": rh,
+                "delta_h": dh,
+                "mean": r_mean,
+            })
+    elif clean_mean_runs:
         active_kind = "mean"
         if model_norm == "aicon":
             active_field, active_legend, _c, _b = engine.compute_mean_layer(
@@ -714,23 +767,50 @@ def compute_region_stats(
     # EPS-Gebietsmittel-Verteilung über alle Member (wenn aktiv oder bereits gecacht)
     eps_area: Dict[str, Any] = {"available": False, "members_count": 0}
     if eps_supported and (eps_step <= 1 or hour % eps_step == 0):
-        eps_ready = (active_kind == "normal" and active_is_eps) or _is_eps_cached(run_id, param, hour)
-        if eps_ready:
-            eps_stack = _get_eps(run_id, param, hour)
-            eps_area = _eps_member_area_means(eps_stack, eps_mask, eps_w, digits=digits, threshold=thr, op=op_norm)
-            # Räumliche Spanne des EPS-Mittel-Feldes zusätzlich berechnen
-            if active_kind == "normal" and eff_mode == "eps_mean":
-                eps_area["spatial_min"] = active_stats["min"]
-                eps_area["spatial_max"] = active_stats["max"]
-            else:
-                s_mean, _p10, _p50, _p90 = (
-                    engine._get_eps_summary(run_id, param, hour, gust_fast=gust_fast)
-                    if model_norm in ("icon-d2", "icon-eu")
-                    else engine._get_eps_summary(run_id, param, hour)
+        if active_kind == "merge" and model_norm != "aicon":
+            try:
+                all_m_runs = [run_id] + clean_merge_runs
+                all_cached = all(
+                    (rh := d2_mod.compute_ref_hour(run_id, rid, hour, max_h)[0]) is not None and _is_eps_cached(rid, param, rh)
+                    for rid in all_m_runs
                 )
-                sp_st = _weighted_spatial_stats(s_mean.astype(np.float32), eps_mask, eps_w, digits=digits)
-                eps_area["spatial_min"] = sp_st["min"]
-                eps_area["spatial_max"] = sp_st["max"]
+                if active_is_eps or all_cached:
+                    pooled_stack, m_meta = (
+                        engine.get_merged_eps_stack(run_id, clean_merge_runs, param, hour, gust_fast=gust_fast)
+                        if model_norm in ("icon-d2", "icon-eu")
+                        else engine.get_merged_eps_stack(run_id, clean_merge_runs, param, hour)
+                    )
+                    eps_area = _eps_member_area_means(pooled_stack, eps_mask, eps_w, digits=digits, threshold=thr, op=op_norm)
+                    if merged_info is not None:
+                        merged_info["eps_member_count"] = int(m_meta.get("eps_member_count", pooled_stack.shape[0]))
+                    if eff_mode == "eps_mean":
+                        eps_area["spatial_min"] = active_stats["min"]
+                        eps_area["spatial_max"] = active_stats["max"]
+                    else:
+                        s_mean = np.nanmean(pooled_stack, axis=0)
+                        sp_st = _weighted_spatial_stats(s_mean.astype(np.float32), eps_mask, eps_w, digits=digits)
+                        eps_area["spatial_min"] = sp_st["min"]
+                        eps_area["spatial_max"] = sp_st["max"]
+            except Exception:
+                pass
+        else:
+            eps_ready = (active_kind == "normal" and active_is_eps) or _is_eps_cached(run_id, param, hour)
+            if eps_ready:
+                eps_stack = _get_eps(run_id, param, hour)
+                eps_area = _eps_member_area_means(eps_stack, eps_mask, eps_w, digits=digits, threshold=thr, op=op_norm)
+                # Räumliche Spanne des EPS-Mittel-Feldes zusätzlich berechnen
+                if active_kind == "normal" and eff_mode == "eps_mean":
+                    eps_area["spatial_min"] = active_stats["min"]
+                    eps_area["spatial_max"] = active_stats["max"]
+                else:
+                    s_mean, _p10, _p50, _p90 = (
+                        engine._get_eps_summary(run_id, param, hour, gust_fast=gust_fast)
+                        if model_norm in ("icon-d2", "icon-eu")
+                        else engine._get_eps_summary(run_id, param, hour)
+                    )
+                    sp_st = _weighted_spatial_stats(s_mean.astype(np.float32), eps_mask, eps_w, digits=digits)
+                    eps_area["spatial_min"] = sp_st["min"]
+                    eps_area["spatial_max"] = sp_st["max"]
 
     # Zeitverlauf des Gebietsmittels über alle gecachten Zeitschritte (sehr schnell!)
     run_dt = d2_mod.parse_run_dt(run_id)
@@ -833,6 +913,7 @@ def compute_region_stats(
         "used_runs": active_legend.get("used_runs") or ([run_id] if active_kind == "normal" else []),
         "skipped_runs": active_legend.get("skipped_runs") or [],
         "aligned_from": active_legend.get("aligned_from"),
+        "merged_info": merged_info,
         "ref_run": clean_ref_run or None,
         "timeseries": timeseries,
     }

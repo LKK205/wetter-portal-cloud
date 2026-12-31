@@ -187,7 +187,7 @@
     background: var(--accent-soft); color: #0b41a1; font-variant-numeric: tabular-nums;
   }
   .layer-popover {
-    display: none; position: absolute; right: 0; top: calc(100% + 6px); z-index: 80; width: 260px;
+    display: none; position: absolute; right: 0; top: calc(100% + 6px); z-index: 80; width: 275px;
     background: var(--panel); border: 1px solid var(--border); border-radius: 11px; padding: 10px 12px;
     box-shadow: 0 12px 32px rgba(15, 23, 42, 0.18); flex-direction: column; gap: 10px;
   }
@@ -199,6 +199,17 @@
   }
   .layer-pop-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 10px; font-size: 0.81rem; }
   .layer-pop-grid label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; user-select: none; font-size: 0.81rem; }
+  .layer-size-row {
+    display: grid; grid-template-columns: 92px minmax(0, 1fr) 36px; align-items: center; gap: 6px;
+    font-size: 0.77rem; color: var(--text);
+  }
+  .layer-size-row input[type="range"] { width: 100%; accent-color: var(--accent); cursor: pointer; margin: 0; }
+  .layer-size-val { font-variant-numeric: tabular-nums; font-weight: 600; color: var(--muted); text-align: right; font-size: 0.74rem; }
+  .layer-size-reset-btn {
+    margin-left: auto; font-size: 0.68rem; font-weight: 600; padding: 1px 6px; border-radius: 5px;
+    border: 1px solid var(--border); background: #f8fafc; color: var(--muted); cursor: pointer;
+  }
+  .layer-size-reset-btn:hover { background: #e2e8f0; color: var(--text); }
   .opacity-wrap {
     display: flex; align-items: center; justify-content: space-between; gap: 8px;
     color: var(--muted); font-size: 0.79rem; padding-top: 6px; border-top: 1px solid var(--border);
@@ -407,6 +418,7 @@
       </div>
       <button type="button" id="btnCompareToggle" class="compare-toggle-btn" title="Aktuellen Lauf mit vorherigen Läufen vergleichen (bis zu 4 Läufe, Karte &amp; Standort-Linienplot)">⇄ Lauf-Vergleich</button>
       <button type="button" id="btnMeanToggle" class="compare-toggle-btn" title="Laufübergreifendes Mittel über aktuellen Lauf und vorherige Läufe (z. B. 12Z + 06Z + 00Z)">⌀ Lauf-Mittel</button>
+      <button type="button" id="btnMergeToggle" class="compare-toggle-btn" title="Mehrere Läufe zu einem Kombi-Lauf zusammenlegen (z. B. 2 Hauptläufe + 100 EPS-Member im gemeinsamen Überlappungsbereich)">⊕ Kombi-Lauf</button>
       <button type="button" id="btnRegionToggle" class="compare-toggle-btn" title="Gebietsmittelung über Bundesland, Region, Landkreis oder Ausschnitt">🗺️ Gebietsmittel</button>
     </div>
 
@@ -422,10 +434,12 @@
     <div id="compareBar" class="compare-bar" role="region" aria-label="Lauf-Vergleich">
       <span class="compare-bar-title" id="compareBaseLabel">Lauf-Vergleich:</span>
       <div id="compareRunList" class="compare-run-list"></div>
+      <span id="compareOverlapInfo" class="compare-overlap-badge" style="display:none;"></span>
       <div class="compare-bar-actions">
         <div class="compare-seg" id="compareMapMode" role="group" aria-label="Karten-Modus">
           <button type="button" data-cmap="diff" class="active" title="Differenzkarte (Aktuell minus gewählter Vergleichslauf)">Karte: Δ Diff</button>
           <button type="button" data-cmap="mean" title="Laufübergreifendes Mittel über den aktuellen Lauf und alle gewählten Läufe (Hauptlauf oder Ensemble-Mittel)">⌀ Lauf-Mittel</button>
+          <button type="button" data-cmap="merge" title="Kombi-Lauf: mehrere Läufe zu einem Super-Ensemble zusammenlegen (N Hauptläufe + N×50 EPS-Member)">⊕ Kombi</button>
           <button type="button" data-cmap="normal" title="Normale Karte anzeigen (Laufvergleich bleibt rechts im Linienplot aktiv)">Normal</button>
         </div>
         <button type="button" id="btnOpenMultiDiff" class="small-btn" title="Alle gewählten Lauf-Differenzkarten nebeneinander im Großformat anzeigen">⛶ Multi-Diff Großformat</button>
@@ -472,6 +486,13 @@
               <label><input type="checkbox" id="cbCities" checked /> Städte</label>
               <label title="Burg, Ribnitz-Damgarten, Aichstetten, Mittweida, Rüdersdorf"><input type="checkbox" id="cbExtraCities" /> Zusätzliche Städte</label>
             </div>
+          </div>
+          <div class="layer-pop-section">
+            <div class="layer-pop-title" style="display:flex;align-items:center;"><span>Größen</span><button type="button" id="btnResetLayerSizes" class="layer-size-reset-btn" title="Alle Größen auf 100 % zurücksetzen">↺ Standard</button></div>
+            <div class="layer-size-row"><span>Isolinien</span><input type="range" min="50" max="220" step="5" value="100" data-lsize="contours" /><span class="layer-size-val" data-lsize-val="contours">100%</span></div>
+            <div class="layer-size-row"><span>Ländergrenzen</span><input type="range" min="50" max="220" step="5" value="100" data-lsize="borders" /><span class="layer-size-val" data-lsize-val="borders">100%</span></div>
+            <div class="layer-size-row"><span>Städte</span><input type="range" min="50" max="220" step="5" value="100" data-lsize="cities" /><span class="layer-size-val" data-lsize-val="cities">100%</span></div>
+            <div class="layer-size-row"><span>Zusatz-Städte</span><input type="range" min="50" max="220" step="5" value="100" data-lsize="extraCities" /><span class="layer-size-val" data-lsize-val="extraCities">100%</span></div>
           </div>
           <div class="opacity-wrap">
             <span>Overlay</span>
@@ -607,9 +628,19 @@
   const LS_SCALES_KEY = "aifs_scale_overrides_v1";
   const LS_TEMP_STEP_KEY = "aifs_temp_step_v1";
   const LS_PREC_METEO_KEY = "aifs_prec_meteo_v1";
+  const LS_LAYER_SIZES_KEY = "portal_layer_sizes_v1";
+  const DEFAULT_LAYER_SIZES = { borders: 100, cities: 100, extraCities: 100, contours: 100 };
   const SS_VIEW_KEY = "portal_view_aifs_v1";
   let savedScales = {};
   try { savedScales = JSON.parse(localStorage.getItem(LS_SCALES_KEY) || "{}") || {}; } catch (_e) {}
+  let savedLayerSizes = { ...DEFAULT_LAYER_SIZES };
+  try {
+    const rawLs = JSON.parse(localStorage.getItem(LS_LAYER_SIZES_KEY) || "{}") || {};
+    for (const k of Object.keys(DEFAULT_LAYER_SIZES)) {
+      const v = Number(rawLs[k]);
+      if (Number.isFinite(v) && v >= 50 && v <= 220) savedLayerSizes[k] = v;
+    }
+  } catch (_e) {}
   let savedTempStep = 2;
   try {
     const raw = localStorage.getItem(LS_TEMP_STEP_KEY);
@@ -730,12 +761,36 @@
     compareActive: Boolean(savedView && savedView.compareActive),
     compareRuns: (savedView && Array.isArray(savedView.compareRuns)) ? savedView.compareRuns.slice(0, 3) : [],
     comparePrimaryRef: (savedView && typeof savedView.comparePrimaryRef === "string") ? savedView.comparePrimaryRef : "",
-    compareMapMode: (savedView && ["diff", "mean", "base"].includes(savedView.compareMapMode)) ? savedView.compareMapMode : "diff",
+    compareMapMode: (() => {
+      const m = savedView && savedView.compareMapMode === "base" ? "normal" : (savedView && savedView.compareMapMode);
+      return ["diff", "mean", "merge", "normal"].includes(m) ? m : "diff";
+    })(),
     compareChartStyle: (savedView && (savedView.compareChartStyle === "diff" || savedView.compareChartStyle === "abs")) ? savedView.compareChartStyle : "abs",
     lastCompareData: null,
     compareAbort: null,
     compareReqId: 0,
+    layerSizes: { ...savedLayerSizes },
   };
+  let _contourSizeTimer = null;
+  function layerSizeMul(k) {
+    const v = Number(state.layerSizes && state.layerSizes[k]);
+    return Number.isFinite(v) ? Math.max(0.5, Math.min(2.2, v / 100)) : 1;
+  }
+  function saveLayerSizes() {
+    try {
+      const existing = JSON.parse(localStorage.getItem(LS_LAYER_SIZES_KEY) || "{}") || {};
+      localStorage.setItem(LS_LAYER_SIZES_KEY, JSON.stringify({ ...existing, ...state.layerSizes }));
+    } catch (_e) {}
+  }
+  function syncLayerSizeControls() {
+    document.querySelectorAll("[data-lsize]").forEach(el => {
+      const k = el.dataset.lsize;
+      const v = Math.round(Number(state.layerSizes[k] ?? 100));
+      el.value = String(v);
+      const lbl = document.querySelector(`[data-lsize-val="${k}"]`);
+      if (lbl) lbl.textContent = `${v}%`;
+    });
+  }
 
   const banner = document.getElementById("banner");
   const bannerText = document.getElementById("bannerText");
@@ -1133,6 +1188,7 @@
       else if (SNOW_WINDOWS[state.param] && state.hour === 0) state.hour = Math.min(MAX_HOUR, SNOW_WINDOWS[state.param]);
       timeSlider.value = String(state.hour);
     }
+    syncSliderBoundsForCompare();
     renderProbBar();
     syncScaleInputs();
   }
@@ -1196,9 +1252,10 @@
         for (const poly of polys) if (poly[0]) dePaths.push(lineToPath(poly[0], true));
       }
     }
-    return `<path d="${dePaths.join(" ")}" fill="none" stroke="rgba(15,23,42,0.34)" stroke-width="${(0.95 * inv).toFixed(2)}" stroke-linejoin="round"/>` +
-      `<path d="${coastPaths.join(" ")}" fill="none" stroke="rgba(30,58,95,0.68)" stroke-width="${(1.15 * inv).toFixed(2)}" stroke-linejoin="round"/>` +
-      `<path d="${countryPaths.join(" ")}" fill="none" stroke="rgba(15,23,42,0.82)" stroke-width="${(1.65 * inv).toFixed(2)}" stroke-linejoin="round"/>`;
+    const bSc = layerSizeMul("borders");
+    return `<path d="${dePaths.join(" ")}" fill="none" stroke="rgba(15,23,42,0.34)" stroke-width="${(0.95 * inv * bSc).toFixed(2)}" stroke-linejoin="round"/>` +
+      `<path d="${coastPaths.join(" ")}" fill="none" stroke="rgba(30,58,95,0.68)" stroke-width="${(1.15 * inv * bSc).toFixed(2)}" stroke-linejoin="round"/>` +
+      `<path d="${countryPaths.join(" ")}" fill="none" stroke="rgba(15,23,42,0.82)" stroke-width="${(1.65 * inv * bSc).toFixed(2)}" stroke-linejoin="round"/>`;
   }
 
   function renderBorders() {
@@ -1230,7 +1287,9 @@
     const showExtra = Boolean(document.getElementById("cbExtraCities")?.checked);
     if (!showMain && !showExtra) return "";
     const inv = 1 / Math.pow(Math.max(1, z), 0.94);
-    const halo = (2.6 * inv).toFixed(2);
+    const cSc = layerSizeMul("cities");
+    const ecSc = layerSizeMul("extraCities");
+    const halo = (2.6 * inv * cSc).toFixed(2);
     const out = [];
     if (showMain) {
       for (const c of state.meta.cities) {
@@ -1240,25 +1299,26 @@
         const [x, y] = projectToSvg(c.lat, c.lon);
         if (x < 0 || x > state.svgW || y < 0 || y > state.svgH) continue;
         if (c.tier === 3) {
-          const s = 4.5 * inv;
-          out.push(`<polygon points="${x.toFixed(1)},${(y - 5.2 * inv).toFixed(1)} ${(x - s).toFixed(1)},${(y + 3.5 * inv).toFixed(1)} ${(x + s).toFixed(1)},${(y + 3.5 * inv).toFixed(1)}" fill="#334155" stroke="#fff" stroke-width="${(1.0 * inv).toFixed(2)}"/>`);
-          out.push(`<text class="city-label" x="${(x + 6 * inv).toFixed(1)}" y="${(y + 3 * inv).toFixed(1)}" font-size="${(12 * inv).toFixed(2)}" style="font-style:italic;stroke-width:${halo}px">${escHtml(c.name)}</text>`);
+          const s = 4.5 * inv * cSc;
+          out.push(`<polygon points="${x.toFixed(1)},${(y - 5.2 * inv * cSc).toFixed(1)} ${(x - s).toFixed(1)},${(y + 3.5 * inv * cSc).toFixed(1)} ${(x + s).toFixed(1)},${(y + 3.5 * inv * cSc).toFixed(1)}" fill="#334155" stroke="#fff" stroke-width="${(1.0 * inv * cSc).toFixed(2)}"/>`);
+          out.push(`<text class="city-label" x="${(x + 6 * inv * cSc).toFixed(1)}" y="${(y + 3 * inv * cSc).toFixed(1)}" font-size="${(12 * inv * cSc).toFixed(2)}" style="font-style:italic;stroke-width:${halo}px">${escHtml(c.name)}</text>`);
         } else {
-          const r = (c.tier === 1 ? 4.3 : 2.9) * inv;
-          const fs = (c.tier === 1 ? 15.5 : 12) * inv;
-          out.push(`<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${r.toFixed(2)}" fill="#0f172a" stroke="#fff" stroke-width="${(1.3 * inv).toFixed(2)}"/>`);
-          out.push(`<text class="city-label" x="${(x + r + 3 * inv).toFixed(1)}" y="${(y + 3.8 * inv).toFixed(1)}" font-size="${fs.toFixed(2)}" style="stroke-width:${halo}px">${escHtml(c.name)}</text>`);
+          const r = (c.tier === 1 ? 4.3 : 2.9) * inv * cSc;
+          const fs = (c.tier === 1 ? 15.5 : 12) * inv * cSc;
+          out.push(`<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${r.toFixed(2)}" fill="#0f172a" stroke="#fff" stroke-width="${(1.3 * inv * cSc).toFixed(2)}"/>`);
+          out.push(`<text class="city-label" x="${(x + r + 3 * inv * cSc).toFixed(1)}" y="${(y + 3.8 * inv * cSc).toFixed(1)}" font-size="${fs.toFixed(2)}" style="stroke-width:${halo}px">${escHtml(c.name)}</text>`);
         }
       }
     }
     if (showExtra && Array.isArray(state.meta.extra_cities)) {
-      const r = 3.6 * inv;
-      const fs = 12.5 * inv;
+      const haloE = (2.6 * inv * ecSc).toFixed(2);
+      const r = 3.6 * inv * ecSc;
+      const fs = 12.5 * inv * ecSc;
       for (const c of state.meta.extra_cities) {
         const [x, y] = projectToSvg(c.lat, c.lon);
         if (x < 0 || x > state.svgW || y < 0 || y > state.svgH) continue;
-        out.push(`<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${r.toFixed(2)}" fill="#1d4ed8" stroke="#fff" stroke-width="${(1.3 * inv).toFixed(2)}"/>`);
-        out.push(`<text class="city-label" x="${(x + r + 3 * inv).toFixed(1)}" y="${(y + 3.8 * inv).toFixed(1)}" font-size="${fs.toFixed(2)}" style="fill:#1e3a8a;stroke-width:${halo}px">${escHtml(c.name)}</text>`);
+        out.push(`<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${r.toFixed(2)}" fill="#1d4ed8" stroke="#fff" stroke-width="${(1.3 * inv * ecSc).toFixed(2)}"/>`);
+        out.push(`<text class="city-label" x="${(x + r + 3 * inv * ecSc).toFixed(1)}" y="${(y + 3.8 * inv * ecSc).toFixed(1)}" font-size="${fs.toFixed(2)}" style="fill:#1e3a8a;stroke-width:${haloE}px">${escHtml(c.name)}</text>`);
       }
     }
     return out.join("");
@@ -1421,6 +1481,81 @@
     return state.compareRuns.slice(0, 3);
   }
 
+  function getActiveMergeRuns() {
+    if (!state.compareActive || state.compareMapMode !== "merge" || !state.compareRuns.length) return [];
+    return state.compareRuns.slice(0, 3);
+  }
+
+  function getMergeOverlapBounds() {
+    if (!state.meta) return { valid: false, minH: 0, maxH: MAX_HOUR, spanH: MAX_HOUR, runCount: 1, epsCount: EPS_MEMBERS };
+    const mergeRuns = getActiveMergeRuns();
+    const allIds = [state.meta.run_id, ...mergeRuns];
+    const baseMs = parseRunIsoMs(state.meta.run_id);
+    if (!baseMs || !mergeRuns.length) {
+      return { valid: true, minH: 0, maxH: MAX_HOUR, spanH: MAX_HOUR, runCount: allIds.length, epsCount: allIds.length * EPS_MEMBERS };
+    }
+    let maxStartMs = -Infinity;
+    let minEndMs = Infinity;
+    for (const rid of allIds) {
+      const ms = parseRunIsoMs(rid);
+      if (!ms) continue;
+      if (ms > maxStartMs) maxStartMs = ms;
+      const endMs = ms + MAX_HOUR * 3600000;
+      if (endMs < minEndMs) minEndMs = endMs;
+    }
+    let minH = Math.ceil((maxStartMs - baseMs) / 3600000 / 6) * 6;
+    let maxH = Math.floor((minEndMs - baseMs) / 3600000 / 6) * 6;
+    minH = Math.max(0, minH);
+    maxH = Math.min(MAX_HOUR, maxH);
+    if (is24hParam(state.param)) {
+      const u00 = getUtc00Hours().filter(h => h >= minH && h <= maxH);
+      if (!u00.length) {
+        return { valid: false, minH, maxH, spanH: 0, runCount: allIds.length, epsCount: allIds.length * EPS_MEMBERS };
+      }
+      minH = u00[0];
+      maxH = u00[u00.length - 1];
+    }
+    const valid = maxH >= minH;
+    return { valid, minH, maxH, spanH: valid ? (maxH - minH) : 0, runCount: allIds.length, epsCount: allIds.length * EPS_MEMBERS };
+  }
+
+  function syncSliderBoundsForCompare() {
+    if (!state.meta) return;
+    const mergeRuns = getActiveMergeRuns();
+    if (mergeRuns.length) {
+      const ov = getMergeOverlapBounds();
+      if (ov.valid) {
+        timeSlider.min = String(ov.minH);
+        timeSlider.max = String(ov.maxH);
+        timeSlider.step = is24hParam(state.param) ? "24" : "6";
+        if (state.hour < ov.minH) state.hour = ov.minH;
+        if (state.hour > ov.maxH) state.hour = ov.maxH;
+        if (is24hParam(state.param)) {
+          const u00 = getUtc00Hours().filter(h => h >= ov.minH && h <= ov.maxH);
+          if (u00.length && !u00.includes(state.hour)) {
+            state.hour = u00.reduce((best, h) => Math.abs(h - state.hour) < Math.abs(best - state.hour) ? h : best, u00[0]);
+          }
+        } else if (state.hour % 6 !== 0) {
+          state.hour = Math.max(ov.minH, Math.min(ov.maxH, Math.round(state.hour / 6) * 6));
+        }
+        timeSlider.value = String(state.hour);
+        return;
+      }
+    }
+    if (is24hParam(state.param)) {
+      const u00 = getUtc00Hours();
+      timeSlider.min = String(u00[0]);
+      timeSlider.max = String(u00[u00.length - 1]);
+      timeSlider.step = "24";
+      state.hour = snapHourToUtc00(state.hour);
+    } else {
+      timeSlider.min = "0";
+      timeSlider.max = String(MAX_HOUR);
+      timeSlider.step = "6";
+    }
+    timeSlider.value = String(state.hour);
+  }
+
   function parseRunIsoMs(runId) {
     if (!runId) return 0;
     const m = String(runId).match(/^(\d{4}-\d{2}-\d{2})T(\d{2}):(\d{2})/);
@@ -1444,23 +1579,48 @@
     const bar = document.getElementById("compareBar");
     const btn = document.getElementById("btnCompareToggle");
     const meanBtn = document.getElementById("btnMeanToggle");
+    const mergeBtn = document.getElementById("btnMergeToggle");
     const listEl = document.getElementById("compareRunList");
     const baseLbl = document.getElementById("compareBaseLabel");
+    const ovEl = document.getElementById("compareOverlapInfo");
     const multiBtn = document.getElementById("btnOpenMultiDiff");
     if (!bar || !btn || !listEl) return;
     const isMean = state.compareActive && state.compareMapMode === "mean";
-    btn.classList.toggle("active", state.compareActive && !isMean);
+    const isMerge = state.compareActive && state.compareMapMode === "merge";
+    btn.classList.toggle("active", state.compareActive && !isMean && !isMerge);
     if (meanBtn) meanBtn.classList.toggle("mean-active", isMean);
+    if (mergeBtn) mergeBtn.classList.toggle("merge-active", isMerge);
     bar.classList.toggle("show", state.compareActive);
     bar.classList.toggle("mean-mode", isMean);
+    bar.classList.toggle("merge-mode", isMerge);
     if (!state.meta) return;
     syncCompareRunsWithMeta();
+    syncSliderBoundsForCompare();
     const curRun = (state.meta.available_runs || []).find(r => r.run_id === state.meta.run_id);
     const curShort = curRun ? curRun.label.replace(" (aktuell)", "") : state.meta.run_id;
     if (baseLbl) {
-      baseLbl.textContent = isMean
-        ? `⌀ Lauf-Mittel (${curShort} + gewählte):`
-        : `Aktuell (${curShort}) minus:`;
+      baseLbl.textContent = isMerge
+        ? `⊕ Kombi-Lauf (${curShort} + gewählte):`
+        : (isMean
+            ? `⌀ Lauf-Mittel (${curShort} + gewählte):`
+            : (state.compareMapMode === "normal"
+                ? `Multi-Ansicht (${curShort} + gewählte):`
+                : `Aktuell (${curShort}) minus:`));
+    }
+    if (ovEl) {
+      if (isMerge && state.compareRuns.length) {
+        const ov = getMergeOverlapBounds();
+        ovEl.style.display = "inline-flex";
+        if (ov.valid) {
+          ovEl.textContent = `${ov.runCount} Hauptläufe + ${ov.epsCount} EPS · +${ov.minH}h–+${ov.maxH}h`;
+          ovEl.title = `Gemeinsamer Überlappungsbereich über ${ov.runCount} Läufe (+${ov.minH}h bis +${ov.maxH}h bezogen auf ${curShort}). Akkumulierte Mengen werden ab +${ov.minH}h neu gezählt.`;
+        } else {
+          ovEl.textContent = "⚠ Kein Überlappungsbereich";
+          ovEl.title = "Die gewählten Läufe haben keinen gemeinsamen Vorhersagezeitraum.";
+        }
+      } else {
+        ovEl.style.display = "none";
+      }
     }
     const baseMs = parseRunIsoMs(state.meta.run_id);
     const others = (state.meta.available_runs || []).filter(r => r.run_id !== state.meta.run_id).slice(0, 3);
@@ -1520,9 +1680,15 @@
     });
     if (multiBtn) {
       multiBtn.disabled = !state.compareRuns.length;
-      multiBtn.textContent = state.compareRuns.length > 1
-        ? `⛶ Multi-Diff (${state.compareRuns.length} Karten)`
-        : "⛶ Diff-Großformat";
+      if (state.compareMapMode === "normal") {
+        multiBtn.textContent = `⛶ Multi-Ansicht (${state.compareRuns.length + 1} Läufe)`;
+        multiBtn.title = "Alle gewählten Läufe normal nebeneinander im Großformat anzeigen (ohne Differenz)";
+      } else {
+        multiBtn.textContent = state.compareRuns.length > 1
+          ? `⛶ Multi-Diff (${state.compareRuns.length} Karten)`
+          : "⛶ Diff-Großformat";
+        multiBtn.title = "Alle gewählten Lauf-Differenzkarten nebeneinander im Großformat anzeigen";
+      }
     }
   }
 
@@ -1537,12 +1703,20 @@
       return {
         run_id: rid,
         label: ro ? ro.label.replace(" (aktuell)", "") : rid,
-        deltaText: dh > 0 ? `-${dh}h (+${state.hour}h vs. +${state.hour + dh}h)` : `${dh}h`,
+        deltaH: dh,
+        deltaText: dh > 0 ? `-${dh}h (+${state.hour}h vs. +${state.hour + dh}h)` : (dh < 0 ? `+${Math.abs(dh)}h (+${state.hour}h vs. +${state.hour + dh}h)` : "0h"),
       };
     });
-    const baseLayerParams = buildLayerQuery(false);
-    baseLayerParams.delete("ref_run");
-    baseLayerParams.delete("mean_runs");
+    const viewType = state.compareMapMode === "normal" ? "normal" : "diff";
+    const cSc = layerSizeMul("contours");
+    const normalLayerParams = buildLayerQuery(false);
+    normalLayerParams.delete("ref_run");
+    normalLayerParams.delete("mean_runs");
+    normalLayerParams.delete("merge_runs");
+    const diffLayerParams = new URLSearchParams(normalLayerParams.toString());
+    diffLayerParams.delete("step");
+    const ov = getScaleOverride();
+    if (!ov || !ov.palette || ov.palette === "default") diffLayerParams.delete("palette");
     const baseContourParams = new URLSearchParams({
       run: state.meta.run_id,
       param: state.param,
@@ -1551,6 +1725,7 @@
       threshold: String(state.threshold),
       op: state.op,
     });
+    if (Math.abs(cSc - 1) > 0.01) baseContourParams.set("cscale", cSc.toFixed(2));
     const pLabel = state.meta.params?.[state.param]?.label || state.param;
     const sym = state.op === "le" ? "≤" : "≥";
     const unit = state.meta.params?.[state.param]?.unit || "";
@@ -1565,12 +1740,18 @@
     };
     const hm = getHourMeta(state.hour);
     const vbNow = state.zoom > 1.001 ? getVisibleBounds() : null;
+    const noZeroHour = ["sun12h", "prec6h", "prec12h", "prec24h", "prec48h", "snow6h", "snow12h", "snow24h", "snow48h"].includes(state.param);
     window.RunCompare.openMultiDiffModal({
+      viewType,
       modelLabel: "ECMWF AIFS",
       apiPrefix: "/api/aifs",
       paramLabel: pLabel,
       modeLabel: modeNames[state.mode] || state.mode,
+      baseRunId: state.meta.run_id,
       baseRunLabel,
+      baseMaxHour: MAX_HOUR,
+      noZeroHour,
+      stepMod: is24hParam(state.param) ? 24 : 6,
       refRuns,
       hour: state.hour,
       timeText: hm ? `+${hm.hour}h · ${hm.time_short}` : `+${state.hour}h`,
@@ -1585,7 +1766,9 @@
       opacity: Number(document.getElementById("opacitySlider").value) / 100,
       showRelief: document.getElementById("cbRelief").checked,
       showContours: document.getElementById("cbContours").checked,
-      baseLayerParams,
+      baseLayerParams: viewType === "normal" ? normalLayerParams : diffLayerParams,
+      normalLayerParams,
+      diffLayerParams,
       baseContourParams,
       onStep: dir => document.getElementById(dir < 0 ? "btnPrev" : "btnNext")?.click(),
     });
@@ -1593,9 +1776,11 @@
 
   function buildLayerQuery(includeBbox = false) {
     const qs = new URLSearchParams({ run: state.meta.run_id, param: state.param, hour: String(state.hour), mode: state.mode, threshold: String(state.threshold), op: state.op });
+    const mergeRuns = getActiveMergeRuns();
     const meanRuns = getActiveMeanRuns();
     const refRun = getActiveRefRun();
-    if (meanRuns.length) qs.set("mean_runs", meanRuns.join(","));
+    if (mergeRuns.length) qs.set("merge_runs", mergeRuns.join(","));
+    else if (meanRuns.length) qs.set("mean_runs", meanRuns.join(","));
     else if (refRun) qs.set("ref_run", refRun);
     const ov = getScaleOverride();
     const isScalarPrec = !refRun && isPrecParam(state.param) && state.mode !== "eps_prob" && state.mode !== "eps_spread";
@@ -1649,9 +1834,13 @@
     const bboxQs = new URLSearchParams({ lat_min: vb.lat_min.toFixed(5), lat_max: vb.lat_max.toFixed(5), lon_min: vb.lon_min.toFixed(5), lon_max: vb.lon_max.toFixed(5), w: state.mapExpanded ? "1400" : "900" });
     const layerQs = buildLayerQuery(true);
     const contourQs = new URLSearchParams({ run: state.meta.run_id, param: state.param, hour: String(state.hour), mode: state.mode, lat_min: vb.lat_min.toFixed(5), lat_max: vb.lat_max.toFixed(5), lon_min: vb.lon_min.toFixed(5), lon_max: vb.lon_max.toFixed(5), w: state.mapExpanded ? "1400" : "900" });
+    const cSc = layerSizeMul("contours");
+    if (Math.abs(cSc - 1) > 0.01) contourQs.set("cscale", cSc.toFixed(2));
+    const mergeRuns = getActiveMergeRuns();
     const meanRuns = getActiveMeanRuns();
     const refRun = getActiveRefRun();
-    if (meanRuns.length) { contourQs.set("mean_runs", meanRuns.join(",")); contourQs.set("threshold", String(state.threshold)); contourQs.set("op", state.op); }
+    if (mergeRuns.length) { contourQs.set("merge_runs", mergeRuns.join(",")); contourQs.set("threshold", String(state.threshold)); contourQs.set("op", state.op); }
+    else if (meanRuns.length) { contourQs.set("mean_runs", meanRuns.join(",")); contourQs.set("threshold", String(state.threshold)); contourQs.set("op", state.op); }
     else if (refRun) { contourQs.set("ref_run", refRun); contourQs.set("threshold", String(state.threshold)); contourQs.set("op", state.op); }
     const supportsContours = document.getElementById("cbContours").checked && (Boolean(refRun) || (supportsContoursParam(state.param) && state.mode !== "eps_prob" && state.mode !== "eps_spread"));
     try {
@@ -1702,16 +1891,20 @@
     if (!state.meta) return;
     syncLayerVisibility();
     if (!document.getElementById("cbContours").checked) return;
+    const mergeRuns = getActiveMergeRuns();
     const meanRuns = getActiveMeanRuns();
     const refRun = getActiveRefRun();
+    const cSc = layerSizeMul("contours");
     const supports = Boolean(refRun) || (supportsContoursParam(state.param) && state.mode !== "eps_prob" && state.mode !== "eps_spread");
     if (!supports) { state.lastContourKey = ""; return; }
-    const ckey = `${state.meta.run_id}|${refRun}|${meanRuns.join(",")}|${state.param}|${state.hour}|${state.mode}|${state.mode === "eps_prob" ? state.threshold + state.op : ""}|${state.mapExpanded ? 1280 : 800}`;
+    const ckey = `${state.meta.run_id}|${refRun}|${meanRuns.join(",")}|${mergeRuns.join(",")}|${state.param}|${state.hour}|${state.mode}|${state.mode === "eps_prob" ? state.threshold + state.op : ""}|${state.mapExpanded ? 1280 : 800}|${cSc.toFixed(2)}`;
     if (!force && ckey === state.lastContourKey && contoursImg.src) return;
     const reqId = ++state.contourReqId;
     const signal = newAbortSignal("contour");
     const qs = new URLSearchParams({ run: state.meta.run_id, param: state.param, hour: String(state.hour), mode: state.mode, w: state.mapExpanded ? "1280" : "800" });
-    if (meanRuns.length) { qs.set("mean_runs", meanRuns.join(",")); qs.set("threshold", String(state.threshold)); qs.set("op", state.op); }
+    if (Math.abs(cSc - 1) > 0.01) qs.set("cscale", cSc.toFixed(2));
+    if (mergeRuns.length) { qs.set("merge_runs", mergeRuns.join(",")); qs.set("threshold", String(state.threshold)); qs.set("op", state.op); }
+    else if (meanRuns.length) { qs.set("mean_runs", meanRuns.join(",")); qs.set("threshold", String(state.threshold)); qs.set("op", state.op); }
     else if (refRun) { qs.set("ref_run", refRun); qs.set("threshold", String(state.threshold)); qs.set("op", state.op); }
     try {
       const resp = await fetch(`/api/aifs/contours.png?${qs}`, { cache: "no-store", signal });
@@ -1745,19 +1938,22 @@
     syncLayerVisibility();
     if (updateContours && !cached) contoursImg.style.display = "none";
 
+    const mergeRuns = getActiveMergeRuns();
     const meanRuns = getActiveMeanRuns();
     const refRun = getActiveRefRun();
-    const isMulti = Boolean(refRun) || meanRuns.length > 0;
+    const isMulti = Boolean(refRun) || meanRuns.length > 0 || mergeRuns.length > 0;
     const pLabel = state.meta.params?.[state.param]?.label || state.param;
-    const loadMsg = meanRuns.length
-      ? `⏳ Berechne AIFS Lauf-Mittel (${meanRuns.length + 1} Läufe, ${pLabel} +${hour}h)…`
-      : (refRun
-          ? `⏳ Berechne AIFS Lauf-Differenz (${pLabel} +${hour}h)…`
-          : (cached
-              ? `⏳ Rendere ${pLabel} +${hour}h…`
-              : (state.mode === "det"
-                  ? `⏳ Lade AIFS ${pLabel} +${hour}h…`
-                  : `⏳ Lade 50 AIFS-EPS Member (${pLabel}) +${hour}h…`)));
+    const loadMsg = mergeRuns.length
+      ? `⏳ Berechne AIFS Kombi-Lauf (${mergeRuns.length + 1} Läufe, ${pLabel} +${hour}h)…`
+      : (meanRuns.length
+          ? `⏳ Berechne AIFS Lauf-Mittel (${meanRuns.length + 1} Läufe, ${pLabel} +${hour}h)…`
+          : (refRun
+              ? `⏳ Berechne AIFS Lauf-Differenz (${pLabel} +${hour}h)…`
+              : (cached
+                  ? `⏳ Rendere ${pLabel} +${hour}h…`
+                  : (state.mode === "det"
+                      ? `⏳ Lade AIFS ${pLabel} +${hour}h…`
+                      : `⏳ Lade 50 AIFS-EPS Member (${pLabel}) +${hour}h…`))));
     showLoadingDelayed(loadMsg, !cached || isMulti);
 
     if (cached && !isMulti && updateContours) refreshContours(false);
@@ -1838,18 +2034,29 @@
 
   function buildMemberHistogramSvg(members, detVal, unit, threshold, showThr, opts = {}) {
     const large = Boolean(opts && opts.large);
-    const valid = members.filter(v => v !== null && v !== undefined).sort((a, b) => a - b);
-    if (!valid.length) return `<div class="placeholder">Keine gültigen Ensemble-Werte an diesem Punkt.</div>`;
+    const runColors = (window.RunCompare && window.RunCompare.RUN_COLORS) || ["#0284c7", "#ea580c", "#16a34a", "#9333ea"];
+    const runLabels = Array.isArray(opts.runLabels) ? opts.runLabels : null;
+    const detValues = Array.isArray(opts.detValues) ? opts.detValues.filter(dv => dv !== null && dv !== undefined && (typeof dv === "object" ? (dv.value !== null && dv.value !== undefined) : true)) : null;
+    const runIdxArr = Array.isArray(opts.memberRunIndices) ? opts.memberRunIndices : null;
+    const items = [];
+    for (let i = 0; i < (members || []).length; i++) {
+      const v = members[i];
+      if (v !== null && v !== undefined) items.push({ v: Number(v), rIdx: runIdxArr ? (Number(runIdxArr[i]) || 0) : -1 });
+    }
+    items.sort((a, b) => a.v - b.v);
+    if (!items.length) return `<div class="placeholder">Keine gültigen Ensemble-Werte an diesem Punkt.</div>`;
     const W = large ? 860 : 420;
     const H = large ? 350 : 148;
     const padL = large ? 56 : 42, padR = large ? 22 : 12, padT = large ? 24 : 16, padB = large ? 36 : 24;
     const fs = large ? 12 : 9.5;
     const plotW = W - padL - padR, plotH = H - padT - padB;
-    const allVals = valid.slice();
-    if (detVal !== null && detVal !== undefined) allVals.push(detVal);
+    const allVals = items.map(it => it.v);
+    if (detValues && detValues.length) {
+      for (const dv of detValues) allVals.push(Number(typeof dv === "object" ? dv.value : dv));
+    } else if (detVal !== null && detVal !== undefined) allVals.push(detVal);
     if (showThr && Number.isFinite(threshold)) allVals.push(threshold);
     const { yMin, yMax, ticks } = computeNiceIntAxis(Math.min(...allVals), Math.max(...allVals), unit);
-    const xOf = i => padL + ((i + 0.5) / valid.length) * plotW;
+    const xOf = i => padL + ((i + 0.5) / items.length) * plotW;
     const yOf = v => padT + plotH - ((v - yMin) / (yMax - yMin)) * plotH;
     const parts = [];
     for (const val of ticks) {
@@ -1857,13 +2064,26 @@
       parts.push(`<line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}" stroke="#e6ebf1" stroke-width="1"/>`);
       parts.push(`<text x="${padL - 6}" y="${(y + (large ? 4 : 3.5)).toFixed(1)}" text-anchor="end" font-size="${fs}" fill="#64748b">${String(val)}</text>`);
     }
-    const barW = Math.max(large ? 8 : 2.6, (plotW / valid.length) * 0.72);
-    valid.forEach((v, i) => {
-      const x = xOf(i) - barW / 2, yBase = yOf(Math.max(yMin, Math.min(yMax, 0))), yVal = yOf(v);
-      const vTxt = `${Number(v).toFixed(1).replace(".", ",")} ${unit}`;
-      parts.push(`<rect x="${x.toFixed(1)}" y="${Math.min(yBase, yVal).toFixed(1)}" width="${barW.toFixed(1)}" height="${Math.max(2, Math.abs(yBase - yVal)).toFixed(1)}" rx="${large ? 2.2 : 1.3}" fill="#60a5fa" opacity="0.88"><title>Rang ${i + 1}: ${escHtml(vTxt)}</title></rect>`);
+    const barW = Math.max(large ? 5 : 1.8, (plotW / items.length) * 0.72);
+    items.forEach((it, i) => {
+      const x = xOf(i) - barW / 2, yBase = yOf(Math.max(yMin, Math.min(yMax, 0))), yVal = yOf(it.v);
+      const vTxt = `${it.v.toFixed(1).replace(".", ",")} ${unit}`;
+      const col = it.rIdx >= 0 ? runColors[it.rIdx % runColors.length] : "#60a5fa";
+      const rTxt = (it.rIdx >= 0 && runLabels && runLabels[it.rIdx]) ? ` (${runLabels[it.rIdx]})` : "";
+      parts.push(`<rect x="${x.toFixed(1)}" y="${Math.min(yBase, yVal).toFixed(1)}" width="${barW.toFixed(1)}" height="${Math.max(2, Math.abs(yBase - yVal)).toFixed(1)}" rx="${large ? 1.8 : 1.0}" fill="${col}" opacity="0.82"><title>Rang ${i + 1}${escHtml(rTxt)}: ${escHtml(vTxt)}</title></rect>`);
     });
-    if (detVal !== null && detVal !== undefined) {
+    if (detValues && detValues.length) {
+      detValues.forEach((dv, rIdx) => {
+        const val = Number(typeof dv === "object" ? dv.value : dv);
+        const dy = yOf(val);
+        const col = runColors[rIdx % runColors.length];
+        const lbl = (typeof dv === "object" && dv.label) ? dv.label : ((runLabels && runLabels[rIdx]) ? runLabels[rIdx] : `Lauf ${rIdx + 1}`);
+        parts.push(`<line x1="${padL}" y1="${dy.toFixed(1)}" x2="${W - padR}" y2="${dy.toFixed(1)}" stroke="${col}" stroke-width="${large ? 2.1 : 1.6}" stroke-dasharray="5,3"/>`);
+        const tx = rIdx % 2 === 0 ? padL + 6 : W - padR - 6;
+        const anchor = rIdx % 2 === 0 ? "start" : "end";
+        parts.push(`<text x="${tx}" y="${Math.max(padT + fs, dy - 3).toFixed(1)}" text-anchor="${anchor}" font-size="${large ? 11 : 8.8}" font-weight="600" fill="${col}">${escHtml(lbl)}: ${val.toFixed(1).replace(".", ",")} ${unit}</text>`);
+      });
+    } else if (detVal !== null && detVal !== undefined) {
       const dy = yOf(detVal);
       parts.push(`<line x1="${padL}" y1="${dy.toFixed(1)}" x2="${W - padR}" y2="${dy.toFixed(1)}" stroke="#0f172a" stroke-width="${large ? 2.2 : 1.8}" stroke-dasharray="5,3"/>`);
       parts.push(`<text x="${padL + 6}" y="${Math.max(padT + fs, dy - 4).toFixed(1)}" font-size="${fs}" font-weight="600" fill="#0f172a">Hauptlauf: ${detVal.toFixed(1).replace(".", ",")} ${unit}</text>`);
@@ -1873,13 +2093,16 @@
       parts.push(`<line x1="${padL}" y1="${ty.toFixed(1)}" x2="${W - padR}" y2="${ty.toFixed(1)}" stroke="#dc2626" stroke-width="${large ? 2.0 : 1.5}" stroke-dasharray="3,2"/>`);
       parts.push(`<text x="${W - padR - 4}" y="${Math.max(padT + fs, ty - 4).toFixed(1)}" text-anchor="end" font-size="${fs}" fill="#dc2626">Schwelle ${String(threshold).replace(".", ",")} ${unit}</text>`);
     }
-    parts.push(`<text x="${(padL + W - padR) / 2}" y="${H - (large ? 10 : 6)}" text-anchor="middle" font-size="${fs}" fill="#64748b">${valid.length} Ensemble-Member (sortiert)</text>`);
+    parts.push(`<text x="${(padL + W - padR) / 2}" y="${H - (large ? 10 : 6)}" text-anchor="middle" font-size="${fs}" fill="#64748b">${items.length} Ensemble-Member (sortiert${detValues && detValues.length ? ", farbig nach Lauf" : ""})</text>`);
     parts.push(`<rect x="${padL}" y="${padT}" width="${plotW}" height="${plotH}" fill="none" stroke="#cbd5e1" stroke-width="1"/>`);
     return `<svg viewBox="0 0 ${W} ${H}">${parts.join("")}</svg>`;
   }
 
   function buildProbTimeseriesSvg(ts, op, threshold, unit, activeHour, opts = {}) {
     const large = Boolean(opts && opts.large);
+    const minH = Number.isFinite(Number(opts.minH)) ? Number(opts.minH) : 0;
+    const maxH = Number.isFinite(Number(opts.maxH)) ? Number(opts.maxH) : MAX_HOUR;
+    const spanH = Math.max(6, maxH - minH);
     const probPts = ts.filter(p => p.eps_prob !== null && p.eps_prob !== undefined);
     if (!probPts.length) return `<div class="placeholder">Noch keine Ensemble-Zeitschritte im Cache – nutze „Vorladen“ oben rechts.</div>`;
     const W = large ? 860 : 420;
@@ -1887,7 +2110,7 @@
     const padL = large ? 56 : 42, padR = large ? 28 : 18, padT = large ? 22 : 14, padB = large ? 48 : 36;
     const fs = large ? 12 : 9.5;
     const plotW = W - padL - padR, plotH = H - padT - padB;
-    const xOf = h => padL + (h / MAX_HOUR) * plotW;
+    const xOf = h => padL + ((h - minH) / spanH) * plotW;
     const yOf = v => padT + plotH - (v / 100) * plotH;
     const parts = [];
     for (const val of [0, 25, 50, 75, 100]) {
@@ -1895,19 +2118,24 @@
       parts.push(`<line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}" stroke="#e6ebf1" stroke-width="1"/>`);
       parts.push(`<text x="${padL - 6}" y="${(y + (large ? 4 : 3.5)).toFixed(1)}" text-anchor="end" font-size="${fs}" fill="#64748b">${val} %</text>`);
     }
-    const tickHours = large ? [0, 24, 48, 72, 96, 120, 144, 168, 180] : [0, 48, 96, 144, 180];
+    const tickStep = large ? (spanH <= 72 ? 12 : 24) : (spanH <= 96 ? 24 : 48);
+    const tickHours = [];
+    for (let h = minH; h <= maxH; h += tickStep) tickHours.push(h);
+    if (tickHours[tickHours.length - 1] !== maxH && (maxH - tickHours[tickHours.length - 1]) >= tickStep * 0.4) tickHours.push(maxH);
     for (const h of tickHours) {
       const x = xOf(h);
       const dtLbl = formatAxisDayTime(ts, h);
       parts.push(`<line x1="${x.toFixed(1)}" y1="${padT}" x2="${x.toFixed(1)}" y2="${H - padB}" stroke="#f1f5f9" stroke-width="1"/>`);
-      if (dtLbl && (h !== 180 || !large)) {
+      if (dtLbl && (h !== maxH || !large)) {
         parts.push(`<text x="${x.toFixed(1)}" y="${H - (large ? 26 : 20)}" text-anchor="middle" font-size="${large ? 11 : 8.5}" font-weight="600" fill="#334155">${escHtml(dtLbl)}</text>`);
         parts.push(`<text x="${x.toFixed(1)}" y="${H - (large ? 10 : 8)}" text-anchor="middle" font-size="${large ? 10.5 : 8.3}" fill="#64748b">+${h}h</text>`);
       } else {
         parts.push(`<text x="${x.toFixed(1)}" y="${H - (large ? 10 : 10)}" text-anchor="middle" font-size="${large ? 10.5 : 9}" fill="#64748b">+${h}h</text>`);
       }
     }
-    parts.push(`<line x1="${xOf(activeHour).toFixed(1)}" y1="${padT}" x2="${xOf(activeHour).toFixed(1)}" y2="${padT + plotH}" stroke="#64748b" stroke-width="1.2" stroke-dasharray="3,2"/>`);
+    if (activeHour >= minH && activeHour <= maxH) {
+      parts.push(`<line x1="${xOf(activeHour).toFixed(1)}" y1="${padT}" x2="${xOf(activeHour).toFixed(1)}" y2="${padT + plotH}" stroke="#64748b" stroke-width="1.2" stroke-dasharray="3,2"/>`);
+    }
     if (probPts.length >= 2) {
       const linePts = probPts.map(p => `${xOf(p.hour).toFixed(1)},${yOf(p.eps_prob).toFixed(1)}`).join(" ");
       const areaPts = `${xOf(probPts[0].hour).toFixed(1)},${yOf(0).toFixed(1)} ${linePts} ${xOf(probPts[probPts.length - 1].hour).toFixed(1)},${yOf(0).toFixed(1)}`;
@@ -1936,7 +2164,13 @@
     const showMembers = Boolean(opts && opts.showMembers);
     const showThr = Boolean(opts && opts.showThreshold && Number.isFinite(Number(opts.threshold)));
     const thrVal = showThr ? Number(opts.threshold) : null;
-    if (!ts.some(p => p.det !== null || p.eps_p50 !== null)) return `<div class="placeholder">Noch keine Zeitschritte im Cache – nutze „Vorladen“ oben rechts.</div>`;
+    const minH = Number.isFinite(Number(opts.minH)) ? Number(opts.minH) : 0;
+    const maxH = Number.isFinite(Number(opts.maxH)) ? Number(opts.maxH) : MAX_HOUR;
+    const spanH = Math.max(6, maxH - minH);
+    const detRunLabels = Array.isArray(opts.detRunLabels) ? opts.detRunLabels : null;
+    const runColors = (window.RunCompare && window.RunCompare.RUN_COLORS) || ["#0284c7", "#ea580c", "#16a34a", "#9333ea"];
+    const hasAnyDetArr = ts.some(p => Array.isArray(p.det_runs) && p.det_runs.some(v => v !== null && v !== undefined));
+    if (!hasAnyDetArr && !ts.some(p => p.det !== null || p.eps_p50 !== null)) return `<div class="placeholder">Noch keine Zeitschritte im Cache – nutze „Vorladen“ oben rechts.</div>`;
     const W = large ? 860 : 420;
     const H = large ? 370 : 168;
     const padL = large ? 58 : 46, padR = large ? 28 : 22, padT = large ? 20 : 12, padB = large ? 48 : 38;
@@ -1944,7 +2178,9 @@
     const plotW = W - padL - padR, plotH = H - padT - padB;
     const vals = [];
     for (const p of ts) {
-      if (p.det !== null) vals.push(p.det);
+      if (Array.isArray(p.det_runs)) {
+        for (const dv of p.det_runs) if (dv !== null && dv !== undefined) vals.push(Number(dv));
+      } else if (p.det !== null) vals.push(p.det);
       if (p.eps_p10 !== null) vals.push(p.eps_p10);
       if (p.eps_p90 !== null) vals.push(p.eps_p90);
       if (p.eps_p50 !== null) vals.push(p.eps_p50);
@@ -1954,19 +2190,22 @@
     }
     if (showThr) vals.push(thrVal);
     const { yMin, yMax, ticks } = computeNiceIntAxis(Math.min(...vals), Math.max(...vals), unit);
-    const xOf = h => padL + (h / MAX_HOUR) * plotW, yOf = v => padT + plotH - ((v - yMin) / (yMax - yMin)) * plotH;
+    const xOf = h => padL + ((h - minH) / spanH) * plotW, yOf = v => padT + plotH - ((v - yMin) / (yMax - yMin)) * plotH;
     const parts = [];
     for (const val of ticks) {
       const y = yOf(val);
       parts.push(`<line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}" stroke="#e6ebf1" stroke-width="1"/>`);
       parts.push(`<text x="${padL - 6}" y="${(y + (large ? 4 : 3.5)).toFixed(1)}" text-anchor="end" font-size="${fs}" fill="#64748b">${String(val)}</text>`);
     }
-    const tickHours = large ? [0, 24, 48, 72, 96, 120, 144, 168, 180] : [0, 48, 96, 144, 180];
+    const tickStep = large ? (spanH <= 72 ? 12 : 24) : (spanH <= 96 ? 24 : 48);
+    const tickHours = [];
+    for (let h = minH; h <= maxH; h += tickStep) tickHours.push(h);
+    if (tickHours[tickHours.length - 1] !== maxH && (maxH - tickHours[tickHours.length - 1]) >= tickStep * 0.4) tickHours.push(maxH);
     for (const h of tickHours) {
       const x = xOf(h);
       const dtLbl = formatAxisDayTime(ts, h);
       parts.push(`<line x1="${x.toFixed(1)}" y1="${padT}" x2="${x.toFixed(1)}" y2="${H - padB}" stroke="#f1f5f9" stroke-width="1"/>`);
-      if (dtLbl && (h !== 180 || !large)) {
+      if (dtLbl && (h !== maxH || !large)) {
         parts.push(`<text x="${x.toFixed(1)}" y="${H - (large ? 26 : 22)}" text-anchor="middle" font-size="${large ? 11 : 8.5}" font-weight="600" fill="#334155">${escHtml(dtLbl)}</text>`);
         parts.push(`<text x="${x.toFixed(1)}" y="${H - (large ? 10 : 10)}" text-anchor="middle" font-size="${large ? 10.5 : 8.3}" fill="#64748b">+${h}h</text>`);
       } else {
@@ -1978,14 +2217,16 @@
       parts.push(`<line x1="${padL}" y1="${ty.toFixed(1)}" x2="${W - padR}" y2="${ty.toFixed(1)}" stroke="#dc2626" stroke-width="${large ? 1.8 : 1.4}" stroke-dasharray="4,3"/>`);
       parts.push(`<text x="${W - padR - 4}" y="${Math.max(padT + fs, ty - 4).toFixed(1)}" text-anchor="end" font-size="${large ? 11 : 8.8}" font-weight="600" fill="#dc2626">Schwelle ${String(thrVal).replace(".", ",")} ${unit}</text>`);
     }
-    parts.push(`<line x1="${xOf(activeHour).toFixed(1)}" y1="${padT}" x2="${xOf(activeHour).toFixed(1)}" y2="${padT + plotH}" stroke="#64748b" stroke-width="1.2" stroke-dasharray="3,2"/>`);
+    if (activeHour >= minH && activeHour <= maxH) {
+      parts.push(`<line x1="${xOf(activeHour).toFixed(1)}" y1="${padT}" x2="${xOf(activeHour).toFixed(1)}" y2="${padT + plotH}" stroke="#64748b" stroke-width="1.2" stroke-dasharray="3,2"/>`);
+    }
 
     const memPts = showMembers ? ts.filter(p => Array.isArray(p.eps_members) && p.eps_members.length > 0) : [];
     const epsPts = ts.filter(p => p.eps_p10 !== null && p.eps_p90 !== null);
     if (showMembers && memPts.length >= 1) {
       const nMem = Math.max(...memPts.map(p => p.eps_members.length));
-      const sw = large ? 1.15 : 0.9;
-      const op = large ? 0.34 : 0.25;
+      const sw = large ? 1.1 : 0.8;
+      const op = large ? 0.3 : 0.22;
       for (let m = 0; m < nMem; m++) {
         const pts = [];
         for (const p of memPts) {
@@ -2010,11 +2251,25 @@
       parts.push(`<line x1="${xOf(p.hour).toFixed(1)}" y1="${yOf(p.eps_p10).toFixed(1)}" x2="${xOf(p.hour).toFixed(1)}" y2="${yOf(p.eps_p90).toFixed(1)}" stroke="#7c3aed" stroke-width="3.5" opacity="0.65"/>`);
       parts.push(`<circle cx="${xOf(p.hour).toFixed(1)}" cy="${yOf(p.eps_p50).toFixed(1)}" r="3.5" fill="#7c3aed"/>`);
     }
-    const detPts = ts.filter(p => p.det !== null);
-    if (detPts.length >= 2) parts.push(`<polyline points="${detPts.map(p => `${xOf(p.hour).toFixed(1)},${yOf(p.det).toFixed(1)}`).join(" ")}" fill="none" stroke="#0284c7" stroke-width="${large ? 2.6 : 2.1}" stroke-linejoin="round"/>`);
-    for (const p of detPts) {
-      const r = p.hour === activeHour ? (large ? 5.4 : 4.2) : (large ? 2.9 : 2.0);
-      parts.push(`<circle cx="${xOf(p.hour).toFixed(1)}" cy="${yOf(p.det).toFixed(1)}" r="${r}" fill="#0284c7"><title>+${p.hour}h: Hauptlauf ${Number(p.det).toFixed(dec).replace(".", ",")} ${unit}</title></circle>`);
+    if (hasAnyDetArr) {
+      const nRuns = Math.max(...ts.map(p => Array.isArray(p.det_runs) ? p.det_runs.length : 0));
+      for (let rIdx = 0; rIdx < nRuns; rIdx++) {
+        const rPts = ts.filter(p => Array.isArray(p.det_runs) && p.det_runs[rIdx] !== null && p.det_runs[rIdx] !== undefined);
+        const col = runColors[rIdx % runColors.length];
+        const rLbl = (detRunLabels && detRunLabels[rIdx]) ? detRunLabels[rIdx] : `Hauptlauf ${rIdx + 1}`;
+        if (rPts.length >= 2) parts.push(`<polyline points="${rPts.map(p => `${xOf(p.hour).toFixed(1)},${yOf(Number(p.det_runs[rIdx])).toFixed(1)}`).join(" ")}" fill="none" stroke="${col}" stroke-width="${large ? 2.3 : 1.8}" stroke-linejoin="round"/>`);
+        for (const p of rPts) {
+          const r = p.hour === activeHour ? (large ? 5.0 : 3.8) : (large ? 2.6 : 1.8);
+          parts.push(`<circle cx="${xOf(p.hour).toFixed(1)}" cy="${yOf(Number(p.det_runs[rIdx])).toFixed(1)}" r="${r}" fill="${col}"><title>+${p.hour}h: ${escHtml(rLbl)} ${Number(p.det_runs[rIdx]).toFixed(dec).replace(".", ",")} ${unit}</title></circle>`);
+        }
+      }
+    } else {
+      const detPts = ts.filter(p => p.det !== null);
+      if (detPts.length >= 2) parts.push(`<polyline points="${detPts.map(p => `${xOf(p.hour).toFixed(1)},${yOf(p.det).toFixed(1)}`).join(" ")}" fill="none" stroke="#0284c7" stroke-width="${large ? 2.6 : 2.1}" stroke-linejoin="round"/>`);
+      for (const p of detPts) {
+        const r = p.hour === activeHour ? (large ? 5.4 : 4.2) : (large ? 2.9 : 2.0);
+        parts.push(`<circle cx="${xOf(p.hour).toFixed(1)}" cy="${yOf(p.det).toFixed(1)}" r="${r}" fill="#0284c7"><title>+${p.hour}h: Hauptlauf ${Number(p.det).toFixed(dec).replace(".", ",")} ${unit}</title></circle>`);
+      }
     }
     parts.push(`<rect x="${padL}" y="${padT}" width="${plotW}" height="${plotH}" fill="none" stroke="#cbd5e1" stroke-width="1"/>`);
     return `<svg viewBox="0 0 ${W} ${H}">${parts.join("")}</svg>`;
@@ -2056,23 +2311,44 @@
         window.RunCompare.buildLineChartSvg(cmp, state.mode, state.compareChartStyle, { large: true });
     } else if (state.modalChartKind === "hist") {
       const s = d.eps_stats || {};
-      titleEl.textContent = `Ensemble-Verteilung (+${d.hour}h, ${EPS_MEMBERS} Member) – ${d.label}`;
-      subEl.textContent = `${locSub} · Min ${fmtVal(s.min, d.unit, dec)} · Max ${fmtVal(s.max, d.unit, dec)}`;
-      bodyEl.innerHTML = buildMemberHistogramSvg(d.eps_members || [], d.det, d.unit, d.threshold, state.mode === "eps_prob", { large: true });
+      const mi = d.merged_info || null;
+      const mCnt = mi ? (mi.eps_member_count || (mi.det_count || 1) * EPS_MEMBERS) : EPS_MEMBERS;
+      const rLabels = mi ? (mi.runs || []).map(x => x.label) : [];
+      const mergedSubTag = mi ? ` · Kombi-Lauf (${rLabels.join(" + ") || mi.det_count + " Läufe"})` : "";
+      titleEl.textContent = `Ensemble-Verteilung (+${d.hour}h, ${mCnt} Member${mi ? " · Kombi" : ""}) – ${d.label}`;
+      subEl.textContent = `${locSub}${mergedSubTag} · Min ${fmtVal(s.min, d.unit, dec)} · Max ${fmtVal(s.max, d.unit, dec)}`;
+      bodyEl.innerHTML = buildMemberHistogramSvg(d.eps_members || [], d.det, d.unit, d.threshold, state.mode === "eps_prob", {
+        large: true,
+        detValues: mi ? mi.det_values : null,
+        memberRunIndices: mi ? mi.eps_member_runs : null,
+        runLabels: rLabels,
+      });
     } else if (state.modalChartKind === "prob") {
+      const mi = d.merged_info || null;
+      const rLabels = mi ? (mi.runs || []).map(x => x.label) : [];
+      const minH = mi ? Number(mi.overlap_min_h ?? 0) : 0;
+      const maxH = mi ? Number(mi.overlap_max_h ?? MAX_HOUR) : MAX_HOUR;
+      const mergedSubTag = mi ? ` · Kombi-Lauf (${rLabels.join(" + ") || mi.det_count + " Läufe"})` : "";
       titleEl.textContent = `Wahrscheinlichkeit P(${sym} ${String(d.threshold).replace(".", ",")} ${d.unit}) – ${d.label}`;
-      subEl.textContent = `${locSub} · 7,5-Tage-Verlauf 0–${MAX_HOUR} h (ECMWF AIFS-EPS)`;
-      bodyEl.innerHTML = buildProbTimeseriesSvg(d.timeseries || [], d.op, d.threshold, d.unit, d.hour, { large: true });
+      subEl.textContent = `${locSub}${mergedSubTag} · Verlauf ${minH}–${maxH} h (ECMWF AIFS-EPS)`;
+      bodyEl.innerHTML = buildProbTimeseriesSvg(d.timeseries || [], d.op, d.threshold, d.unit, d.hour, { large: true, minH, maxH });
     } else if (state.modalChartKind === "ts") {
-      titleEl.textContent = `7,5-Tage-Verlauf 0–${MAX_HOUR} h – ${d.label}`;
-      subEl.textContent = locSub;
+      const mi = d.merged_info || null;
+      const mCnt = mi ? (mi.eps_member_count || (mi.det_count || 1) * EPS_MEMBERS) : EPS_MEMBERS;
+      const rLabels = mi ? (mi.runs || []).map(x => x.label) : [];
+      const minH = mi ? Number(mi.overlap_min_h ?? 0) : 0;
+      const maxH = mi ? Number(mi.overlap_max_h ?? MAX_HOUR) : MAX_HOUR;
+      const mergedSubTag = mi ? ` · Kombi-Lauf (${rLabels.join(" + ") || mi.det_count + " Läufe"})` : "";
+      titleEl.textContent = `${mi ? "Kombi-Verlauf" : "7,5-Tage-Verlauf"} ${minH}–${maxH} h – ${d.label}`;
+      subEl.textContent = `${locSub}${mergedSubTag}`;
       btnMem.style.display = "inline-block";
       btnMem.classList.toggle("active", state.showMembers);
       btnMem.textContent = state.showMembers ? "Einzelläufe: An" : "Einzelläufe";
-      const tsOpts = { decimals: dec, large: true, showMembers: state.showMembers, showThreshold: state.mode === "eps_prob", threshold: d.threshold };
+      const tsOpts = { decimals: dec, large: true, showMembers: state.showMembers, showThreshold: state.mode === "eps_prob", threshold: d.threshold, minH, maxH, detRunLabels: rLabels };
+      const detLabel = mi ? `${mi.det_count} Hauptläufe` : "Hauptlauf 6h";
       const legendHtml = state.showMembers
-        ? `<span><span style="color:#0284c7;">―</span> Hauptlauf 6h · <span style="color:#7c3aed;">┅</span> Median (P50) · <span style="color:#8b5cf6;">―</span> ${EPS_MEMBERS} Einzelläufe (Maus über Linie für Member-Nr.)</span>`
-        : `<span><span style="color:#0284c7;">―</span> Hauptlauf 6h · <span style="color:#7c3aed;">┅</span> Median (P50) / P10–P90 (6h)</span>`;
+        ? `<span><span style="color:#0284c7;">―</span> ${detLabel} · <span style="color:#7c3aed;">┅</span> Median (P50) · <span style="color:#8b5cf6;">―</span> ${mCnt} Einzelläufe (Maus über Linie für Member-Nr.)</span>`
+        : `<span><span style="color:#0284c7;">―</span> ${detLabel} · <span style="color:#7c3aed;">┅</span> Median (P50) / P10–P90 (6h)</span>`;
       bodyEl.innerHTML = buildTimeseriesSvg(d.timeseries || [], d.unit, d.hour, tsOpts) +
         `<div class="chart-modal-legend">${legendHtml}<span>+${d.hour}h aktiv</span></div>`;
     }
@@ -2131,12 +2407,25 @@
       if (memBtn) memBtn.addEventListener("click", toggleShowMembers);
     };
 
-    const compareBoxHtml = (state.compareActive && state.compareRuns.length && window.RunCompare && state.lastCompareData)
+    const mi = d.merged_info || null;
+    const isMerge = Boolean(mi);
+    const mCnt = mi ? (mi.eps_member_count || (mi.det_count || 1) * EPS_MEMBERS) : EPS_MEMBERS;
+    const rLabels = mi ? (mi.runs || []).map(x => x.label) : [];
+    const minH = mi ? Number(mi.overlap_min_h ?? 0) : 0;
+    const maxH = mi ? Number(mi.overlap_max_h ?? MAX_HOUR) : MAX_HOUR;
+    const runColors = (window.RunCompare && window.RunCompare.RUN_COLORS) || ["#0284c7", "#ea580c", "#16a34a", "#9333ea"];
+    const mergedBannerHtml = mi
+      ? `<div style="font-size:0.78rem;padding:6px 10px;border-radius:8px;background:#f5f3ff;border:1px solid #c4b5fd;color:#5b21b6;margin-bottom:8px;">` +
+        `<strong>⊕ Kombi-Lauf:</strong> ${mi.det_count} Hauptläufe + ${mCnt} EPS-Member (${escHtml(rLabels.join(" + "))}) · +${minH}h bis +${maxH}h` +
+        `${mi.aligned_from ? ` · akkumuliert ab +${minH}h neu gezählt` : ""}` +
+        `</div>`
+      : "";
+    const compareBoxHtml = (!isMerge && state.compareActive && state.compareRuns.length && window.RunCompare && state.lastCompareData)
       ? window.RunCompare.buildCompareBoxHtml(state.lastCompareData, state.mode, state.compareChartStyle)
       : "";
     const isMeanCmp = state.compareActive && state.compareMapMode === "mean";
     const badgeFor = (mKey) => {
-      if (!state.compareActive || !window.RunCompare || !state.lastCompareData) return "";
+      if (isMerge || !state.compareActive || !window.RunCompare || !state.lastCompareData) return "";
       return isMeanCmp
         ? window.RunCompare.getActiveMeanBadgeHtml(state.lastCompareData, mKey)
         : window.RunCompare.getActiveDeltaBadgeHtml(state.lastCompareData, mKey, getActiveRefRun());
@@ -2147,30 +2436,34 @@
     const kpiDeltaSpread = badgeFor("eps_spread");
 
     const sym = d.op === "le" ? "≤" : "≥", s = d.eps_stats;
+    const detValHtml = (mi && Array.isArray(mi.det_values) && mi.det_values.length)
+      ? mi.det_values.map((dv, i) => `<span style="color:${runColors[i % runColors.length]};font-weight:700;" title="${escHtml(dv.label || "")}">${dv.value !== null && dv.value !== undefined ? Number(dv.value).toFixed(dec).replace(".", ",") : "–"}</span>`).join(` <span style="color:var(--muted);font-weight:400;">/</span> `) + ` <span style="font-size:0.78rem;color:var(--muted);font-weight:500;">${escHtml(d.unit)}</span>`
+      : `${fmtVal(d.det, d.unit, dec)}${kpiDeltaDet}`;
     const kpis =
       `<div class="kpi-grid">` +
-        `<div class="kpi"><div class="lbl">Hauptlauf (+${d.hour}h)</div><div class="val">${fmtVal(d.det, d.unit, dec)}${kpiDeltaDet}</div></div>` +
+        `<div class="kpi"><div class="lbl">${mi ? `${mi.det_count} Hauptläufe` : "Hauptlauf"} (+${d.hour}h)</div><div class="val">${detValHtml}</div></div>` +
         `<div class="kpi"><div class="lbl">${escHtml(`P(${sym} ${String(d.threshold).replace(".", ",")} ${d.unit})`)}</div><div class="val">${s.prob !== null ? `${String(s.prob).replace(".", ",")} %` : "–"}${kpiDeltaProb}</div></div>` +
         `<div class="kpi"><div class="lbl">EPS Mittel / Median</div><div class="val">${d.eps_available ? `${fmtVal(s.mean, d.unit, dec)} <span style="font-size:0.78rem;color:var(--muted);font-weight:500;">/ ${fmtVal(s.p50, d.unit, dec)}</span>${kpiDeltaMean}` : "–"}</div></div>` +
         `<div class="kpi"><div class="lbl">Spanne P10–P90 (Spread)</div><div class="val">${d.eps_available ? `${Number(s.p10).toFixed(dec).replace(".", ",")}–${Number(s.p90).toFixed(dec).replace(".", ",")} <span style="font-size:0.78rem;color:var(--muted);font-weight:500;">(${Number(s.spread).toFixed(dec).replace(".", ",")})</span>${kpiDeltaSpread}` : "–"}</div></div>` +
       `</div>`;
 
     const probChartBlock = (state.mode === "eps_prob")
-      ? `<div class="chart-box"><div class="chart-title"><span>Wahrscheinlichkeit P(${escHtml(`${sym} ${String(d.threshold).replace(".", ",")} ${d.unit}`)}) · 0–${MAX_HOUR} h</span><span class="chart-title-tools"><button type="button" class="chart-tool-btn" data-expand-chart="prob" title="Grafik in Großansicht öffnen">⛶</button></span></div>${buildProbTimeseriesSvg(d.timeseries, d.op, d.threshold, d.unit, d.hour)}</div>`
+      ? `<div class="chart-box"><div class="chart-title"><span>Wahrscheinlichkeit P(${escHtml(`${sym} ${String(d.threshold).replace(".", ",")} ${d.unit}`)}) · ${minH}–${maxH} h</span><span class="chart-title-tools"><button type="button" class="chart-tool-btn" data-expand-chart="prob" title="Grafik in Großansicht öffnen">⛶</button></span></div>${buildProbTimeseriesSvg(d.timeseries, d.op, d.threshold, d.unit, d.hour, { minH, maxH })}</div>`
       : "";
 
     let epsBlock = "";
     if (d.eps_available) {
-      epsBlock = `<div class="chart-box"><div class="chart-title"><span>Ensemble-Verteilung (+${d.hour}h, ${EPS_MEMBERS} Member)</span><span class="chart-title-tools"><span>Min ${Number(s.min).toFixed(dec).replace(".", ",")} · Max ${Number(s.max).toFixed(dec).replace(".", ",")} ${d.unit}</span><button type="button" class="chart-tool-btn" data-expand-chart="hist" title="Grafik in Großansicht öffnen">⛶</button></span></div>${buildMemberHistogramSvg(d.eps_members, d.det, d.unit, d.threshold, state.mode === "eps_prob")}</div>`;
+      epsBlock = `<div class="chart-box"><div class="chart-title"><span>Ensemble-Verteilung (+${d.hour}h, ${mCnt} Member${mi ? " · Kombi" : ""})</span><span class="chart-title-tools"><span>Min ${Number(s.min).toFixed(dec).replace(".", ",")} · Max ${Number(s.max).toFixed(dec).replace(".", ",")} ${d.unit}</span><button type="button" class="chart-tool-btn" data-expand-chart="hist" title="Grafik in Großansicht öffnen">⛶</button></span></div>${buildMemberHistogramSvg(d.eps_members, d.det, d.unit, d.threshold, state.mode === "eps_prob", { detValues: mi ? mi.det_values : null, memberRunIndices: mi ? mi.eps_member_runs : null, runLabels: rLabels })}</div>`;
     } else {
-      epsBlock = `<div class="eps-missing-box">Ensemble (${EPS_MEMBERS} Member) für <strong>+${d.hour}h</strong> ist noch nicht im Cache.<br/><button id="btnLoadPointEps" class="small-btn" style="margin-top:8px;">EPS für +${d.hour}h laden</button></div>`;
+      epsBlock = `<div class="eps-missing-box">Ensemble (${mCnt} Member) für <strong>+${d.hour}h</strong> ist noch nicht im Cache.<br/><button id="btnLoadPointEps" class="small-btn" style="margin-top:8px;">EPS für +${d.hour}h laden</button></div>`;
     }
+    const tsDetLbl = mi ? `${mi.det_count} Det` : "Det 6h";
     const tsLegend = state.showMembers
-      ? `<span style="color:#0284c7;">―</span> Det · <span style="color:#7c3aed;">┅</span> P50 · <span style="color:#8b5cf6;">―</span> ${EPS_MEMBERS} Member`
-      : `<span style="color:#0284c7;">―</span> Det 6h · <span style="color:#7c3aed;">┅</span> P50 / P10–P90 (6h)`;
-    const memToggleBtn = `<button type="button" id="btnToggleMembers" class="chart-tool-btn${state.showMembers ? " active" : ""}" title="Alle ${EPS_MEMBERS} einzelnen Ensemble-Läufe darstellen">Einzelläufe</button>`;
-    const tsBlock = `<div class="chart-box"><div class="chart-title"><span>7,5-Tage-Verlauf 0–${MAX_HOUR} h (${escHtml(d.label)})</span><span class="chart-title-tools"><span style="font-weight:500;">${tsLegend}</span>${memToggleBtn}<button type="button" class="chart-tool-btn" data-expand-chart="ts" title="Grafik in Großansicht öffnen">⛶</button></span></div>${buildTimeseriesSvg(d.timeseries, d.unit, d.hour, { decimals: dec, showMembers: state.showMembers, showThreshold: state.mode === "eps_prob", threshold: d.threshold })}</div>`;
-    document.getElementById("detailBody").innerHTML = kpis + compareBoxHtml + probChartBlock + epsBlock + tsBlock;
+      ? `<span style="color:#0284c7;">―</span> ${tsDetLbl} · <span style="color:#7c3aed;">┅</span> P50 · <span style="color:#8b5cf6;">―</span> ${mCnt} Member`
+      : `<span style="color:#0284c7;">―</span> ${tsDetLbl} · <span style="color:#7c3aed;">┅</span> P50 / P10–P90 (6h)`;
+    const memToggleBtn = `<button type="button" id="btnToggleMembers" class="chart-tool-btn${state.showMembers ? " active" : ""}" title="Alle ${mCnt} einzelnen Ensemble-Läufe darstellen">Einzelläufe</button>`;
+    const tsBlock = `<div class="chart-box"><div class="chart-title"><span>${mi ? "Kombi-Verlauf" : "7,5-Tage-Verlauf"} ${minH}–${maxH} h (${escHtml(d.label)})</span><span class="chart-title-tools"><span style="font-weight:500;">${tsLegend}</span>${memToggleBtn}<button type="button" class="chart-tool-btn" data-expand-chart="ts" title="Grafik in Großansicht öffnen">⛶</button></span></div>${buildTimeseriesSvg(d.timeseries, d.unit, d.hour, { decimals: dec, showMembers: state.showMembers, showThreshold: state.mode === "eps_prob", threshold: d.threshold, minH, maxH, detRunLabels: rLabels })}</div>`;
+    document.getElementById("detailBody").innerHTML = mergedBannerHtml + kpis + compareBoxHtml + probChartBlock + epsBlock + tsBlock;
     bindDetailChartButtons();
     const loadBtn = document.getElementById("btnLoadPointEps");
     if (loadBtn) loadBtn.addEventListener("click", () => { state.mode = "eps_mean"; syncModeButtons(); refreshLayer(); });
@@ -2188,6 +2481,8 @@
     const reqId = ++state.pointReqId;
     const signal = newAbortSignal("point");
     const qs = new URLSearchParams({ run: state.meta.run_id, param: state.param, hour: String(state.hour), lat: String(state.selectedPoint.lat), lon: String(state.selectedPoint.lon), threshold: String(state.threshold), op: state.op });
+    const mergeRuns = getActiveMergeRuns();
+    if (mergeRuns.length) qs.set("merge_runs", mergeRuns.join(","));
     if (state.showMembers) qs.set("members", "1");
     if (state.mode === "eps_prob") qs.set("prob_ts", "1");
     try {
@@ -2195,7 +2490,7 @@
       if (!resp.ok || reqId !== state.pointReqId) return;
       const d = await resp.json();
       if (reqId !== state.pointReqId) return;
-      if (state.compareActive && state.compareRuns.length) {
+      if (state.compareActive && state.compareRuns.length && state.compareMapMode !== "merge") {
         const cReqId = ++state.compareReqId;
         const cSignal = newAbortSignal("compare");
         const cqs = new URLSearchParams({
@@ -2344,6 +2639,7 @@
         }
       }
       updateLayerCount();
+      syncLayerSizeControls();
 
       const ar = state.meta.grid.aspect_ratio;
       state.svgW = 1000;
@@ -2424,8 +2720,12 @@
   function stepTime(dir, opts = {}) {
     stopPlay();
     const prevHour = state.hour;
+    const isMerge = getActiveMergeRuns().length > 0;
+    const ov = isMerge ? getMergeOverlapBounds() : null;
     if (is24hParam(state.param)) {
-      const u00 = getUtc00Hours();
+      let u00 = getUtc00Hours();
+      if (ov && ov.valid) u00 = u00.filter(h => h >= ov.minH && h <= ov.maxH);
+      if (!u00.length) return;
       const curIdx = u00.indexOf(state.hour);
       const nextIdx = dir < 0
         ? Math.max(0, (curIdx < 0 ? 0 : curIdx) - 1)
@@ -2433,8 +2733,9 @@
       state.hour = u00[nextIdx];
     } else {
       const st = stepSize();
-      const minH = state.param === "sun12h" ? 12 : 0;
-      state.hour = Math.max(minH, Math.min(MAX_HOUR, state.hour + (dir < 0 ? -st : st)));
+      const minH = (ov && ov.valid) ? ov.minH : (state.param === "sun12h" ? 12 : 0);
+      const maxH = (ov && ov.valid) ? ov.maxH : MAX_HOUR;
+      state.hour = Math.max(minH, Math.min(maxH, state.hour + (dir < 0 ? -st : st)));
     }
     timeSlider.value = String(state.hour);
     if (state.hour === prevHour) return;
@@ -2462,12 +2763,18 @@
     if (state.playing) { stopPlay(); return; }
     state.playing = true; document.getElementById("btnPlay").textContent = "⏸ Pause";
     state.playTimer = setInterval(() => {
+      const isMerge = getActiveMergeRuns().length > 0;
+      const ov = isMerge ? getMergeOverlapBounds() : null;
       if (is24hParam(state.param)) {
-        const u00 = getUtc00Hours();
+        let u00 = getUtc00Hours();
+        if (ov && ov.valid) u00 = u00.filter(h => h >= ov.minH && h <= ov.maxH);
+        if (!u00.length) { stopPlay(); return; }
         const curIdx = u00.indexOf(state.hour);
         state.hour = u00[(curIdx + 1) % u00.length];
       } else {
-        state.hour += stepSize(); if (state.hour > MAX_HOUR) state.hour = 0;
+        const minH = (ov && ov.valid) ? ov.minH : 0;
+        const maxH = (ov && ov.valid) ? ov.maxH : MAX_HOUR;
+        state.hour += stepSize(); if (state.hour > maxH) state.hour = minH;
       }
       timeSlider.value = String(state.hour); refreshLayer();
     }, 950);
@@ -2508,6 +2815,38 @@
   document.getElementById("cbCities").addEventListener("change", () => { renderCities(); updateLayerCount(); });
   document.getElementById("cbExtraCities").addEventListener("change", () => { renderCities(); updateLayerCount(); });
   document.getElementById("opacitySlider").addEventListener("input", e => { syncLayerVisibility(); document.getElementById("opacityVal").textContent = `${e.target.value}%`; });
+  document.querySelectorAll("[data-lsize]").forEach(el => {
+    el.addEventListener("input", () => {
+      const k = el.dataset.lsize;
+      const v = Math.max(50, Math.min(220, Number(el.value) || 100));
+      state.layerSizes[k] = v;
+      const lbl = document.querySelector(`[data-lsize-val="${k}"]`);
+      if (lbl) lbl.textContent = `${Math.round(v)}%`;
+      saveLayerSizes();
+      if (k === "borders") renderBorders();
+      else if (k === "cities" || k === "extraCities") renderCities();
+      else if (k === "contours") {
+        if (_contourSizeTimer) clearTimeout(_contourSizeTimer);
+        _contourSizeTimer = setTimeout(() => {
+          _contourSizeTimer = null;
+          refreshContours(true);
+          if (state.zoom > 1.15) scheduleZoomedRefresh(100);
+        }, 140);
+      }
+    });
+  });
+  const btnResetLayerSizes = document.getElementById("btnResetLayerSizes");
+  if (btnResetLayerSizes) {
+    btnResetLayerSizes.addEventListener("click", () => {
+      state.layerSizes = { ...DEFAULT_LAYER_SIZES };
+      saveLayerSizes();
+      syncLayerSizeControls();
+      renderBorders();
+      renderCities();
+      refreshContours(true);
+      if (state.zoom > 1.15) scheduleZoomedRefresh(100);
+    });
+  }
 
   document.getElementById("btnCloseChartModal").addEventListener("click", closeChartModal);
   document.getElementById("btnModalMembers").addEventListener("click", toggleShowMembers);
@@ -2631,11 +2970,11 @@
   const btnCmpToggle = document.getElementById("btnCompareToggle");
   if (btnCmpToggle) {
     btnCmpToggle.addEventListener("click", () => {
-      if (state.compareActive && state.compareMapMode === "mean") {
+      if (state.compareActive && (state.compareMapMode === "mean" || state.compareMapMode === "merge")) {
         state.compareMapMode = "diff";
       } else {
         state.compareActive = !state.compareActive;
-        if (state.compareActive && state.compareMapMode === "mean") state.compareMapMode = "diff";
+        if (state.compareActive && (state.compareMapMode === "mean" || state.compareMapMode === "merge")) state.compareMapMode = "diff";
       }
       syncCompareRunsWithMeta();
       state.lastContourKey = "";
@@ -2666,12 +3005,35 @@
       refreshLayer(true);
     });
   }
+  const btnMergeToggle = document.getElementById("btnMergeToggle");
+  if (btnMergeToggle) {
+    btnMergeToggle.addEventListener("click", () => {
+      if (state.compareActive && state.compareMapMode === "merge") {
+        state.compareActive = false;
+      } else {
+        state.compareActive = true;
+        state.compareMapMode = "merge";
+        if (state.meta && !state.compareRuns.length) {
+          const others = (state.meta.available_runs || []).map(r => r.run_id).filter(r => r !== state.meta.run_id);
+          if (others.length) state.compareRuns = [others[0]];
+        }
+      }
+      syncCompareRunsWithMeta();
+      state.lastContourKey = "";
+      renderCompareBar();
+      syncScaleInputs();
+      refreshLayer(true);
+    });
+  }
   document.querySelectorAll("#compareMapMode button").forEach(b => {
     b.addEventListener("click", () => {
       state.compareMapMode = b.dataset.cmap;
       if (state.compareMapMode === "mean" && state.meta && state.compareRuns.length < 2) {
         const others = (state.meta.available_runs || []).map(r => r.run_id).filter(r => r !== state.meta.run_id);
         if (others.length >= 2) state.compareRuns = others.slice(0, 2);
+      } else if (state.compareMapMode === "merge" && state.meta && !state.compareRuns.length) {
+        const others = (state.meta.available_runs || []).map(r => r.run_id).filter(r => r !== state.meta.run_id);
+        if (others.length) state.compareRuns = [others[0]];
       }
       state.lastContourKey = "";
       renderCompareBar();
@@ -2695,6 +3057,7 @@
       gustFast: false,
       refRun: getActiveRefRun(),
       meanRuns: getActiveMeanRuns(),
+      mergeRuns: getActiveMergeRuns(),
       visibleBounds: state.meta ? getVisibleBounds() : null,
     }),
     onRegionHighlight: rings => renderRegionHighlight(rings),

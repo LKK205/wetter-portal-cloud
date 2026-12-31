@@ -409,6 +409,10 @@
       ];
       if (d.active_kind === "diff") {
         lines.push(`Gebietsmittel Differenz: ${fmtSigned(a.mean, d.active_unit, dec)} (Min ${fmtSigned(a.min, d.active_unit, dec)} / Max ${fmtSigned(a.max, d.active_unit, dec)})`);
+      } else if (d.active_kind === "merge") {
+        const mi = d.merged_info || {};
+        const epsTxt = mi.eps_member_count > 0 ? ` · ${mi.eps_member_count} EPS-Member` : "";
+        lines.push(`Gebietsmittel Kombi-Lauf (${mi.det_count || (d.used_runs || []).length} Läufe${epsTxt}): ${fmtVal(a.mean, d.active_unit, dec)} (Spanne im Gebiet: ${fmtVal(a.min, d.active_unit, dec)} – ${fmtVal(a.max, d.active_unit, dec)})`);
       } else if (d.active_kind === "mean") {
         lines.push(`Gebietsmittel Lauf-Mittel (${(d.used_runs || []).length} Läufe): ${fmtVal(a.mean, d.active_unit, dec)} (Spanne im Gebiet: ${fmtVal(a.min, d.active_unit, dec)} – ${fmtVal(a.max, d.active_unit, dec)})`);
       } else {
@@ -457,6 +461,7 @@
       const dec = Number.isFinite(Number(d.decimals)) ? Number(d.decimals) : 1;
       const a = d.active_stats || {};
       const isDiff = d.active_kind === "diff";
+      const isMerge = d.active_kind === "merge";
       const isMean = d.active_kind === "mean";
       const fVal = isDiff ? fmtSigned : fmtVal;
 
@@ -483,9 +488,12 @@
         eps_spread: "EPS Spread",
         eps_prob: "Wahrscheinlichkeit",
       };
-      const heroBadge = isMean
-        ? `<span class="reg-badge">⌀ Lauf-Mittel (${(d.used_runs || []).length}×)</span>`
-        : (isDiff ? `<span class="reg-badge">Δ Lauf-Diff</span>` : `<span class="reg-badge">${escHtml(modeLabels[d.mode] || d.mode)}</span>`);
+      const mi = d.merged_info || {};
+      const heroBadge = isMerge
+        ? `<span class="reg-badge">⊕ Kombi-Lauf (${mi.det_count || (d.used_runs || []).length} Läufe${mi.eps_member_count > 0 ? ` · ${mi.eps_member_count} EPS` : ""})</span>`
+        : (isMean
+          ? `<span class="reg-badge">⌀ Lauf-Mittel (${(d.used_runs || []).length}×)</span>`
+          : (isDiff ? `<span class="reg-badge">Δ Lauf-Diff</span>` : `<span class="reg-badge">${escHtml(modeLabels[d.mode] || d.mode)}</span>`));
 
       const heroHtml = `
         <div class="reg-hero">
@@ -655,7 +663,8 @@
         op: ctx.op || "ge",
       });
       if (ctx.gustFast) qs.set("gust_fast", "1");
-      if (ctx.meanRuns && ctx.meanRuns.length) qs.set("mean_runs", ctx.meanRuns.join(","));
+      if (ctx.mergeRuns && ctx.mergeRuns.length) qs.set("merge_runs", ctx.mergeRuns.join(","));
+      else if (ctx.meanRuns && ctx.meanRuns.length) qs.set("mean_runs", ctx.meanRuns.join(","));
       else if (ctx.refRun) qs.set("ref_run", ctx.refRun);
       if (rState.selectedRegion === "CUSTOM_BBOX" && rState.customBbox) {
         qs.set("lat_min", rState.customBbox.lat_min.toFixed(5));

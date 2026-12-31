@@ -449,14 +449,28 @@ class CloudSyncManager:
 
                     # Schneller Skip, wenn exakt dieses .tar-Archiv bereits lokal entpackt vorliegt
                     marker_path = local_target / ".cloud_synced.json"
-                    if fmt == "tar" and updated_utc and marker_path.exists():
+                    if fmt == "tar" and marker_path.exists():
                         try:
                             mk = json.loads(marker_path.read_text(encoding="utf-8"))
-                            if mk.get("slug") == slug and mk.get("updated_utc") == updated_utc:
-                                results.append(f"{model.upper()} {slug} (aktuell)")
-                                self.status["done_runs"] = idx
-                                self.status["pct"] = int((idx / len(tasks)) * 100)
-                                continue
+                            if mk.get("slug") == slug:
+                                mk_upd = str(mk.get("updated_utc") or "")
+                                mk_size = float(mk.get("size_mb") or 0.0)
+                                size_changed = bool(size_mb > 0 and mk_size > 0 and abs(size_mb - mk_size) > 5.0)
+                                # Skip bei identischem Zeitstempel ODER wenn einer von beiden leer war (lsf-Fallback) und Größe passt
+                                if not size_changed and (
+                                    (updated_utc and mk_upd == updated_utc)
+                                    or not updated_utc
+                                    or not mk_upd
+                                ):
+                                    if updated_utc and not mk_upd:
+                                        marker_path.write_text(
+                                            json.dumps({"slug": slug, "updated_utc": updated_utc, "size_mb": size_mb}),
+                                            encoding="utf-8",
+                                        )
+                                    results.append(f"{model.upper()} {slug} (aktuell)")
+                                    self.status["done_runs"] = idx
+                                    self.status["pct"] = int((idx / len(tasks)) * 100)
+                                    continue
                         except Exception:
                             pass
 
@@ -569,7 +583,7 @@ class CloudSyncManager:
                             self.status["detail"] = f"Entpacke {model.upper()} {slug}…"
                             _safe_extract_tar(tmp_tar, local_target)
                             marker_path.write_text(
-                                json.dumps({"slug": slug, "updated_utc": updated_utc}),
+                                json.dumps({"slug": slug, "updated_utc": updated_utc, "size_mb": size_mb}),
                                 encoding="utf-8",
                             )
                         finally:

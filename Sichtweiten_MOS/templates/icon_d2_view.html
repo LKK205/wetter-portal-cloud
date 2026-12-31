@@ -476,7 +476,7 @@
     right: 0;
     top: calc(100% + 6px);
     z-index: 80;
-    width: 280px;
+    width: 320px;
     background: var(--panel);
     border: 1px solid var(--border);
     border-radius: 11px;
@@ -495,6 +495,9 @@
     color: var(--muted);
     padding-bottom: 2px;
     border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
   }
   .layer-pop-grid {
     display: grid;
@@ -510,6 +513,52 @@
     user-select: none;
     font-size: 0.81rem;
   }
+  .layer-style-list { display: flex; flex-direction: column; gap: 5px; }
+  .layer-style-row {
+    display: grid;
+    grid-template-columns: 1fr 88px 38px;
+    align-items: center;
+    gap: 6px;
+    font-size: 0.8rem;
+  }
+  .layer-style-row label {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    cursor: pointer;
+    user-select: none;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .layer-size-slider {
+    width: 100%;
+    accent-color: var(--accent);
+    cursor: pointer;
+    height: 16px;
+  }
+  .layer-size-slider:disabled { opacity: 0.35; cursor: default; }
+  .layer-size-val {
+    font-size: 0.71rem;
+    font-variant-numeric: tabular-nums;
+    color: var(--muted);
+    text-align: right;
+  }
+  .layer-reset-btn {
+    border: 1px solid var(--border);
+    background: transparent;
+    color: var(--muted);
+    font-size: 0.68rem;
+    font-weight: 600;
+    padding: 1px 6px;
+    border-radius: 5px;
+    cursor: pointer;
+    text-transform: none;
+    letter-spacing: 0;
+  }
+  .layer-reset-btn:hover { color: var(--text); border-color: var(--accent); }
+  html.dark-mode .layer-reset-btn { border-color: #334155; color: #94a3b8; }
+  html.dark-mode .layer-reset-btn:hover { color: #f1f5f9; border-color: #3b82f6; }
   .opacity-wrap {
     display: flex;
     align-items: center;
@@ -1094,6 +1143,7 @@
       </div>
       <button type="button" id="btnCompareToggle" class="compare-toggle-btn" title="Aktuellen Lauf mit vorherigen Läufen vergleichen (bis zu 4 Läufe, Karte &amp; Standort-Linienplot)">⇄ Lauf-Vergleich</button>
       <button type="button" id="btnMeanToggle" class="compare-toggle-btn" title="Laufübergreifendes Mittel über aktuellen Lauf und vorherige Läufe (z. B. 12Z + 09Z + 06Z)">⌀ Lauf-Mittel</button>
+      <button type="button" id="btnMergeToggle" class="compare-toggle-btn" title="Mehrere Läufe zu einem Kombi-Lauf mit N Hauptläufen &amp; gepooltem Super-Ensemble zusammenlegen">⊕ Kombi-Lauf</button>
       <button type="button" id="btnRegionToggle" class="compare-toggle-btn" title="Gebietsmittelung über Bundesland, Region, Landkreis oder Ausschnitt">🗺️ Gebietsmittel</button>
     </div>
 
@@ -1112,14 +1162,16 @@
 
     <div id="compareBar" class="compare-bar" role="region" aria-label="Lauf-Vergleich">
       <span class="compare-bar-title" id="compareBaseLabel">Lauf-Vergleich:</span>
+      <span id="compareOverlapInfo" class="compare-overlap-badge" style="display:none;"></span>
       <div id="compareRunList" class="compare-run-list"></div>
       <div class="compare-bar-actions">
         <div class="compare-seg" id="compareMapMode" role="group" aria-label="Karten-Modus">
           <button type="button" data-cmap="diff" class="active" title="Differenzkarte (Aktuell minus gewählter Vergleichslauf)">Karte: Δ Diff</button>
           <button type="button" data-cmap="mean" title="Laufübergreifendes Mittel über den aktuellen Lauf und alle gewählten Läufe (Hauptlauf oder Ensemble-Mittel)">⌀ Lauf-Mittel</button>
-          <button type="button" data-cmap="normal" title="Normale Karte anzeigen (Laufvergleich bleibt rechts im Linienplot aktiv)">Normal</button>
+          <button type="button" data-cmap="merge" title="Mehrere Läufe zu einem Kombi-Lauf (gepoolte EPS-Member + Hauptläufe) zusammenlegen">⊕ Kombi-Lauf</button>
+          <button type="button" data-cmap="normal" title="Normale Karte anzeigen (Multi-Ansicht zeigt alle Läufe nebeneinander ohne Differenz)">Normal</button>
         </div>
-        <button type="button" id="btnOpenMultiDiff" class="small-btn" title="Alle gewählten Lauf-Differenzkarten nebeneinander im Großformat anzeigen">⛶ Multi-Diff Großformat</button>
+        <button type="button" id="btnOpenMultiDiff" class="small-btn" title="Alle gewählten Läufe nebeneinander im Großformat anzeigen">⛶ Multi-Diff Großformat</button>
       </div>
     </div>
 
@@ -1163,21 +1215,49 @@
         </button>
         <div class="layer-popover" id="layerPopover" role="region" aria-label="Karten-Ebenen">
           <div class="layer-pop-section">
-            <div class="layer-pop-title">Basis &amp; Konturen</div>
-            <div class="layer-pop-grid">
-              <label><input type="checkbox" id="cbRelief" checked /> Höhenkarte</label>
-              <label><input type="checkbox" id="cbContours" checked /> Isolinien</label>
+            <div class="layer-pop-title"><span>Basis &amp; Konturen</span><button type="button" id="btnResetLayerSizes" class="layer-reset-btn" title="Alle Größen auf 100 % zurücksetzen">↺ Standard</button></div>
+            <div class="layer-style-list">
+              <div class="layer-style-row" style="grid-template-columns:1fr;"><label><input type="checkbox" id="cbRelief" checked /> Höhenkarte</label></div>
+              <div class="layer-style-row">
+                <label><input type="checkbox" id="cbContours" checked /> Isolinien</label>
+                <input type="range" class="layer-size-slider" id="szContours" data-lsize="contours" min="50" max="220" step="5" value="100" />
+                <span class="layer-size-val" id="szValContours">100%</span>
+              </div>
             </div>
           </div>
           <div class="layer-pop-section">
-            <div class="layer-pop-title">Grenzen &amp; Orientierung</div>
-            <div class="layer-pop-grid">
-              <label><input type="checkbox" id="cbBorders" checked /> Ländergrenzen</label>
-              <label title="Grenzen der deutschen Landkreise und kreisfreien Städte"><input type="checkbox" id="cbCounties" /> Landkreise</label>
-              <label title="Deutsches Bundesautobahnnetz"><input type="checkbox" id="cbAutobahns" /> Autobahnen</label>
-              <label title="Wichtige Flüsse in Deutschland"><input type="checkbox" id="cbRivers" /> Flüsse</label>
-              <label><input type="checkbox" id="cbCities" checked /> Städte</label>
-              <label title="Burg, Ribnitz-Damgarten, Aichstetten, Mittweida, Rüdersdorf"><input type="checkbox" id="cbExtraCities" /> Zusätzliche Städte</label>
+            <div class="layer-pop-title">Grenzen &amp; Orientierung (Dicke / Größe)</div>
+            <div class="layer-style-list">
+              <div class="layer-style-row">
+                <label><input type="checkbox" id="cbBorders" checked /> Ländergrenzen</label>
+                <input type="range" class="layer-size-slider" id="szBorders" data-lsize="borders" min="40" max="300" step="5" value="100" />
+                <span class="layer-size-val" id="szValBorders">100%</span>
+              </div>
+              <div class="layer-style-row">
+                <label title="Grenzen der deutschen Landkreise und kreisfreien Städte"><input type="checkbox" id="cbCounties" /> Landkreise</label>
+                <input type="range" class="layer-size-slider" id="szCounties" data-lsize="counties" min="40" max="300" step="5" value="100" />
+                <span class="layer-size-val" id="szValCounties">100%</span>
+              </div>
+              <div class="layer-style-row">
+                <label title="Deutsches Bundesautobahnnetz"><input type="checkbox" id="cbAutobahns" /> Autobahnen</label>
+                <input type="range" class="layer-size-slider" id="szAutobahns" data-lsize="autobahns" min="40" max="300" step="5" value="100" />
+                <span class="layer-size-val" id="szValAutobahns">100%</span>
+              </div>
+              <div class="layer-style-row">
+                <label title="Wichtige Flüsse in Deutschland"><input type="checkbox" id="cbRivers" /> Flüsse</label>
+                <input type="range" class="layer-size-slider" id="szRivers" data-lsize="rivers" min="40" max="300" step="5" value="100" />
+                <span class="layer-size-val" id="szValRivers">100%</span>
+              </div>
+              <div class="layer-style-row">
+                <label><input type="checkbox" id="cbCities" checked /> Städte</label>
+                <input type="range" class="layer-size-slider" id="szCities" data-lsize="cities" min="50" max="220" step="5" value="100" />
+                <span class="layer-size-val" id="szValCities">100%</span>
+              </div>
+              <div class="layer-style-row">
+                <label title="Burg, Ribnitz-Damgarten, Aichstetten, Mittweida, Rüdersdorf"><input type="checkbox" id="cbExtraCities" /> Zus. Städte</label>
+                <input type="range" class="layer-size-slider" id="szExtraCities" data-lsize="extraCities" min="50" max="220" step="5" value="100" />
+                <span class="layer-size-val" id="szValExtraCities">100%</span>
+              </div>
             </div>
           </div>
           <div class="layer-pop-section">
@@ -1478,11 +1558,27 @@
     compareActive: Boolean(savedView && savedView.compareActive),
     compareRuns: (savedView && Array.isArray(savedView.compareRuns)) ? savedView.compareRuns.slice(0, 3) : [],
     comparePrimaryRef: (savedView && typeof savedView.comparePrimaryRef === "string") ? savedView.comparePrimaryRef : "",
-    compareMapMode: (savedView && ["diff", "mean", "base"].includes(savedView.compareMapMode)) ? savedView.compareMapMode : "diff",
+    compareMapMode: (() => {
+      const m = savedView?.compareMapMode;
+      if (m === "base") return "normal";
+      return ["diff", "mean", "merge", "normal"].includes(m) ? m : "diff";
+    })(),
     compareChartStyle: (savedView && (savedView.compareChartStyle === "diff" || savedView.compareChartStyle === "abs")) ? savedView.compareChartStyle : "abs",
     lastCompareData: null,
     compareAbort: null,
     compareReqId: 0,
+    layerSizes: (() => {
+      const def = { borders: 100, counties: 100, autobahns: 100, rivers: 100, cities: 100, extraCities: 100, contours: 100 };
+      try {
+        const raw = JSON.parse(localStorage.getItem("portal_layer_sizes_v1") || "{}");
+        for (const k of Object.keys(def)) {
+          const n = Number(raw[k]);
+          if (Number.isFinite(n)) def[k] = Math.max(40, Math.min(300, Math.round(n)));
+        }
+      } catch (_e) {}
+      return def;
+    })(),
+    contourScaleTimer: null,
   };
 
   const banner = document.getElementById("banner");
@@ -2046,6 +2142,55 @@
     return state.compareRuns.slice(0, 3);
   }
 
+  function getActiveMergeRuns() {
+    if (!state.compareActive || state.compareMapMode !== "merge" || !state.compareRuns.length) return [];
+    return state.compareRuns.slice(0, 3);
+  }
+
+  function getMergeOverlapBounds() {
+    const mergeRuns = getActiveMergeRuns();
+    if (!state.meta || !mergeRuns.length) return null;
+    const baseMs = parseRunIsoMs(state.meta.run_id);
+    const allIds = [state.meta.run_id, ...mergeRuns];
+    let commonStartMs = -Infinity;
+    let commonEndMs = Infinity;
+    let newestId = state.meta.run_id;
+    let newestMs = -Infinity;
+    for (const rid of allIds) {
+      const rMs = parseRunIsoMs(rid);
+      if (rMs > commonStartMs) commonStartMs = rMs;
+      if (rMs > newestMs) { newestMs = rMs; newestId = rid; }
+      const endMs = rMs + 48 * 3600000;
+      if (endMs < commonEndMs) commonEndMs = endMs;
+    }
+    const minH = Math.max(0, Math.round((commonStartMs - baseMs) / 3600000));
+    const maxH = Math.round((commonEndMs - baseMs) / 3600000);
+    const alignedLbl = allIds.length > 1 ? (String(newestId).slice(11, 13) + "Z") : "";
+    return { minH, maxH, alignedFromLabel: alignedLbl, detCount: allIds.length, epsCount: allIds.length * 20 };
+  }
+
+  function syncSliderBoundsForCompare() {
+    const ov = getMergeOverlapBounds();
+    const minBase = ["gust6h", "gust24h", "sun6h", "sun12h"].includes(state.param) ? state.stepHours : 0;
+    const minAllowed = ov ? Math.max(minBase, ov.minH) : minBase;
+    const maxAllowed = ov ? Math.max(minAllowed, ov.maxH) : 48;
+    if (timeSlider) {
+      timeSlider.min = String(ov ? ov.minH : 0);
+      timeSlider.max = String(ov ? ov.maxH : 48);
+    }
+    if (state.hour < minAllowed) state.hour = minAllowed;
+    if (state.hour > maxAllowed) state.hour = maxAllowed;
+    if (timeSlider) timeSlider.value = String(state.hour);
+  }
+
+  function layerSizeMul(key) {
+    return (Number(state.layerSizes?.[key]) || 100) / 100;
+  }
+
+  function saveLayerSizes() {
+    try { localStorage.setItem("portal_layer_sizes_v1", JSON.stringify(state.layerSizes)); } catch (_e) {}
+  }
+
   function parseRunIsoMs(runId) {
     if (!runId) return 0;
     const m = String(runId).match(/^(\d{4}-\d{2}-\d{2})T(\d{2}):(\d{2})/);
@@ -2069,23 +2214,42 @@
     const bar = document.getElementById("compareBar");
     const btn = document.getElementById("btnCompareToggle");
     const meanBtn = document.getElementById("btnMeanToggle");
+    const mergeBtn = document.getElementById("btnMergeToggle");
+    const ovBadge = document.getElementById("compareOverlapInfo");
     const listEl = document.getElementById("compareRunList");
     const baseLbl = document.getElementById("compareBaseLabel");
     const multiBtn = document.getElementById("btnOpenMultiDiff");
     if (!bar || !btn || !listEl) return;
     const isMean = state.compareActive && state.compareMapMode === "mean";
-    btn.classList.toggle("active", state.compareActive && !isMean);
+    const isMerge = state.compareActive && state.compareMapMode === "merge";
+    const isNormal = state.compareActive && state.compareMapMode === "normal";
+    btn.classList.toggle("active", state.compareActive && !isMean && !isMerge);
     if (meanBtn) meanBtn.classList.toggle("mean-active", isMean);
+    if (mergeBtn) mergeBtn.classList.toggle("merge-active", isMerge);
     bar.classList.toggle("show", state.compareActive);
     bar.classList.toggle("mean-mode", isMean);
+    bar.classList.toggle("merge-mode", isMerge);
     if (!state.meta) return;
     syncCompareRunsWithMeta();
+    syncSliderBoundsForCompare();
     const curRun = (state.meta.available_runs || []).find(r => r.run_id === state.meta.run_id);
     const curShort = curRun ? curRun.label.replace(" (aktuell)", "") : state.meta.run_id;
     if (baseLbl) {
-      baseLbl.textContent = isMean
-        ? `⌀ Lauf-Mittel (${curShort} + gewählte):`
-        : `Aktuell (${curShort}) minus:`;
+      baseLbl.textContent = isMerge
+        ? `⊕ Kombi-Lauf (${curShort} + gewählte):`
+        : (isMean ? `⌀ Lauf-Mittel (${curShort} + gewählte):` : (isNormal ? `Multi-Ansicht (${curShort} + gewählte):` : `Aktuell (${curShort}) minus:`));
+    }
+    if (ovBadge) {
+      const ov = isMerge ? getMergeOverlapBounds() : null;
+      if (ov && ov.maxH >= ov.minH) {
+        ovBadge.style.display = "inline-flex";
+        ovBadge.textContent = `${ov.detCount} Hauptläufe · ~${ov.epsCount} EPS · +${ov.minH}..+${ov.maxH}h${ov.alignedFromLabel ? ` · ab ${ov.alignedFromLabel}` : ""}`;
+      } else if (ov) {
+        ovBadge.style.display = "inline-flex";
+        ovBadge.textContent = "Kein gemeinsamer Zeitraum";
+      } else {
+        ovBadge.style.display = "none";
+      }
     }
     const baseMs = parseRunIsoMs(state.meta.run_id);
     const others = (state.meta.available_runs || []).filter(r => r.run_id !== state.meta.run_id).slice(0, 3);
@@ -2145,9 +2309,15 @@
     });
     if (multiBtn) {
       multiBtn.disabled = !state.compareRuns.length;
-      multiBtn.textContent = state.compareRuns.length > 1
-        ? `⛶ Multi-Diff (${state.compareRuns.length} Karten)`
-        : "⛶ Diff-Großformat";
+      if (isNormal) {
+        multiBtn.textContent = `⛶ Multi-Ansicht (${state.compareRuns.length + 1} Läufe)`;
+        multiBtn.title = "Alle gewählten Läufe nebeneinander im Großformat ohne Differenz anzeigen";
+      } else {
+        multiBtn.textContent = state.compareRuns.length > 1
+          ? `⛶ Multi-Diff (${state.compareRuns.length} Karten)`
+          : "⛶ Diff-Großformat";
+        multiBtn.title = "Alle gewählten Lauf-Differenzkarten nebeneinander im Großformat anzeigen";
+      }
     }
   }
 
@@ -2162,12 +2332,38 @@
       return {
         run_id: rid,
         label: ro ? ro.label.replace(" (aktuell)", "") : rid,
+        deltaH: dh,
+        maxHour: 48,
         deltaText: dh > 0 ? `-${dh}h (+${currentHour()}h vs. +${currentHour() + dh}h)` : `${dh}h`,
       };
     });
-    const baseLayerParams = buildLayerQuery(false);
-    baseLayerParams.delete("ref_run");
-    baseLayerParams.delete("mean_runs");
+    const ov = getScaleOverride();
+    const isScalarPrec = isPrecParam(state.param) && state.mode !== "eps_prob" && state.mode !== "eps_spread";
+    const normalLayerParams = new URLSearchParams({
+      run: state.meta.run_id,
+      param: state.param,
+      hour: String(currentHour()),
+      mode: state.mode,
+      threshold: String(state.threshold),
+      op: state.op,
+    });
+    let effPal = (ov && ov.palette) ? ov.palette : "default";
+    if (isScalarPrec && effPal === "default" && state.precMeteo) effPal = "prec_meteo";
+    if (ov) {
+      if (ov.vmin !== null && ov.vmin !== undefined) normalLayerParams.set("vmin", String(ov.vmin));
+      if (ov.vmax !== null && ov.vmax !== undefined) normalLayerParams.set("vmax", String(ov.vmax));
+      if (ov.cutoff !== null && ov.cutoff !== undefined) normalLayerParams.set("cutoff", String(ov.cutoff));
+    }
+    if (effPal && effPal !== "default") normalLayerParams.set("palette", effPal);
+    if (["t2m", "tmax24h", "tmin24h"].includes(state.param) && state.mode !== "eps_prob" && state.mode !== "eps_spread" && state.tempStep > 0) {
+      normalLayerParams.set("step", String(state.tempStep));
+    }
+    if (state.gustFast && isGustParam(state.param) && state.mode !== "det") normalLayerParams.set("gust_fast", "1");
+
+    const diffLayerParams = buildLayerQuery(false);
+    diffLayerParams.delete("ref_run");
+    diffLayerParams.delete("mean_runs");
+    diffLayerParams.delete("merge_runs");
     const baseContourParams = new URLSearchParams({
       run: state.meta.run_id,
       param: state.param,
@@ -2175,6 +2371,7 @@
       mode: state.mode,
       threshold: String(state.threshold),
       op: state.op,
+      cscale: layerSizeMul("contours").toFixed(2),
     });
     if (state.gustFast && isGustParam(state.param) && state.mode !== "det") baseContourParams.set("gust_fast", "1");
     const pLabel = state.meta.params?.[state.param]?.label || state.param;
@@ -2194,11 +2391,16 @@
     window.RunCompare.openMultiDiffModal({
       modelLabel: "ICON-D2",
       apiPrefix: "/api/icon-d2",
+      viewType: state.compareMapMode === "normal" ? "normal" : "diff",
       paramLabel: pLabel,
       modeLabel: modeNames[state.mode] || state.mode,
+      baseRunId: state.meta.run_id,
+      baseMaxHour: 48,
       baseRunLabel,
       refRuns,
       hour: currentHour(),
+      noZeroHour: ["gust6h", "gust24h", "sun6h", "sun12h"].includes(state.param),
+      stepMod: 1,
       timeText: hm ? `+${hm.hour}h · ${hm.time_short}` : `+${currentHour()}h`,
       aspectRatio: state.meta.grid.aspect_ratio,
       bounds: state.meta.bounds,
@@ -2211,8 +2413,12 @@
       opacity: Number(document.getElementById("opacitySlider").value) / 100,
       showRelief: document.getElementById("cbRelief").checked,
       showContours: document.getElementById("cbContours").checked,
-      baseLayerParams,
+      baseLayerParams: diffLayerParams,
+      diffLayerParams,
+      normalLayerParams,
       baseContourParams,
+      diffContourParams: baseContourParams,
+      normalContourParams: baseContourParams,
       onStep: dir => document.getElementById(dir < 0 ? "btnPrev" : "btnNext")?.click(),
     });
   }
@@ -2226,9 +2432,11 @@
       threshold: String(state.threshold),
       op: state.op,
     });
+    const mergeRuns = getActiveMergeRuns();
     const meanRuns = getActiveMeanRuns();
     const refRun = getActiveRefRun();
-    if (meanRuns.length) qs.set("mean_runs", meanRuns.join(","));
+    if (mergeRuns.length) qs.set("merge_runs", mergeRuns.join(","));
+    else if (meanRuns.length) qs.set("mean_runs", meanRuns.join(","));
     else if (refRun) qs.set("ref_run", refRun);
     const ov = getScaleOverride();
     const isScalarPrec = !refRun && isPrecParam(state.param) && state.mode !== "eps_prob" && state.mode !== "eps_spread";
@@ -2389,9 +2597,15 @@
       lon_max: vb.lon_max.toFixed(5),
       w: state.mapExpanded ? "1400" : "900",
     });
+    const mergeRuns = getActiveMergeRuns();
     const meanRuns = getActiveMeanRuns();
     const refRun = getActiveRefRun();
-    if (meanRuns.length) {
+    contourQs.set("cscale", layerSizeMul("contours").toFixed(2));
+    if (mergeRuns.length) {
+      contourQs.set("merge_runs", mergeRuns.join(","));
+      contourQs.set("threshold", String(state.threshold));
+      contourQs.set("op", state.op);
+    } else if (meanRuns.length) {
       contourQs.set("mean_runs", meanRuns.join(","));
       contourQs.set("threshold", String(state.threshold));
       contourQs.set("op", state.op);
@@ -2597,7 +2811,8 @@
     }
     if (state.countiesD === null) buildOverlayPaths("counties", state.counties);
     const inv = vectorInvScale();
-    const sw = (0.85 * inv).toFixed(2);
+    const sc = layerSizeMul("counties");
+    const sw = (0.85 * inv * sc).toFixed(2);
     const existing = g.querySelector("path[data-role='counties']");
     if (existing) {
       existing.setAttribute("stroke-width", sw);
@@ -2618,8 +2833,9 @@
     }
     if (state.autobahnD === null) buildOverlayPaths("autobahns", state.autobahns);
     const inv = vectorInvScale();
-    const swHalo = (2.4 * inv).toFixed(2);
-    const swLine = (1.35 * inv).toFixed(2);
+    const sc = layerSizeMul("autobahns");
+    const swHalo = (2.4 * inv * sc).toFixed(2);
+    const swLine = (1.35 * inv * sc).toFixed(2);
     const halo = g.querySelector("path[data-role='ab-halo']");
     const line = g.querySelector("path[data-role='ab-line']");
     if (halo && line) {
@@ -2643,10 +2859,11 @@
     }
     if (state.riversMajorD === null || state.riversMinorD === null) buildOverlayPaths("rivers", state.rivers);
     const inv = vectorInvScale();
-    const swMajHalo = (2.7 * inv).toFixed(2);
-    const swMajLine = (1.8 * inv).toFixed(2);
-    const swMinHalo = (2.0 * inv).toFixed(2);
-    const swMinLine = (1.15 * inv).toFixed(2);
+    const sc = layerSizeMul("rivers");
+    const swMajHalo = (2.7 * inv * sc).toFixed(2);
+    const swMajLine = (1.8 * inv * sc).toFixed(2);
+    const swMinHalo = (2.0 * inv * sc).toFixed(2);
+    const swMinLine = (1.15 * inv * sc).toFixed(2);
     const existing = g.querySelectorAll("path[data-role]");
     if (existing.length > 0) {
       existing.forEach(p => {
@@ -2679,7 +2896,7 @@
       const polys = geom.type === "Polygon" ? [geom.coordinates] : geom.coordinates;
       for (const poly of polys) { if (poly[0]) paths.push(ringToPath(poly[0])); }
     }
-    return `<path d="${paths.join(" ")}" fill="none" stroke="rgba(15,23,42,0.78)" stroke-width="${(2.1 * inv).toFixed(2)}" stroke-linejoin="round"/>`;
+    return `<path d="${paths.join(" ")}" fill="none" stroke="rgba(15,23,42,0.78)" stroke-width="${(2.1 * inv * layerSizeMul("borders")).toFixed(2)}" stroke-linejoin="round"/>`;
   }
 
   function renderBorders() {
@@ -2711,34 +2928,37 @@
     const showExtra = Boolean(document.getElementById("cbExtraCities")?.checked);
     if (!showMain && !showExtra) return "";
     const inv = 1 / Math.pow(Math.max(1, z), 0.94);
-    const halo = (3 * inv).toFixed(2);
+    const cSc = layerSizeMul("cities");
+    const ecSc = layerSizeMul("extraCities");
     const out = [];
     if (showMain) {
+      const halo = (3 * inv * cSc).toFixed(2);
       for (const c of state.meta.cities) {
         const [x, y] = projectToSvg(c.lat, c.lon);
         if (x < 0 || x > state.svgW || y < 0 || y > state.svgH) continue;
         if (c.tier === 3) {
-          const s = 5 * inv;
-          const st = 6 * inv;
-          const fs = 14 * inv;
-          out.push(`<polygon points="${x.toFixed(1)},${(y - st).toFixed(1)} ${(x - s).toFixed(1)},${(y + 4 * inv).toFixed(1)} ${(x + s).toFixed(1)},${(y + 4 * inv).toFixed(1)}" fill="#334155" stroke="#fff" stroke-width="${(1.2 * inv).toFixed(2)}"/>`);
-          out.push(`<text class="city-label" x="${(x + 7 * inv).toFixed(1)}" y="${(y + 3 * inv).toFixed(1)}" font-size="${fs.toFixed(2)}" style="font-style:italic;stroke-width:${halo}px">${escHtml(c.name)}</text>`);
+          const s = 5 * inv * cSc;
+          const st = 6 * inv * cSc;
+          const fs = 14 * inv * cSc;
+          out.push(`<polygon points="${x.toFixed(1)},${(y - st).toFixed(1)} ${(x - s).toFixed(1)},${(y + 4 * inv * cSc).toFixed(1)} ${(x + s).toFixed(1)},${(y + 4 * inv * cSc).toFixed(1)}" fill="#334155" stroke="#fff" stroke-width="${(1.2 * inv * cSc).toFixed(2)}"/>`);
+          out.push(`<text class="city-label" x="${(x + 7 * inv * cSc).toFixed(1)}" y="${(y + 3 * inv * cSc).toFixed(1)}" font-size="${fs.toFixed(2)}" style="font-style:italic;stroke-width:${halo}px">${escHtml(c.name)}</text>`);
         } else {
-          const r = (c.tier === 1 ? 5.2 : 3.6) * inv;
-          const fs = (c.tier === 1 ? 18 : 14) * inv;
-          out.push(`<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${r.toFixed(2)}" fill="#0f172a" stroke="#fff" stroke-width="${(1.6 * inv).toFixed(2)}"/>`);
-          out.push(`<text class="city-label" x="${(x + r + 3.5 * inv).toFixed(1)}" y="${(y + 4.5 * inv).toFixed(1)}" font-size="${fs.toFixed(2)}" style="stroke-width:${halo}px">${escHtml(c.name)}</text>`);
+          const r = (c.tier === 1 ? 5.2 : 3.6) * inv * cSc;
+          const fs = (c.tier === 1 ? 18 : 14) * inv * cSc;
+          out.push(`<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${r.toFixed(2)}" fill="#0f172a" stroke="#fff" stroke-width="${(1.6 * inv * cSc).toFixed(2)}"/>`);
+          out.push(`<text class="city-label" x="${(x + r + 3.5 * inv * cSc).toFixed(1)}" y="${(y + 4.5 * inv * cSc).toFixed(1)}" font-size="${fs.toFixed(2)}" style="stroke-width:${halo}px">${escHtml(c.name)}</text>`);
         }
       }
     }
     if (showExtra && Array.isArray(state.meta.extra_cities)) {
-      const r = 4.2 * inv;
-      const fs = 14.5 * inv;
+      const haloE = (3 * inv * ecSc).toFixed(2);
+      const r = 4.2 * inv * ecSc;
+      const fs = 14.5 * inv * ecSc;
       for (const c of state.meta.extra_cities) {
         const [x, y] = projectToSvg(c.lat, c.lon);
         if (x < 0 || x > state.svgW || y < 0 || y > state.svgH) continue;
-        out.push(`<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${r.toFixed(2)}" fill="#1d4ed8" stroke="#fff" stroke-width="${(1.6 * inv).toFixed(2)}"/>`);
-        out.push(`<text class="city-label" x="${(x + r + 3.5 * inv).toFixed(1)}" y="${(y + 4.5 * inv).toFixed(1)}" font-size="${fs.toFixed(2)}" style="fill:#1e3a8a;stroke-width:${halo}px">${escHtml(c.name)}</text>`);
+        out.push(`<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${r.toFixed(2)}" fill="#1d4ed8" stroke="#fff" stroke-width="${(1.6 * inv * ecSc).toFixed(2)}"/>`);
+        out.push(`<text class="city-label" x="${(x + r + 3.5 * inv * ecSc).toFixed(1)}" y="${(y + 4.5 * inv * ecSc).toFixed(1)}" font-size="${fs.toFixed(2)}" style="fill:#1e3a8a;stroke-width:${haloE}px">${escHtml(c.name)}</text>`);
       }
     }
     return out.join("");
@@ -2752,11 +2972,16 @@
   function buildVectorsMarkupAtZoom(z) {
     const inv = 1 / Math.pow(Math.max(1, z), 0.94);
     let extra = "";
+    if (document.getElementById("cbRivers")?.checked) {
+      const rSc = layerSizeMul("rivers");
+      if (state.riversMinorD) extra += `<path d="${state.riversMinorD}" fill="none" stroke="rgba(37,99,235,0.68)" stroke-width="${(1.15 * inv * rSc).toFixed(2)}" stroke-linecap="round" stroke-linejoin="round"/>`;
+      if (state.riversMajorD) extra += `<path d="${state.riversMajorD}" fill="none" stroke="rgba(14,116,214,0.86)" stroke-width="${(1.8 * inv * rSc).toFixed(2)}" stroke-linecap="round" stroke-linejoin="round"/>`;
+    }
     if (document.getElementById("cbCounties")?.checked && state.countiesD) {
-      extra += `<path d="${state.countiesD}" fill="none" stroke="rgba(30,41,59,0.44)" stroke-width="${(0.85 * inv).toFixed(2)}" stroke-linejoin="round"/>`;
+      extra += `<path d="${state.countiesD}" fill="none" stroke="rgba(30,41,59,0.44)" stroke-width="${(0.85 * inv * layerSizeMul("counties")).toFixed(2)}" stroke-linejoin="round"/>`;
     }
     if (document.getElementById("cbAutobahns")?.checked && state.autobahnD) {
-      extra += `<path d="${state.autobahnD}" fill="none" stroke="rgba(217,119,6,0.9)" stroke-width="${(1.35 * inv).toFixed(2)}" stroke-linecap="round" stroke-linejoin="round"/>`;
+      extra += `<path d="${state.autobahnD}" fill="none" stroke="rgba(217,119,6,0.9)" stroke-width="${(1.35 * inv * layerSizeMul("autobahns")).toFixed(2)}" stroke-linecap="round" stroke-linejoin="round"/>`;
     }
     return `<g>${extra}${buildBordersSvgAtZoom(z)}</g><g>${buildCitiesSvgAtZoom(z)}</g>`;
   }
@@ -2913,15 +3138,17 @@
     const cb = document.getElementById("cbContours");
     if (!cb.checked) return;
     const hour = currentHour();
+    const mergeRuns = getActiveMergeRuns();
     const meanRuns = getActiveMeanRuns();
     const refRun = getActiveRefRun();
+    const cscale = layerSizeMul("contours").toFixed(2);
     const supports = Boolean(refRun) || (supportsContoursParam(state.param) &&
       state.mode !== "eps_prob" && state.mode !== "eps_spread");
     if (!supports) {
       state.lastContourKey = "";
       return;
     }
-    const ckey = `${state.meta.run_id}|${refRun}|${meanRuns.join(",")}|${state.param}|${hour}|${state.mode}|${state.mode === "eps_prob" ? state.threshold + state.op : ""}|${state.gustFast ? 1 : 0}|${state.mapExpanded ? 1280 : 800}`;
+    const ckey = `${state.meta.run_id}|${refRun}|${meanRuns.join(",")}|${mergeRuns.join(",")}|${cscale}|${state.param}|${hour}|${state.mode}|${state.mode === "eps_prob" ? state.threshold + state.op : ""}|${state.gustFast ? 1 : 0}|${state.mapExpanded ? 1280 : 800}`;
     if (!force && ckey === state.lastContourKey && contoursImg.src) {
       return;
     }
@@ -2933,8 +3160,13 @@
       hour: String(hour),
       mode: state.mode,
       w: state.mapExpanded ? "1280" : "800",
+      cscale,
     });
-    if (meanRuns.length) {
+    if (mergeRuns.length) {
+      qs.set("merge_runs", mergeRuns.join(","));
+      qs.set("threshold", String(state.threshold));
+      qs.set("op", state.op);
+    } else if (meanRuns.length) {
       qs.set("mean_runs", meanRuns.join(","));
       qs.set("threshold", String(state.threshold));
       qs.set("op", state.op);
@@ -2979,19 +3211,22 @@
     syncLayerVisibility();
     if (updateContours && !cached) contoursImg.style.display = "none";
 
+    const mergeRuns = getActiveMergeRuns();
     const meanRuns = getActiveMeanRuns();
     const refRun = getActiveRefRun();
-    const isMulti = Boolean(refRun) || meanRuns.length > 0;
+    const isMulti = Boolean(refRun) || meanRuns.length > 0 || mergeRuns.length > 0;
     const pLabel = state.meta.params?.[state.param]?.label || state.param;
-    const loadMsg = meanRuns.length
-      ? `⏳ Berechne Lauf-Mittel (${meanRuns.length + 1} Läufe, ${pLabel} +${hour}h)…`
-      : (refRun
-          ? `⏳ Berechne Lauf-Differenz (${pLabel} +${hour}h)…`
-          : (cached
-              ? `⏳ Rendere ${pLabel} +${hour}h…`
-              : (state.mode === "det"
-                  ? `⏳ Lade ${pLabel} +${hour}h vom DWD…`
-                  : `⏳ Lade 20 Ensemble-Member (${pLabel}) +${hour}h…`)));
+    const loadMsg = mergeRuns.length
+      ? `⏳ Berechne Kombi-Lauf (${mergeRuns.length + 1} Läufe, ${pLabel} +${hour}h)…`
+      : (meanRuns.length
+          ? `⏳ Berechne Lauf-Mittel (${meanRuns.length + 1} Läufe, ${pLabel} +${hour}h)…`
+          : (refRun
+              ? `⏳ Berechne Lauf-Differenz (${pLabel} +${hour}h)…`
+              : (cached
+                  ? `⏳ Rendere ${pLabel} +${hour}h…`
+                  : (state.mode === "det"
+                      ? `⏳ Lade ${pLabel} +${hour}h vom DWD…`
+                      : `⏳ Lade 20 Ensemble-Member (${pLabel}) +${hour}h…`))));
     showLoadingDelayed(loadMsg, !cached || isMulti);
 
     if (cached && !isMulti && updateContours) {
@@ -3089,15 +3324,26 @@
 
   function buildMemberHistogramSvg(members, detVal, unit, threshold, showThr, opts = {}) {
     const large = Boolean(opts && opts.large);
-    const valid = members.filter(v => v !== null && v !== undefined).sort((a, b) => a - b);
-    if (!valid.length) return `<div class="placeholder">Keine gültigen Ensemble-Werte an diesem Punkt.</div>`;
+    const detValues = Array.isArray(opts?.detValues) ? opts.detValues.filter(dv => dv && dv.value !== null && dv.value !== undefined) : null;
+    const memberRunIndices = Array.isArray(opts?.memberRunIndices) ? opts.memberRunIndices : null;
+    const runLabels = Array.isArray(opts?.runLabels) ? opts.runLabels : [];
+    const runColors = (window.RunCompare && window.RunCompare.RUN_COLORS) || ["#0284c7", "#ea580c", "#16a34a", "#9333ea"];
+    const entries = [];
+    for (let i = 0; i < members.length; i++) {
+      const v = members[i];
+      if (v !== null && v !== undefined) entries.push({ v, rIdx: memberRunIndices ? (memberRunIndices[i] ?? 0) : -1 });
+    }
+    entries.sort((a, b) => a.v - b.v);
+    if (!entries.length) return `<div class="placeholder">Keine gültigen Ensemble-Werte an diesem Punkt.</div>`;
+    const valid = entries.map(e => e.v);
     const W = large ? 860 : 420;
     const H = large ? 350 : 148;
     const padL = large ? 56 : 42, padR = large ? 22 : 12, padT = large ? 24 : 16, padB = large ? 36 : 24;
     const fs = large ? 12 : 9.5;
     const plotW = W - padL - padR, plotH = H - padT - padB;
     const allVals = valid.slice();
-    if (detVal !== null && detVal !== undefined) allVals.push(detVal);
+    if (detValues && detValues.length) detValues.forEach(dv => allVals.push(dv.value));
+    else if (detVal !== null && detVal !== undefined) allVals.push(detVal);
     if (showThr && Number.isFinite(threshold)) allVals.push(threshold);
     const { yMin, yMax, ticks } = computeNiceIntAxis(Math.min(...allVals), Math.max(...allVals), unit);
     const xOf = i => padL + ((i + 0.5) / valid.length) * plotW;
@@ -3108,18 +3354,29 @@
       parts.push(`<line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}" stroke="#e6ebf1" stroke-width="1"/>`);
       parts.push(`<text x="${padL - 6}" y="${(y + (large ? 4 : 3.5)).toFixed(1)}" text-anchor="end" font-size="${fs}" fill="#64748b">${String(val)}</text>`);
     }
-    const barW = Math.max(large ? 14 : 6, (plotW / valid.length) * 0.68);
-    valid.forEach((v, i) => {
+    const barW = Math.max(large ? 6 : 2.5, (plotW / valid.length) * 0.72);
+    entries.forEach((e, i) => {
+      const v = e.v;
       const x = xOf(i) - barW / 2;
       const yBase = yOf(Math.max(yMin, Math.min(yMax, 0)));
       const yVal = yOf(v);
       const vTxt = `${Number(v).toFixed(1).replace(".", ",")} ${unit}`;
-      parts.push(`<rect x="${x.toFixed(1)}" y="${Math.min(yBase, yVal).toFixed(1)}" width="${barW.toFixed(1)}" height="${Math.max(2, Math.abs(yBase - yVal)).toFixed(1)}" rx="${large ? 3 : 2}" fill="#60a5fa" opacity="0.88"><title>Rang ${i + 1}: ${escHtml(vTxt)}</title></rect>`);
+      const rCol = (e.rIdx >= 0 && runLabels.length > 1) ? runColors[e.rIdx % runColors.length] : "#60a5fa";
+      const rNote = (e.rIdx >= 0 && runLabels[e.rIdx]) ? ` (${runLabels[e.rIdx]})` : "";
+      parts.push(`<rect x="${x.toFixed(1)}" y="${Math.min(yBase, yVal).toFixed(1)}" width="${barW.toFixed(1)}" height="${Math.max(2, Math.abs(yBase - yVal)).toFixed(1)}" rx="${large ? 2.5 : 1.5}" fill="${rCol}" opacity="0.82"><title>Rang ${i + 1}${escHtml(rNote)}: ${escHtml(vTxt)}</title></rect>`);
       if (large && valid.length <= 24) {
         parts.push(`<text x="${xOf(i).toFixed(1)}" y="${(Math.min(yBase, yVal) - 4).toFixed(1)}" text-anchor="middle" font-size="9.5" fill="#64748b">${Number(v).toFixed(1).replace(".", ",")}</text>`);
       }
     });
-    if (detVal !== null && detVal !== undefined) {
+    if (detValues && detValues.length > 1) {
+      detValues.forEach((dv, idx) => {
+        const dy = yOf(dv.value);
+        const col = runColors[idx % runColors.length];
+        const yTxt = Math.max(padT + fs, dy - 3 - (idx % 2) * (large ? 13 : 10));
+        parts.push(`<line x1="${padL}" y1="${dy.toFixed(1)}" x2="${W - padR}" y2="${dy.toFixed(1)}" stroke="${col}" stroke-width="${large ? 2.1 : 1.6}" stroke-dasharray="5,3"/>`);
+        parts.push(`<text x="${padL + 6}" y="${yTxt.toFixed(1)}" font-size="${large ? 11 : 8.8}" font-weight="700" fill="${col}">${escHtml(dv.label)}: ${Number(dv.value).toFixed(1).replace(".", ",")} ${unit}</text>`);
+      });
+    } else if (detVal !== null && detVal !== undefined) {
       const dy = yOf(detVal);
       parts.push(`<line x1="${padL}" y1="${dy.toFixed(1)}" x2="${W - padR}" y2="${dy.toFixed(1)}" stroke="#0f172a" stroke-width="${large ? 2.2 : 1.8}" stroke-dasharray="5,3"/>`);
       parts.push(`<text x="${padL + 6}" y="${Math.max(padT + fs, dy - 4).toFixed(1)}" font-size="${fs}" font-weight="600" fill="#0f172a">Hauptlauf: ${detVal.toFixed(1).replace(".", ",")} ${unit}</text>`);
@@ -3143,7 +3400,10 @@
     const padL = large ? 56 : 42, padR = large ? 28 : 18, padT = large ? 22 : 14, padB = large ? 48 : 36;
     const fs = large ? 12 : 9.5;
     const plotW = W - padL - padR, plotH = H - padT - padB;
-    const xOf = h => padL + (h / 48) * plotW;
+    const minH = (opts && Number.isFinite(Number(opts.minH))) ? Number(opts.minH) : 0;
+    const maxH = (opts && Number.isFinite(Number(opts.maxH))) ? Number(opts.maxH) : 48;
+    const spanH = Math.max(1, maxH - minH);
+    const xOf = h => padL + ((h - minH) / spanH) * plotW;
     const yOf = v => padT + plotH - (v / 100) * plotH;
     const parts = [];
     for (const val of [0, 25, 50, 75, 100]) {
@@ -3152,7 +3412,7 @@
       parts.push(`<text x="${padL - 6}" y="${(y + (large ? 4 : 3.5)).toFixed(1)}" text-anchor="end" font-size="${fs}" fill="#64748b">${val} %</text>`);
     }
     const xStep = large ? 6 : 12;
-    for (let h = 0; h <= 48; h += xStep) {
+    for (let h = minH; h <= maxH; h += xStep) {
       const x = xOf(h);
       const dtLbl = formatAxisDayTime(ts, h);
       parts.push(`<line x1="${x.toFixed(1)}" y1="${padT}" x2="${x.toFixed(1)}" y2="${H - padB}" stroke="#f1f5f9" stroke-width="1"/>`);
@@ -3194,6 +3454,12 @@
     const showMembers = Boolean(opts && opts.showMembers);
     const showThr = Boolean(opts && opts.showThreshold && Number.isFinite(Number(opts.threshold)));
     const thrVal = showThr ? Number(opts.threshold) : null;
+    const minH = (opts && Number.isFinite(Number(opts.minH))) ? Number(opts.minH) : 0;
+    const maxH = (opts && Number.isFinite(Number(opts.maxH))) ? Number(opts.maxH) : 48;
+    const spanH = Math.max(1, maxH - minH);
+    const detRunLabels = Array.isArray(opts?.detRunLabels) ? opts.detRunLabels : [];
+    const runColors = (window.RunCompare && window.RunCompare.RUN_COLORS) || ["#0284c7", "#ea580c", "#16a34a", "#9333ea"];
+    const hasDetRuns = detRunLabels.length > 1 && ts.some(p => Array.isArray(p.det_runs) && p.det_runs.some(v => v !== null && v !== undefined));
     const hasAny = ts.some(p => p.det !== null || p.eps_p50 !== null || p.det_at_ground);
     if (!hasAny) return `<div class="placeholder">Noch keine Zeitschritte im Cache – nutze „Vorladen“ oben rechts.</div>`;
     const W = large ? 860 : 420;
@@ -3204,6 +3470,9 @@
     const vals = [];
     for (const p of ts) {
       if (p.det !== null) vals.push(p.det);
+      if (hasDetRuns && Array.isArray(p.det_runs)) {
+        for (const dv of p.det_runs) if (dv !== null && dv !== undefined) vals.push(dv);
+      }
       if (p.eps_p10 !== null) vals.push(p.eps_p10);
       if (p.eps_p90 !== null) vals.push(p.eps_p90);
       if (p.eps_p50 !== null) vals.push(p.eps_p50);
@@ -3214,7 +3483,7 @@
     if (hsurfM !== null) vals.push(hsurfM);
     if (showThr) vals.push(thrVal);
     const { yMin, yMax, ticks } = computeNiceIntAxis(Math.min(...vals), Math.max(...vals), unit);
-    const xOf = h => padL + (h / 48) * plotW;
+    const xOf = h => padL + ((h - minH) / spanH) * plotW;
     const yOf = v => padT + plotH - ((v - yMin) / (yMax - yMin)) * plotH;
     const parts = [];
     for (const val of ticks) {
@@ -3223,7 +3492,7 @@
       parts.push(`<text x="${padL - 6}" y="${(y + (large ? 4 : 3.5)).toFixed(1)}" text-anchor="end" font-size="${fs}" fill="#64748b">${String(val)}</text>`);
     }
     const xStep = large ? 6 : 12;
-    for (let h = 0; h <= 48; h += xStep) {
+    for (let h = minH; h <= maxH; h += xStep) {
       const x = xOf(h);
       const dtLbl = formatAxisDayTime(ts, h);
       parts.push(`<line x1="${x.toFixed(1)}" y1="${padT}" x2="${x.toFixed(1)}" y2="${H - padB}" stroke="#f1f5f9" stroke-width="1"/>`);
@@ -3281,14 +3550,29 @@
       parts.push(`<line x1="${xOf(p.hour).toFixed(1)}" y1="${yOf(p.eps_p10).toFixed(1)}" x2="${xOf(p.hour).toFixed(1)}" y2="${yOf(p.eps_p90).toFixed(1)}" stroke="#7c3aed" stroke-width="3.5" opacity="0.65"/>`);
       parts.push(`<circle cx="${xOf(p.hour).toFixed(1)}" cy="${yOf(p.eps_p50).toFixed(1)}" r="3.5" fill="#7c3aed"/>`);
     }
-    const detPts = ts.filter(p => p.det !== null);
-    if (detPts.length >= 2) {
-      const lp = detPts.map(p => `${xOf(p.hour).toFixed(1)},${yOf(p.det).toFixed(1)}`).join(" ");
-      parts.push(`<polyline points="${lp}" fill="none" stroke="#0284c7" stroke-width="${large ? 2.7 : 2.2}" stroke-linejoin="round"/>`);
-    }
-    for (const p of detPts) {
-      const r = p.hour === activeHour ? (large ? 5.6 : 4.5) : (large ? 3.4 : 2.7);
-      parts.push(`<circle cx="${xOf(p.hour).toFixed(1)}" cy="${yOf(p.det).toFixed(1)}" r="${r}" fill="#0284c7" stroke="#fff" stroke-width="1.1"><title>+${p.hour}h: Hauptlauf ${Number(p.det).toFixed(dec).replace(".", ",")} ${unit}</title></circle>`);
+    if (hasDetRuns) {
+      for (let rIdx = detRunLabels.length - 1; rIdx >= 0; rIdx--) {
+        const col = runColors[rIdx % runColors.length];
+        const rPts = ts.filter(p => Array.isArray(p.det_runs) && p.det_runs[rIdx] !== null && p.det_runs[rIdx] !== undefined);
+        if (rPts.length >= 2) {
+          const lp = rPts.map(p => `${xOf(p.hour).toFixed(1)},${yOf(p.det_runs[rIdx]).toFixed(1)}`).join(" ");
+          parts.push(`<polyline points="${lp}" fill="none" stroke="${col}" stroke-width="${large ? 2.5 : 2.0}" stroke-linejoin="round"/>`);
+        }
+        for (const p of rPts) {
+          const r = p.hour === activeHour ? (large ? 5.0 : 4.0) : (large ? 3.0 : 2.3);
+          parts.push(`<circle cx="${xOf(p.hour).toFixed(1)}" cy="${yOf(p.det_runs[rIdx]).toFixed(1)}" r="${r}" fill="${col}" stroke="#fff" stroke-width="1.0"><title>+${p.hour}h: ${escHtml(detRunLabels[rIdx])} ${Number(p.det_runs[rIdx]).toFixed(dec).replace(".", ",")} ${unit}</title></circle>`);
+        }
+      }
+    } else {
+      const detPts = ts.filter(p => p.det !== null);
+      if (detPts.length >= 2) {
+        const lp = detPts.map(p => `${xOf(p.hour).toFixed(1)},${yOf(p.det).toFixed(1)}`).join(" ");
+        parts.push(`<polyline points="${lp}" fill="none" stroke="#0284c7" stroke-width="${large ? 2.7 : 2.2}" stroke-linejoin="round"/>`);
+      }
+      for (const p of detPts) {
+        const r = p.hour === activeHour ? (large ? 5.6 : 4.5) : (large ? 3.4 : 2.7);
+        parts.push(`<circle cx="${xOf(p.hour).toFixed(1)}" cy="${yOf(p.det).toFixed(1)}" r="${r}" fill="#0284c7" stroke="#fff" stroke-width="1.1"><title>+${p.hour}h: Hauptlauf ${Number(p.det).toFixed(dec).replace(".", ",")} ${unit}</title></circle>`);
+      }
     }
     if (hsurfM !== null) {
       for (const p of ts) {
@@ -3339,16 +3623,30 @@
         `<div class="compare-legend-strip" style="font-size:0.84rem;margin-bottom:8px;">${legHtml}</div>` +
         window.RunCompare.buildLineChartSvg(cmp, state.mode, state.compareChartStyle, { large: true });
     } else if (state.modalChartKind === "hist") {
+      const mi = d.merged_info || null;
+      const mCnt = mi ? mi.eps_member_count : 20;
+      const rLabels = mi ? (mi.runs || []).map(x => x.label) : [];
+      const hOpts = mi
+        ? { large: true, detValues: mi.det_values, memberRunIndices: mi.eps_member_runs, runLabels: rLabels }
+        : { large: true };
       const s = d.eps_stats || {};
-      titleEl.textContent = `Ensemble-Verteilung (+${d.hour}h, 20 Member) – ${d.label}`;
+      titleEl.textContent = `Ensemble-Verteilung (+${d.hour}h, ${mCnt} Member) – ${d.label}`;
       subEl.textContent = `${locSub} · Min ${fmtVal(s.min, d.unit, dec)} · Max ${fmtVal(s.max, d.unit, dec)}`;
-      bodyEl.innerHTML = buildMemberHistogramSvg(d.eps_members || [], d.det, d.unit, d.threshold, state.mode === "eps_prob", { large: true });
+      bodyEl.innerHTML = buildMemberHistogramSvg(d.eps_members || [], d.det, d.unit, d.threshold, state.mode === "eps_prob", hOpts);
     } else if (state.modalChartKind === "prob") {
+      const mi = d.merged_info || null;
+      const pMinH = mi ? mi.overlap_min_h : 0;
+      const pMaxH = mi ? mi.overlap_max_h : 48;
       titleEl.textContent = `Wahrscheinlichkeit P(${sym} ${String(d.threshold).replace(".", ",")} ${d.unit}) – ${d.label}`;
-      subEl.textContent = `${locSub} · Verlauf 0–48 h (ICON-D2-EPS)`;
-      bodyEl.innerHTML = buildProbTimeseriesSvg(d.timeseries || [], d.op, d.threshold, d.unit, d.hour, { large: true });
+      subEl.textContent = `${locSub} · Verlauf +${pMinH}–+${pMaxH} h (${mi ? `Kombi-Lauf, ${mi.det_count} Läufe` : "ICON-D2-EPS"})`;
+      bodyEl.innerHTML = buildProbTimeseriesSvg(d.timeseries || [], d.op, d.threshold, d.unit, d.hour, { large: true, minH: pMinH, maxH: pMaxH });
     } else if (state.modalChartKind === "ts") {
-      titleEl.textContent = `Zeitverlauf 0–48 h – ${d.label}`;
+      const mi = d.merged_info || null;
+      const tMinH = mi ? mi.overlap_min_h : 0;
+      const tMaxH = mi ? mi.overlap_max_h : 48;
+      const mCnt = mi ? (mi.eps_member_count || mi.det_count * 20) : 20;
+      const rLabels = mi ? (mi.runs || []).map(x => x.label) : [];
+      titleEl.textContent = `Zeitverlauf +${tMinH}–+${tMaxH} h – ${d.label}${mi ? ` (Kombi-Lauf)` : ""}`;
       subEl.textContent = locSub;
       if (d.eps_supported && !d.height_analysis) {
         btnMem.style.display = "inline-block";
@@ -3356,13 +3654,13 @@
         btnMem.textContent = state.showMembers ? "Einzelläufe: An" : "Einzelläufe";
       }
       const tsOpts = d.height_analysis
-        ? { hsurfM: d.height_analysis.hsurf_m, decimals: 0, large: true }
-        : { decimals: dec, large: true, showMembers: state.showMembers, showThreshold: state.mode === "eps_prob", threshold: d.threshold };
+        ? { hsurfM: d.height_analysis.hsurf_m, decimals: 0, large: true, minH: tMinH, maxH: tMaxH }
+        : { decimals: dec, large: true, showMembers: state.showMembers, showThreshold: state.mode === "eps_prob", threshold: d.threshold, minH: tMinH, maxH: tMaxH, detRunLabels: rLabels };
       const legendHtml = d.height_analysis
         ? `<span><span style="color:#0284c7;">―</span> Hauptlauf · <span style="color:#78716c;">┅</span> Modellhöhe (HSURF)</span>`
         : (state.showMembers
-            ? `<span><span style="color:#0284c7;">―</span> Hauptlauf · <span style="color:#7c3aed;">┅</span> Median (P50) · <span style="color:#8b5cf6;">―</span> 20 Einzelläufe (Maus über Linie für Member-Nr.)</span>`
-            : `<span><span style="color:#0284c7;">―</span> Hauptlauf · <span style="color:#7c3aed;">┅</span> Median (P50) / P10–P90</span>`);
+            ? `<span><span style="color:#0284c7;">―</span> ${mi ? `${mi.det_count} Hauptläufe` : "Hauptlauf"} · <span style="color:#7c3aed;">┅</span> Median (P50) · <span style="color:#8b5cf6;">―</span> ${mCnt} Einzelläufe</span>`
+            : `<span><span style="color:#0284c7;">―</span> ${mi ? `${mi.det_count} Hauptläufe` : "Hauptlauf"} · <span style="color:#7c3aed;">┅</span> Median (P50) / P10–P90</span>`);
       bodyEl.innerHTML = buildTimeseriesSvg(d.timeseries || [], d.unit, d.hour, tsOpts) +
         `<div class="chart-modal-legend">${legendHtml}<span>+${d.hour}h aktiv</span></div>`;
     }
@@ -3486,31 +3784,43 @@
 
     const sym = d.op === "le" ? "≤" : "≥";
     const s = d.eps_stats;
+    const mi = d.merged_info || null;
+    const mCnt = mi ? (mi.eps_member_count || mi.det_count * 20) : 20;
+    const rLabels = mi ? (mi.runs || []).map(x => x.label) : [];
+    const tMinH = mi ? mi.overlap_min_h : 0;
+    const tMaxH = mi ? mi.overlap_max_h : 48;
+    const detKpiLbl = mi ? `Hauptläufe (${mi.det_count}×)` : `Hauptlauf (+${d.hour}h)`;
+    const detSub = (mi && Array.isArray(mi.det_values))
+      ? `<div style="font-size:0.71rem;color:var(--muted);font-weight:500;margin-top:2px;">${mi.det_values.map(dv => `${escHtml(dv.label)}: ${dv.value !== null ? escHtml(fmtVal(dv.value, d.unit, dec)) : "–"}`).join(" · ")}</div>`
+      : "";
     const kpis =
       `<div class="kpi-grid">` +
-        `<div class="kpi"><div class="lbl">Hauptlauf (+${d.hour}h)</div><div class="val">${fmtVal(d.det, d.unit, dec)}${kpiDeltaDet}</div></div>` +
+        `<div class="kpi"><div class="lbl">${detKpiLbl}</div><div class="val">${fmtVal(d.det, d.unit, dec)}${kpiDeltaDet}</div>${detSub}</div>` +
         `<div class="kpi"><div class="lbl">${escHtml(`P(${sym} ${String(d.threshold).replace(".", ",")} ${d.unit})`)}</div><div class="val">${s.prob !== null ? `${String(s.prob).replace(".", ",")} %` : "–"}${kpiDeltaProb}</div></div>` +
         `<div class="kpi"><div class="lbl">EPS Mittel / Median</div><div class="val">${d.eps_available ? `${fmtVal(s.mean, d.unit, dec)} <span style="font-size:0.78rem;color:var(--muted);font-weight:500;">/ ${fmtVal(s.p50, d.unit, dec)}</span>${kpiDeltaMean}` : "–"}</div></div>` +
         `<div class="kpi"><div class="lbl">Spanne P10–P90 (Spread)</div><div class="val">${d.eps_available ? `${Number(s.p10).toFixed(dec).replace(".", ",")}–${Number(s.p90).toFixed(dec).replace(".", ",")} <span style="font-size:0.78rem;color:var(--muted);font-weight:500;">(${Number(s.spread).toFixed(dec).replace(".", ",")})</span>${kpiDeltaSpread}` : "–"}</div></div>` +
       `</div>`;
 
     const probChartBlock = (state.mode === "eps_prob" && d.eps_supported)
-      ? `<div class="chart-box"><div class="chart-title"><span>Wahrscheinlichkeit P(${escHtml(`${sym} ${String(d.threshold).replace(".", ",")} ${d.unit}`)}) · 0–48 h</span><span class="chart-title-tools"><button type="button" class="chart-tool-btn" data-expand-chart="prob" title="Grafik in Großansicht öffnen">⛶</button></span></div>${buildProbTimeseriesSvg(d.timeseries, d.op, d.threshold, d.unit, d.hour)}</div>`
+      ? `<div class="chart-box"><div class="chart-title"><span>Wahrscheinlichkeit P(${escHtml(`${sym} ${String(d.threshold).replace(".", ",")} ${d.unit}`)}) · +${tMinH}–+${tMaxH} h</span><span class="chart-title-tools"><button type="button" class="chart-tool-btn" data-expand-chart="prob" title="Grafik in Großansicht öffnen">⛶</button></span></div>${buildProbTimeseriesSvg(d.timeseries, d.op, d.threshold, d.unit, d.hour, { minH: tMinH, maxH: tMaxH })}</div>`
       : "";
 
+    const histOpts = mi
+      ? { detValues: mi.det_values, memberRunIndices: mi.eps_member_runs, runLabels: rLabels }
+      : {};
     const epsBlock = !d.eps_supported
       ? `<div class="eps-missing-box"><strong>${escHtml(d.label)}</strong> ist im DWD ICON-D2-EPS nicht verfügbar (nur Hauptlauf).</div>`
       : (d.eps_available
-        ? `<div class="chart-box"><div class="chart-title"><span>Ensemble-Verteilung (+${d.hour}h, 20 Member)</span><span class="chart-title-tools"><span>Min ${Number(s.min).toFixed(dec).replace(".", ",")} · Max ${Number(s.max).toFixed(dec).replace(".", ",")} ${d.unit}</span><button type="button" class="chart-tool-btn" data-expand-chart="hist" title="Grafik in Großansicht öffnen">⛶</button></span></div>${buildMemberHistogramSvg(d.eps_members, d.det, d.unit, d.threshold, state.mode === "eps_prob")}</div>`
-        : `<div class="eps-missing-box">Ensemble (20 Member) für <strong>+${d.hour}h</strong> ist noch nicht im Cache.<br/><button id="btnLoadPointEps" class="small-btn" style="margin-top:8px;">Ensemble für +${d.hour}h laden (~5–15 s)</button></div>`);
+        ? `<div class="chart-box"><div class="chart-title"><span>Ensemble-Verteilung (+${d.hour}h, ${mCnt} Member${mi ? " · Kombi" : ""})</span><span class="chart-title-tools"><span>Min ${Number(s.min).toFixed(dec).replace(".", ",")} · Max ${Number(s.max).toFixed(dec).replace(".", ",")} ${d.unit}</span><button type="button" class="chart-tool-btn" data-expand-chart="hist" title="Grafik in Großansicht öffnen">⛶</button></span></div>${buildMemberHistogramSvg(d.eps_members, d.det, d.unit, d.threshold, state.mode === "eps_prob", histOpts)}</div>`
+        : `<div class="eps-missing-box">Ensemble (${mCnt} Member) für <strong>+${d.hour}h</strong> ist noch nicht im Cache.<br/><button id="btnLoadPointEps" class="small-btn" style="margin-top:8px;">Ensemble für +${d.hour}h laden (~5–15 s)</button></div>`);
 
     const tsLegend = state.showMembers
-      ? `<span style="color:#0284c7;">―</span> Det · <span style="color:#7c3aed;">┅</span> P50 · <span style="color:#8b5cf6;">―</span> 20 Member`
-      : `<span style="color:#0284c7;">―</span> Det · <span style="color:#7c3aed;">┅</span> P50 / P10–P90`;
+      ? `<span style="color:#0284c7;">―</span> ${mi ? `${mi.det_count} Det` : "Det"} · <span style="color:#7c3aed;">┅</span> P50 · <span style="color:#8b5cf6;">―</span> ${mCnt} Member`
+      : `<span style="color:#0284c7;">―</span> ${mi ? `${mi.det_count} Det` : "Det"} · <span style="color:#7c3aed;">┅</span> P50 / P10–P90`;
     const memToggleBtn = d.eps_supported
-      ? `<button type="button" id="btnToggleMembers" class="chart-tool-btn${state.showMembers ? " active" : ""}" title="Alle 20 einzelnen Ensemble-Läufe darstellen">Einzelläufe</button>`
+      ? `<button type="button" id="btnToggleMembers" class="chart-tool-btn${state.showMembers ? " active" : ""}" title="Alle ${mCnt} einzelnen Ensemble-Läufe darstellen">Einzelläufe</button>`
       : "";
-    const tsBlock = `<div class="chart-box"><div class="chart-title"><span>Zeitverlauf 0–48 h (${escHtml(d.label)})</span><span class="chart-title-tools"><span style="font-weight:500;">${tsLegend}</span>${memToggleBtn}<button type="button" class="chart-tool-btn" data-expand-chart="ts" title="Grafik in Großansicht öffnen">⛶</button></span></div>${buildTimeseriesSvg(d.timeseries, d.unit, d.hour, { decimals: dec, showMembers: state.showMembers, showThreshold: state.mode === "eps_prob", threshold: d.threshold })}</div>`;
+    const tsBlock = `<div class="chart-box"><div class="chart-title"><span>Zeitverlauf +${tMinH}–+${tMaxH} h (${escHtml(d.label)}${mi ? " · Kombi" : ""})</span><span class="chart-title-tools"><span style="font-weight:500;">${tsLegend}</span>${memToggleBtn}<button type="button" class="chart-tool-btn" data-expand-chart="ts" title="Grafik in Großansicht öffnen">⛶</button></span></div>${buildTimeseriesSvg(d.timeseries, d.unit, d.hour, { decimals: dec, showMembers: state.showMembers, showThreshold: state.mode === "eps_prob", threshold: d.threshold, minH: tMinH, maxH: tMaxH, detRunLabels: rLabels })}</div>`;
 
     document.getElementById("detailBody").innerHTML = radarBlock + kpis + compareBoxHtml + probChartBlock + epsBlock + tsBlock;
     bindDetailChartButtons();
@@ -3549,6 +3859,8 @@
     if (state.showMembers) qs.set("members", "1");
     if (state.mode === "eps_prob") qs.set("prob_ts", "1");
     if (state.gustFast && isGustParam(state.param)) qs.set("gust_fast", "1");
+    const mergeRuns = getActiveMergeRuns();
+    if (mergeRuns.length) qs.set("merge_runs", mergeRuns.join(","));
     try {
       const resp = await fetch(`/api/icon-d2/point?${qs.toString()}`, { cache: "no-store", signal });
       if (!resp.ok || reqId !== state.pointReqId) return;
@@ -3967,8 +4279,11 @@
         : Math.min(u00.length - 1, (curIdx < 0 ? 0 : curIdx) + 1);
       state.hour = u00[nextIdx];
     } else {
-      const minH = ["gust6h", "gust24h", "sun6h", "sun12h"].includes(state.param) ? state.stepHours : 0;
-      state.hour = Math.max(minH, Math.min(48, state.hour + (dir < 0 ? -state.stepHours : state.stepHours)));
+      const mOv = getMergeOverlapBounds();
+      const baseMin = ["gust6h", "gust24h", "sun6h", "sun12h"].includes(state.param) ? state.stepHours : 0;
+      const minH = mOv ? Math.max(baseMin, mOv.minH) : baseMin;
+      const maxH = mOv ? Math.max(minH, mOv.maxH) : 48;
+      state.hour = Math.max(minH, Math.min(maxH, state.hour + (dir < 0 ? -state.stepHours : state.stepHours)));
     }
     timeSlider.value = String(state.hour);
     if (state.hour === prevHour) return;
@@ -4008,8 +4323,11 @@
         const curIdx = u00.indexOf(state.hour);
         state.hour = u00[(curIdx + 1) % u00.length];
       } else {
+        const mOv = getMergeOverlapBounds();
+        const minH = mOv ? mOv.minH : 0;
+        const maxH = mOv ? Math.max(minH, mOv.maxH) : 48;
         state.hour = state.hour + state.stepHours;
-        if (state.hour > 48) state.hour = 0;
+        if (state.hour > maxH) state.hour = minH;
       }
       timeSlider.value = String(state.hour);
       refreshLayer();
@@ -4045,21 +4363,84 @@
   }
   updateLayerCount();
 
+  const layerSizeControls = [
+    { key: "contours", sl: "szContours", val: "szValContours", cb: "cbContours", apply: () => {
+      if (state.contourScaleTimer) clearTimeout(state.contourScaleTimer);
+      state.contourScaleTimer = setTimeout(() => {
+        state.contourScaleTimer = null;
+        if (document.getElementById("cbContours")?.checked) {
+          refreshContours(true);
+          if (state.zoom > 1.15) scheduleZoomedRefresh(0);
+          if (window.RunCompare && window.RunCompare.isMultiDiffOpen()) openMultiDiffView();
+        }
+      }, 160);
+    }},
+    { key: "borders", sl: "szBorders", val: "szValBorders", cb: "cbBorders", apply: () => renderBorders() },
+    { key: "counties", sl: "szCounties", val: "szValCounties", cb: "cbCounties", apply: () => renderCounties() },
+    { key: "autobahns", sl: "szAutobahns", val: "szValAutobahns", cb: "cbAutobahns", apply: () => renderAutobahns() },
+    { key: "rivers", sl: "szRivers", val: "szValRivers", cb: "cbRivers", apply: () => renderRivers() },
+    { key: "cities", sl: "szCities", val: "szValCities", cb: "cbCities", apply: () => renderCities() },
+    { key: "extraCities", sl: "szExtraCities", val: "szValExtraCities", cb: "cbExtraCities", apply: () => renderCities() },
+  ];
+  function syncLayerSizeControls() {
+    for (const c of layerSizeControls) {
+      const slEl = document.getElementById(c.sl);
+      const valEl = document.getElementById(c.val);
+      const cbEl = document.getElementById(c.cb);
+      const v = state.layerSizes[c.key] ?? 100;
+      if (slEl) {
+        slEl.value = String(v);
+        slEl.disabled = c.key === "cities"
+          ? !(document.getElementById("cbCities")?.checked)
+          : (cbEl ? !cbEl.checked : false);
+      }
+      if (valEl) valEl.textContent = `${v}%`;
+    }
+  }
+  syncLayerSizeControls();
+  for (const c of layerSizeControls) {
+    const slEl = document.getElementById(c.sl);
+    if (slEl) {
+      slEl.addEventListener("input", () => {
+        const v = Number(slEl.value);
+        state.layerSizes[c.key] = v;
+        const valEl = document.getElementById(c.val);
+        if (valEl) valEl.textContent = `${v}%`;
+        saveLayerSizes();
+        c.apply();
+      });
+    }
+  }
+  const btnResetLayerSizes = document.getElementById("btnResetLayerSizes");
+  if (btnResetLayerSizes) {
+    btnResetLayerSizes.addEventListener("click", () => {
+      state.layerSizes = { borders: 100, counties: 100, autobahns: 100, rivers: 100, cities: 100, extraCities: 100, contours: 100 };
+      saveLayerSizes();
+      syncLayerSizeControls();
+      renderBorders(); renderCounties(); renderAutobahns(); renderRivers(); renderCities();
+      if (document.getElementById("cbContours")?.checked) {
+        refreshContours(true);
+        if (state.zoom > 1.15) scheduleZoomedRefresh(0);
+      }
+    });
+  }
+
   document.getElementById("cbRelief").addEventListener("change", () => { syncLayerVisibility(); updateLayerCount(); });
   document.getElementById("cbContours").addEventListener("change", e => {
     syncLayerVisibility();
     updateLayerCount();
+    syncLayerSizeControls();
     if (e.target.checked) {
       refreshContours(false);
       if (state.zoom > 1.15) scheduleZoomedRefresh(0);
     }
   });
-  document.getElementById("cbBorders").addEventListener("change", () => { renderBorders(); updateLayerCount(); });
-  document.getElementById("cbCounties").addEventListener("change", () => { renderCounties(); updateLayerCount(); });
-  document.getElementById("cbAutobahns").addEventListener("change", () => { renderAutobahns(); updateLayerCount(); });
-  document.getElementById("cbRivers").addEventListener("change", () => { renderRivers(); updateLayerCount(); });
-  document.getElementById("cbCities").addEventListener("change", () => { renderCities(); updateLayerCount(); });
-  document.getElementById("cbExtraCities").addEventListener("change", () => { renderCities(); updateLayerCount(); });
+  document.getElementById("cbBorders").addEventListener("change", () => { renderBorders(); updateLayerCount(); syncLayerSizeControls(); });
+  document.getElementById("cbCounties").addEventListener("change", () => { renderCounties(); updateLayerCount(); syncLayerSizeControls(); });
+  document.getElementById("cbAutobahns").addEventListener("change", () => { renderAutobahns(); updateLayerCount(); syncLayerSizeControls(); });
+  document.getElementById("cbRivers").addEventListener("change", () => { renderRivers(); updateLayerCount(); syncLayerSizeControls(); });
+  document.getElementById("cbCities").addEventListener("change", () => { renderCities(); updateLayerCount(); syncLayerSizeControls(); });
+  document.getElementById("cbExtraCities").addEventListener("change", () => { renderCities(); updateLayerCount(); syncLayerSizeControls(); });
   document.getElementById("cbRadar").addEventListener("change", e => {
     syncLayerVisibility();
     updateLayerCount();
@@ -4314,11 +4695,11 @@
   const btnCmpToggle = document.getElementById("btnCompareToggle");
   if (btnCmpToggle) {
     btnCmpToggle.addEventListener("click", () => {
-      if (state.compareActive && state.compareMapMode === "mean") {
+      if (state.compareActive && (state.compareMapMode === "mean" || state.compareMapMode === "merge")) {
         state.compareMapMode = "diff";
       } else {
         state.compareActive = !state.compareActive;
-        if (state.compareActive && state.compareMapMode === "mean") state.compareMapMode = "diff";
+        if (state.compareActive && (state.compareMapMode === "mean" || state.compareMapMode === "merge")) state.compareMapMode = "diff";
       }
       syncCompareRunsWithMeta();
       state.lastContourKey = "";
@@ -4340,6 +4721,26 @@
           if (state.compareRuns.length < 2 && others.length >= 2) {
             state.compareRuns = others.slice(0, 2);
           }
+        }
+      }
+      syncCompareRunsWithMeta();
+      state.lastContourKey = "";
+      renderCompareBar();
+      syncScaleInputs();
+      refreshLayer(true);
+    });
+  }
+  const btnMergeToggle = document.getElementById("btnMergeToggle");
+  if (btnMergeToggle) {
+    btnMergeToggle.addEventListener("click", () => {
+      if (state.compareActive && state.compareMapMode === "merge") {
+        state.compareActive = false;
+      } else {
+        state.compareActive = true;
+        state.compareMapMode = "merge";
+        if (state.meta && !state.compareRuns.length) {
+          const others = (state.meta.available_runs || []).map(r => r.run_id).filter(r => r !== state.meta.run_id);
+          if (others.length) state.compareRuns = [others[0]];
         }
       }
       syncCompareRunsWithMeta();
@@ -4378,6 +4779,7 @@
       gustFast: state.gustFast && isGustParam(state.param) && state.mode !== "det",
       refRun: getActiveRefRun(),
       meanRuns: getActiveMeanRuns(),
+      mergeRuns: getActiveMergeRuns(),
       visibleBounds: state.meta ? getVisibleBounds() : null,
     }),
     onRegionHighlight: rings => renderRegionHighlight(rings),
