@@ -101,6 +101,8 @@ def _run_rclone_stream(args: Sequence[str], label: str, timeout: int = 900) -> N
     timer.daemon = True
     timer.start()
     tail: List[str] = []
+    key_err: Optional[str] = None
+    _err_markers = ("failed", "error", "error 403", "error 429", "ratelimitexceeded", "quota exceeded")
     try:
         if proc.stdout is not None:
             for raw_line in proc.stdout:
@@ -108,6 +110,10 @@ def _run_rclone_stream(args: Sequence[str], label: str, timeout: int = 900) -> N
                 if not line:
                     continue
                 print(f"  [{label}] {line[:200]}", flush=True)
+                if key_err is None:
+                    low = line.lower()
+                    if any(mk in low for mk in _err_markers):
+                        key_err = line
                 tail.append(line)
                 if len(tail) > 10:
                     del tail[0]
@@ -118,7 +124,70 @@ def _run_rclone_stream(args: Sequence[str], label: str, timeout: int = 900) -> N
     if timed_out.is_set():
         raise subprocess.TimeoutExpired(cmd=cmd, timeout=timeout)
     if rc != 0:
-        raise RuntimeError(f"rclone fehlgeschlagen ({rc}): {' | '.join(tail[-5:])[-600:]}")
+        tail_str = " | ".join(tail[-5:])
+        if key_err and key_err not in tail_str:
+            msg = f"{key_err[:380]} || {tail_str[-200:]}"
+        else:
+            msg = tail_str[:600]
+        raise RuntimeError(f"rclone fehlgeschlagen ({rc}): {msg}")
+
+
+def _is_rate_limit_error(text: str) -> bool:
+    low = (text or "").lower()
+    return any(
+        tok in low
+        for tok in (
+            "ratelimitexceeded",
+            "rate_limit_exceeded",
+            "quota exceeded",
+            "userratelimitexceeded",
+            "too many requests",
+            "429",
+        )
+    )
+
+
+def _upload_tar_with_retry(
+    tar_tmp: pathlib.Path,
+    remote_tar: str,
+    model_label: str,
+    max_attempts: int = 4,
+) -> None:
+    cmd_args = [
+        "copyto",
+        str(tar_tmp),
+        remote_tar,
+        "--drive-chunk-size", "32M",
+        "--timeout", "60s",
+        "--contimeout", "30s",
+        "--retries", "4",
+        "--low-level-retries", "12",
+        "--stats", "15s",
+        "--stats-one-line",
+        "--stats-log-level", "NOTICE",
+    ]
+    for attempt in range(1, max_attempts + 1):
+        try:
+            _run_rclone_stream(cmd_args, label=f"{model_label}-Upload", timeout=900)
+            return
+        except Exception as exc:
+            if attempt >= max_attempts:
+                raise
+            if _is_rate_limit_error(str(exc)):
+                wait_s = min(65, 20 * attempt)
+                print(
+                    f"[{model_label}] Google-Drive Rate-Limit erreicht (Versuch {attempt}/{max_attempts}) "
+                    f"– warte {wait_s} s vor erneutem Upload…",
+                    flush=True,
+                )
+            else:
+                wait_s = 10 * attempt
+                print(
+                    f"[{model_label}] Upload fehlgeschlagen (Versuch {attempt}/{max_attempts}: {exc}) "
+                    f"– warte {wait_s} s…",
+                    flush=True,
+                )
+            time.sleep(wait_s)
 
 
 def _slug_to_run_id(slug: str) -> str:
@@ -244,7 +313,7 @@ def load_remote_manifest(remote: str) -> Dict[str, Any]:
             last_err = str(exc)
             print(f"[Cloud] Hinweis: manifest.json Versuch {attempt}/3 fehlgeschlagen ({exc})", flush=True)
         if attempt < 3:
-            time.sleep(3 * attempt)
+            time.sleep(15 * attempt if _is_rate_limit_error(last_err or "") else 3 * attempt)
 
     if manifest_missing:
         print("[Cloud] Hinweis: Kein manifest.json auf Google Drive gefunden – prüfe vorhandene .tar-Pakete.", flush=True)
@@ -311,7 +380,7 @@ def save_remote_manifest(remote: str, manifest: Dict[str, Any]) -> None:
                     flush=True,
                 )
                 if attempt < 3:
-                    time.sleep(3 * attempt)
+                    time.sleep(15 * attempt if _is_rate_limit_error(str(exc)) else 3 * attempt)
         if last_exc is not None:
             raise last_exc
     finally:
@@ -666,23 +735,7 @@ def run_cloud_preload(
                         f"[{model.upper()}] Starte Upload als 1 .tar-Paket ({size_mb} MB) nach Google Drive…",
                         flush=True,
                     )
-                    _run_rclone_stream(
-                        [
-                            "copyto",
-                            str(tar_tmp),
-                            remote_tar,
-                            "--drive-chunk-size", "32M",
-                            "--timeout", "60s",
-                            "--contimeout", "30s",
-                            "--retries", "3",
-                            "--low-level-retries", "5",
-                            "--stats", "15s",
-                            "--stats-one-line",
-                            "--stats-log-level", "NOTICE",
-                        ],
-                        label=f"{model.upper()}-Upload",
-                        timeout=900,
-                    )
+                    _upload_tar_with_retry(tar_tmp, remote_tar, model.upper())
                 finally:
                     try:
                         if tar_tmp.exists():
