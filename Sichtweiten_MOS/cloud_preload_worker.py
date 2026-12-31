@@ -613,8 +613,8 @@ def main() -> int:
         pass
     sys.stdout.flush()
     sys.stderr.flush()
-    # Nur fehlgeschlagen, wenn KEIN Modell hochgeladen/übersprungen wurde und Fehler auftraten
-    rc = 1 if (res["errors"] and not res["uploaded"] and not res["skipped"]) else 0
+    # Fehler ehrlich als Exit 1 melden, wenn Fehler auftraten und kein einziger Lauf neu hochgeladen wurde
+    rc = 1 if (res["errors"] and not res["uploaded"]) else 0
     os._exit(rc)
 
 

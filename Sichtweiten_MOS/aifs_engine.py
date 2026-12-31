@@ -61,6 +61,7 @@ import icon_eu_engine as eu_mod
 
 AIFS_MIRRORS: Tuple[str, ...] = (
     "https://storage.googleapis.com/ecmwf-open-data/",
+    "https://ecmwf-forecasts.s3.eu-central-1.amazonaws.com/",
     "https://data.ecmwf.int/forecasts/",
 )
 
@@ -510,9 +511,7 @@ AIFS_PARAM_CONFIG: Dict[str, Dict[str, Any]] = {
 
 
 def _atomic_save_npy(path: pathlib.Path, arr: np.ndarray) -> None:
-    tmp = path.with_name(f"{path.stem}.{threading.get_ident()}.tmp.npy")
-    np.save(tmp, arr)
-    os.replace(tmp, path)
+    base_mod._atomic_save_npy(path, arr)
 
 
 def _decode_aifs_europe(raw_bytes: bytes) -> np.ndarray:
@@ -1033,6 +1032,7 @@ class AifsEngine:
         self._eps_ssrd_cache: "OrderedDict[Tuple[str, int], np.ndarray]" = OrderedDict()
         self._eps_summary_cache: "OrderedDict[Tuple[str, str, int], Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]]" = OrderedDict()
         self._contour_png_cache: "OrderedDict[Tuple[Any, ...], bytes]" = OrderedDict()
+        self._overlay_png_cache: "OrderedDict[Tuple[Any, ...], Tuple[bytes, Dict[str, Any]]]" = OrderedDict()
         self._mpl_lock = threading.Lock()
         self._preload_lock = threading.Lock()
         self._preload_cancel = threading.Event()
@@ -1140,6 +1140,9 @@ class AifsEngine:
             keep_slug = base_mod.run_to_slug(keep_run_id) if keep_run_id else ""
             base_mod.prune_old_runs_if_enabled(self.base_dir, keep_model=self.cache_dir.name, keep_slug=keep_slug or None)
             root_cache = self.base_dir / "cache"
+            total_est = self.get_cache_size_bytes(use_cache=True)
+            if total_est <= SOFT_CACHE_BYTES - (128 * 1024 * 1024):
+                return round(total_est / (1024 * 1024), 1)
             total = self.get_cache_size_bytes(use_cache=False)
             if total <= SOFT_CACHE_BYTES:
                 return round(total / (1024 * 1024), 1)
@@ -1196,6 +1199,7 @@ class AifsEngine:
                 self._eps_ssrd_cache.clear()
                 self._eps_summary_cache.clear()
                 self._contour_png_cache.clear()
+                self._overlay_png_cache.clear()
             else:
                 for cache in (
                     self._index_cache,
@@ -1205,6 +1209,7 @@ class AifsEngine:
                     self._eps_ssrd_cache,
                     self._eps_summary_cache,
                     self._contour_png_cache,
+                    self._overlay_png_cache,
                 ):
                     for k in [k for k in cache if k[0] != keep_run_id]:
                         del cache[k]
@@ -1279,39 +1284,8 @@ class AifsEngine:
         return summary
 
     def get_cache_inventory(self) -> Dict[str, Any]:
-        runs: List[Dict[str, Any]] = []
         current_slug = base_mod.run_to_slug(self._active_run) if self._active_run else None
-        if self.cache_dir.exists():
-            dirs = sorted([p for p in self.cache_dir.iterdir() if p.is_dir()], key=lambda x: x.name, reverse=True)
-            if current_slug is None and dirs:
-                current_slug = dirs[0].name
-            for p in dirs:
-                sz = 0
-                cnt = 0
-                for fp in p.rglob("*"):
-                    if fp.is_file() and not fp.name.endswith(base_mod._TEMP_CACHE_SUFFIXES):
-                        try:
-                            sz += fp.stat().st_size
-                            cnt += 1
-                        except OSError:
-                            pass
-                runs.append(
-                    {
-                        "slug": p.name,
-                        "size_mb": round(sz / (1024 * 1024), 1),
-                        "files": cnt,
-                        "is_current": (p.name == current_slug),
-                    }
-                )
-        old_runs = [r for r in runs if not r["is_current"]]
-        return {
-            "current_slug": current_slug,
-            "runs": runs,
-            "old_runs_count": len(old_runs),
-            "old_runs_mb": round(sum(r["size_mb"] for r in old_runs), 1),
-            "current_run_mb": round(sum(r["size_mb"] for r in runs if r["is_current"]), 1),
-            "total_runs_mb": round(sum(r["size_mb"] for r in runs), 1),
-        }
+        return base_mod.scan_model_cache_inventory(self.cache_dir, current_slug)
 
     def clear_cache(
         self,
@@ -1381,30 +1355,35 @@ class AifsEngine:
         cancel_event: Optional[threading.Event] = None,
     ) -> bytes:
         last_err: Optional[Exception] = None
-        for m_idx, base_url in self._ordered_mirrors():
-            url = base_url + rel_path.lstrip("/")
-            for attempt in range(retries):
-                if cancel_event is not None and cancel_event.is_set():
-                    raise InterruptedError("Preload abgebrochen")
-                headers = {"User-Agent": AIFS_USER_AGENT}
-                if byte_range is not None:
-                    headers["Range"] = f"bytes={byte_range[0]}-{byte_range[1]}"
-                req = urllib.request.Request(url, headers=headers)
-                try:
-                    with urllib.request.urlopen(req, timeout=timeout) as resp:
-                        data = resp.read()
-                    self._preferred_mirror_idx = m_idx
-                    return data
-                except urllib.error.HTTPError as exc:
-                    last_err = exc
-                    if exc.code == 404:
-                        break  # Nicht auf diesem Mirror -> nächsten Mirror probieren
-                    if attempt < retries - 1:
-                        time.sleep(0.35 * (attempt + 1))
-                except Exception as exc:
-                    last_err = exc
-                    if attempt < retries - 1:
-                        time.sleep(0.4 * (attempt + 1))
+        # Bei Byte-Range-Requests (Datei existiert laut .index) 2 äußere Durchläufe gegen kurzzeitige CDN-404s
+        max_rounds = 2 if byte_range is not None else 1
+        for round_idx in range(max_rounds):
+            if round_idx > 0:
+                time.sleep(2.0 * round_idx)
+            for m_idx, base_url in self._ordered_mirrors():
+                url = base_url + rel_path.lstrip("/")
+                for attempt in range(retries):
+                    if cancel_event is not None and cancel_event.is_set():
+                        raise InterruptedError("Preload abgebrochen")
+                    headers = {"User-Agent": AIFS_USER_AGENT}
+                    if byte_range is not None:
+                        headers["Range"] = f"bytes={byte_range[0]}-{byte_range[1]}"
+                    req = urllib.request.Request(url, headers=headers)
+                    try:
+                        with urllib.request.urlopen(req, timeout=timeout) as resp:
+                            data = resp.read()
+                        self._preferred_mirror_idx = m_idx
+                        return data
+                    except urllib.error.HTTPError as exc:
+                        last_err = exc
+                        if exc.code == 404:
+                            break  # Nicht auf diesem Mirror -> nächsten Mirror probieren
+                        if attempt < retries - 1:
+                            time.sleep(0.35 * (attempt + 1))
+                    except Exception as exc:
+                        last_err = exc
+                        if attempt < retries - 1:
+                            time.sleep(0.4 * (attempt + 1))
         raise RuntimeError(f"ECMWF AIFS Download fehlgeschlagen ({rel_path}): {last_err}")
 
     def _http_exists_rel(self, rel_path: str, timeout: int = 6) -> bool:
@@ -1680,7 +1659,14 @@ class AifsEngine:
     def _eps_stem(self, cache_key: str, hour: int) -> str:
         return f"eps_{cache_key}_h{int(hour):03d}"
 
-    def is_det_cached(self, run_id: str, param: str, hour: int) -> bool:
+    def _list_run_files(self, run_id: str) -> set:
+        rd = self._run_dir(run_id)
+        try:
+            return set(os.listdir(rd))
+        except OSError:
+            return set()
+
+    def is_det_cached(self, run_id: str, param: str, hour: int, files_set: Optional[set] = None) -> bool:
         h = int(hour)
         if param in ("tot_prec", "snow_prec") and h == 0:
             return True
@@ -1688,28 +1674,34 @@ class AifsEngine:
             if h == 0:
                 return True
             prev_h = max(0, h - AIFS_PREC_WINDOWS[param])
-            return self.is_det_cached(run_id, "tot_prec", h) and self.is_det_cached(run_id, "tot_prec", prev_h)
+            return self.is_det_cached(run_id, "tot_prec", h, files_set=files_set) and self.is_det_cached(run_id, "tot_prec", prev_h, files_set=files_set)
         if param in AIFS_SNOW_WINDOWS:
             if h == 0:
                 return True
             prev_h = max(0, h - AIFS_SNOW_WINDOWS[param])
-            return self.is_det_cached(run_id, "snow_prec", h) and self.is_det_cached(run_id, "snow_prec", prev_h)
+            return self.is_det_cached(run_id, "snow_prec", h, files_set=files_set) and self.is_det_cached(run_id, "snow_prec", prev_h, files_set=files_set)
         if param in ("tmax24h", "tmin24h"):
-            return all(self.is_det_cached(run_id, "t2m", sh) for sh in self._temp24h_sub_hours(h))
+            return all(self.is_det_cached(run_id, "t2m", sh, files_set=files_set) for sh in self._temp24h_sub_hours(h))
         if param == "gust24h":
-            return all(self.is_det_cached(run_id, "gust", sh) for sh in self._temp24h_sub_hours(h))
+            return all(self.is_det_cached(run_id, "gust", sh, files_set=files_set) for sh in self._temp24h_sub_hours(h))
         if param == "sun6h":
-            return h == 0 or self._det_path(run_id, "SUN_6H", h).exists()
+            if h == 0:
+                return True
+            return (f"det_SUN_6H_h{h:03d}.npy" in files_set) if files_set is not None else self._det_path(run_id, "SUN_6H", h).exists()
         if param in ("sun12h", "sun24h"):
             win = 12 if param == "sun12h" else 24
             subs = self._sun_6h_sub_hours(h, win)
-            return bool(subs) and all(self._det_path(run_id, "SUN_6H", sh).exists() for sh in subs)
+            if not subs:
+                return False
+            if files_set is not None:
+                return all(f"det_SUN_6H_h{sh:03d}.npy" in files_set for sh in subs)
+            return all(self._det_path(run_id, "SUN_6H", sh).exists() for sh in subs)
         if param not in AIFS_PARAM_CONFIG:
             return False
         ck = AIFS_PARAM_CONFIG[param]["cache_key"]
-        return self._det_path(run_id, ck, h).exists()
+        return (f"det_{ck}_h{h:03d}.npy" in files_set) if files_set is not None else self._det_path(run_id, ck, h).exists()
 
-    def is_eps_cached(self, run_id: str, param: str, hour: int) -> bool:
+    def is_eps_cached(self, run_id: str, param: str, hour: int, files_set: Optional[set] = None) -> bool:
         h = int(hour)
         if param in ("tot_prec", "snow_prec") and h == 0:
             return True
@@ -1717,28 +1709,29 @@ class AifsEngine:
             if h == 0:
                 return True
             prev_h = max(0, h - AIFS_PREC_WINDOWS[param])
-            return self.is_eps_cached(run_id, "tot_prec", h) and self.is_eps_cached(run_id, "tot_prec", prev_h)
+            return self.is_eps_cached(run_id, "tot_prec", h, files_set=files_set) and self.is_eps_cached(run_id, "tot_prec", prev_h, files_set=files_set)
         if param in AIFS_SNOW_WINDOWS:
             if h == 0:
                 return True
             prev_h = max(0, h - AIFS_SNOW_WINDOWS[param])
-            return self.is_eps_cached(run_id, "snow_prec", h) and self.is_eps_cached(run_id, "snow_prec", prev_h)
+            return self.is_eps_cached(run_id, "snow_prec", h, files_set=files_set) and self.is_eps_cached(run_id, "snow_prec", prev_h, files_set=files_set)
         if param in ("tmax24h", "tmin24h"):
-            return all(self.is_eps_cached(run_id, "t2m", sh) for sh in self._temp24h_sub_hours(h))
+            return all(self.is_eps_cached(run_id, "t2m", sh, files_set=files_set) for sh in self._temp24h_sub_hours(h))
         if param == "gust24h":
-            return all(self.is_eps_cached(run_id, "gust", sh) for sh in self._temp24h_sub_hours(h))
+            return all(self.is_eps_cached(run_id, "gust", sh, files_set=files_set) for sh in self._temp24h_sub_hours(h))
         if param == "sun6h":
-            return h == 0 or base_mod.eps_cache_exists(self._run_dir(run_id), self._eps_stem("SUN_6H", h))
+            return h == 0 or base_mod.eps_cache_exists(self._run_dir(run_id), self._eps_stem("SUN_6H", h), files_set=files_set)
         if param in ("sun12h", "sun24h"):
             win = 12 if param == "sun12h" else 24
             subs = self._sun_6h_sub_hours(h, win)
+            rd = self._run_dir(run_id)
             return bool(subs) and all(
-                base_mod.eps_cache_exists(self._run_dir(run_id), self._eps_stem("SUN_6H", sh)) for sh in subs
+                base_mod.eps_cache_exists(rd, self._eps_stem("SUN_6H", sh), files_set=files_set) for sh in subs
             )
         if param not in AIFS_PARAM_CONFIG:
             return False
         ck = AIFS_PARAM_CONFIG[param]["cache_key"]
-        return base_mod.eps_cache_exists(self._run_dir(run_id), self._eps_stem(ck, h))
+        return base_mod.eps_cache_exists(self._run_dir(run_id), self._eps_stem(ck, h), files_set=files_set)
 
     # ---------------- Hauptlauf-Abruf (aifs-single) ----------------
 
@@ -1876,7 +1869,6 @@ class AifsEngine:
                     if progress_cb is not None:
                         progress_cb(sh)
 
-            base_mod.invalidate_cache_size(self.base_dir / "cache")
             if enforce_cache:
                 self.enforce_cache_limit(keep_run_id=run_id)
         finally:
@@ -2014,7 +2006,6 @@ class AifsEngine:
                 raise ValueError(f"Unbekannter AIFS-Parameter: {param}")
 
             _atomic_save_npy(path, arr)
-            base_mod.invalidate_cache_size(self.base_dir / "cache")
             self._put_det_mem(run_id, param, h, arr)
             if enforce_cache:
                 self.enforce_cache_limit(keep_run_id=run_id)
@@ -2168,7 +2159,6 @@ class AifsEngine:
                         if hour_done_cb is not None:
                             hour_done_cb(sh)
 
-            base_mod.invalidate_cache_size(self.base_dir / "cache")
             if enforce_cache:
                 self.enforce_cache_limit(keep_run_id=run_id)
         finally:
@@ -2349,7 +2339,6 @@ class AifsEngine:
             base_mod.save_eps_stack(run_dir, stem, stack)
             summary = base_mod.compute_and_save_eps_summary(run_dir, f"{param}_h{h:03d}", stack)
             self._put_eps_summary_mem((run_id, param, h), summary)
-            base_mod.invalidate_cache_size(self.base_dir / "cache")
             self._put_eps_raw_mem(run_id, param, h, stack)
             if enforce_cache:
                 self.enforce_cache_limit(keep_run_id=run_id)
@@ -2435,6 +2424,26 @@ class AifsEngine:
         bbox: Optional[Tuple[float, float, float, float]] = None,
         out_w: int = 1000,
     ) -> Tuple[bytes, Dict[str, Any]]:
+        fx0, fy0, fx1, fy1, is_full = eu_mod.eu_parse_bbox_fractions(bbox)
+        rw, rh = eu_mod.eu_compute_output_size(fx0, fy0, fx1, fy1, out_w=out_w)
+        bbox_key = "full" if is_full else (round(fx0, 4), round(fy0, 4), round(fx1, 4), round(fy1, 4))
+        okey = (
+            "std", run_id, param, int(hour), mode,
+            None if threshold is None else round(float(threshold), 3),
+            op,
+            None if vmin is None else round(float(vmin), 3),
+            None if vmax is None else round(float(vmax), 3),
+            None if cutoff is None else round(float(cutoff), 3),
+            palette,
+            None if step is None else round(float(step), 3),
+            bbox_key, rw, rh,
+        )
+        with self._mem_lock:
+            hit = self._overlay_png_cache.get(okey)
+            if hit is not None:
+                self._overlay_png_cache.move_to_end(okey)
+                return hit
+
         field, legend, eff_cutoff, bins = self.compute_layer(
             run_id=run_id,
             param=param,
@@ -2448,8 +2457,6 @@ class AifsEngine:
             palette=palette,
             step=step,
         )
-        fx0, fy0, fx1, fy1, _is_full = eu_mod.eu_parse_bbox_fractions(bbox)
-        rw, rh = eu_mod.eu_compute_output_size(fx0, fy0, fx1, fy1, out_w=out_w)
         if bins is not None:
             clamp_low = (
                 legend.get("palette", "default") != "prec_meteo"
@@ -2470,8 +2477,14 @@ class AifsEngine:
 
         img = Image.fromarray(rgba_hi, mode="RGBA")
         buf = io.BytesIO()
-        img.save(buf, format="PNG", compress_level=3)
-        return buf.getvalue(), legend
+        img.save(buf, format="PNG", compress_level=1)
+        out = (buf.getvalue(), legend)
+        with self._mem_lock:
+            self._overlay_png_cache[okey] = out
+            self._overlay_png_cache.move_to_end(okey)
+            while len(self._overlay_png_cache) > 48:
+                self._overlay_png_cache.popitem(last=False)
+        return out
 
     def render_contours_png(
         self,
@@ -2634,6 +2647,24 @@ class AifsEngine:
         bbox: Optional[Tuple[float, float, float, float]] = None,
         out_w: int = 1000,
     ) -> Tuple[bytes, Dict[str, Any]]:
+        fx0, fy0, fx1, fy1, is_full = eu_mod.eu_parse_bbox_fractions(bbox)
+        rw, rh = eu_mod.eu_compute_output_size(fx0, fy0, fx1, fy1, out_w=out_w)
+        bbox_key = "full" if is_full else (round(fx0, 4), round(fy0, 4), round(fx1, 4), round(fy1, 4))
+        okey = (
+            "diff", run_id, ref_run_id, param, int(hour), mode,
+            None if threshold is None else round(float(threshold), 3),
+            op,
+            None if vmin is None else round(float(vmin), 3),
+            None if vmax is None else round(float(vmax), 3),
+            None if cutoff is None else round(float(cutoff), 3),
+            palette, bbox_key, rw, rh,
+        )
+        with self._mem_lock:
+            hit = self._overlay_png_cache.get(okey)
+            if hit is not None:
+                self._overlay_png_cache.move_to_end(okey)
+                return hit
+
         diff, legend, eff_cut = self.compute_diff_layer(
             run_id=run_id,
             ref_run_id=ref_run_id,
@@ -2647,13 +2678,17 @@ class AifsEngine:
             cutoff=cutoff,
             palette=palette,
         )
-        fx0, fy0, fx1, fy1, _is_full = eu_mod.eu_parse_bbox_fractions(bbox)
-        rw, rh = eu_mod.eu_compute_output_size(fx0, fy0, fx1, fy1, out_w=out_w)
         rgba = base_mod.apply_colormap_rgba(diff, legend["stops"], cutoff=eff_cut, symmetric_cutoff=True)
         img_tmp = base_mod.resample_rgba_bbox(rgba, fx0, fy0, fx1, fy1, rw, rh)
         buf = io.BytesIO()
-        img_tmp.save(buf, format="PNG", compress_level=3)
-        return buf.getvalue(), legend
+        img_tmp.save(buf, format="PNG", compress_level=1)
+        out = (buf.getvalue(), legend)
+        with self._mem_lock:
+            self._overlay_png_cache[okey] = out
+            self._overlay_png_cache.move_to_end(okey)
+            while len(self._overlay_png_cache) > 48:
+                self._overlay_png_cache.popitem(last=False)
+        return out
 
     def render_diff_contours_png(
         self,
@@ -2694,9 +2729,12 @@ class AifsEngine:
             return base_mod._EMPTY_PNG_1X1
 
         sigma = 0.85
-        w = gaussian_filter(valid.astype(np.float32), sigma=sigma)
-        filled = np.where(valid, diff, 0.0).astype(np.float32)
-        sm = np.where(w > 0.5, gaussian_filter(filled, sigma=sigma) / np.maximum(w, 1e-6), np.nan)
+        if np.all(valid):
+            sm = gaussian_filter(diff.astype(np.float32, copy=False), sigma=sigma)
+        else:
+            w = gaussian_filter(valid.astype(np.float32), sigma=sigma)
+            filled = np.where(valid, diff, 0.0).astype(np.float32)
+            sm = np.where(w > 0.5, gaussian_filter(filled, sigma=sigma) / np.maximum(w, 1e-6), np.nan)
         fmin, fmax = float(np.nanmin(sm)), float(np.nanmax(sm))
         neg_lv, pos_lv = base_mod.diff_contour_levels(param, mode, float(legend["vmax"]))
         act_neg = [lv for lv in neg_lv if fmin < lv < fmax]
@@ -2725,9 +2763,7 @@ class AifsEngine:
                 csp = ax.contour(sm, levels=act_pos, colors="#991b1b", linewidths=1.15 * sc, alpha=0.9)
                 for txt in ax.clabel(csp, inline=True, inline_spacing=4, fmt="%+g", fontsize=8.4 * sc, colors="#991b1b"):
                     txt.set_path_effects([pe.withStroke(linewidth=2.3 * sc, foreground="white", alpha=0.92)])
-            buf = io.BytesIO()
-            canvas.print_png(buf)
-            png_out = buf.getvalue()
+            png_out = base_mod.encode_mpl_canvas_png(canvas)
 
         with self._mem_lock:
             self._contour_png_cache[ckey] = png_out
@@ -2840,6 +2876,27 @@ class AifsEngine:
         bbox: Optional[Tuple[float, float, float, float]] = None,
         out_w: int = 1000,
     ) -> Tuple[bytes, Dict[str, Any]]:
+        fx0, fy0, fx1, fy1, is_full = eu_mod.eu_parse_bbox_fractions(bbox)
+        rw, rh = eu_mod.eu_compute_output_size(fx0, fy0, fx1, fy1, out_w=out_w)
+        bbox_key = "full" if is_full else (round(fx0, 4), round(fy0, 4), round(fx1, 4), round(fy1, 4))
+        runs_key = tuple(dict.fromkeys([run_id] + [str(r).strip() for r in ref_run_ids if str(r or "").strip()][:3]))
+        okey = (
+            "mean", runs_key, param, int(hour), mode,
+            None if threshold is None else round(float(threshold), 3),
+            op,
+            None if vmin is None else round(float(vmin), 3),
+            None if vmax is None else round(float(vmax), 3),
+            None if cutoff is None else round(float(cutoff), 3),
+            palette,
+            None if step is None else round(float(step), 3),
+            bbox_key, rw, rh,
+        )
+        with self._mem_lock:
+            hit = self._overlay_png_cache.get(okey)
+            if hit is not None:
+                self._overlay_png_cache.move_to_end(okey)
+                return hit
+
         field, legend, eff_cutoff, bins = self.compute_mean_layer(
             run_id=run_id,
             ref_run_ids=ref_run_ids,
@@ -2854,8 +2911,6 @@ class AifsEngine:
             palette=palette,
             step=step,
         )
-        fx0, fy0, fx1, fy1, _is_full = eu_mod.eu_parse_bbox_fractions(bbox)
-        rw, rh = eu_mod.eu_compute_output_size(fx0, fy0, fx1, fy1, out_w=out_w)
         if bins is not None:
             clamp_low = (
                 legend.get("palette", "default") != "prec_meteo"
@@ -2876,8 +2931,14 @@ class AifsEngine:
 
         img = Image.fromarray(rgba_hi, mode="RGBA")
         buf = io.BytesIO()
-        img.save(buf, format="PNG", compress_level=3)
-        return buf.getvalue(), legend
+        img.save(buf, format="PNG", compress_level=1)
+        out = (buf.getvalue(), legend)
+        with self._mem_lock:
+            self._overlay_png_cache[okey] = out
+            self._overlay_png_cache.move_to_end(okey)
+            while len(self._overlay_png_cache) > 48:
+                self._overlay_png_cache.popitem(last=False)
+        return out
 
     def render_mean_contours_png(
         self,
@@ -3080,12 +3141,31 @@ class AifsEngine:
         bbox: Optional[Tuple[float, float, float, float]] = None,
         out_w: int = 1000,
     ) -> Tuple[bytes, Dict[str, Any]]:
+        fx0, fy0, fx1, fy1, is_full = eu_mod.eu_parse_bbox_fractions(bbox)
+        rw, rh = eu_mod.eu_compute_output_size(fx0, fy0, fx1, fy1, out_w=out_w)
+        bbox_key = "full" if is_full else (round(fx0, 4), round(fy0, 4), round(fx1, 4), round(fy1, 4))
+        runs_key = tuple(dict.fromkeys([run_id] + [str(r).strip() for r in merge_run_ids if str(r or "").strip()][:3]))
+        okey = (
+            "merge", runs_key, param, int(hour), mode,
+            None if threshold is None else round(float(threshold), 3),
+            op,
+            None if vmin is None else round(float(vmin), 3),
+            None if vmax is None else round(float(vmax), 3),
+            None if cutoff is None else round(float(cutoff), 3),
+            palette,
+            None if step is None else round(float(step), 3),
+            bbox_key, rw, rh,
+        )
+        with self._mem_lock:
+            hit = self._overlay_png_cache.get(okey)
+            if hit is not None:
+                self._overlay_png_cache.move_to_end(okey)
+                return hit
+
         field, legend, eff_cutoff, bins = self.compute_merged_layer(
             run_id=run_id, merge_run_ids=merge_run_ids, param=param, hour=hour, mode=mode,
             threshold=threshold, op=op, vmin=vmin, vmax=vmax, cutoff=cutoff, palette=palette, step=step,
         )
-        fx0, fy0, fx1, fy1, _is_full = eu_mod.eu_parse_bbox_fractions(bbox)
-        rw, rh = eu_mod.eu_compute_output_size(fx0, fy0, fx1, fy1, out_w=out_w)
         if bins is not None:
             clamp_low = (
                 legend.get("palette", "default") != "prec_meteo"
@@ -3101,8 +3181,14 @@ class AifsEngine:
 
         img = Image.fromarray(rgba_hi, mode="RGBA")
         buf = io.BytesIO()
-        img.save(buf, format="PNG", compress_level=3)
-        return buf.getvalue(), legend
+        img.save(buf, format="PNG", compress_level=1)
+        out = (buf.getvalue(), legend)
+        with self._mem_lock:
+            self._overlay_png_cache[okey] = out
+            self._overlay_png_cache.move_to_end(okey)
+            while len(self._overlay_png_cache) > 48:
+                self._overlay_png_cache.popitem(last=False)
+        return out
 
     def render_merged_contours_png(
         self,
@@ -3146,12 +3232,13 @@ class AifsEngine:
 
     def get_cache_summary(self, run_id: str) -> Dict[str, Dict[str, List[int]]]:
         summary: Dict[str, Dict[str, List[int]]] = {}
+        files_set = self._list_run_files(run_id)
         u00 = base_mod.utc00_hours_for_run(run_id, AIFS_MAX_HOUR)
         for p in AIFS_PARAM_CONFIG:
             is_24h = p in base_mod.PARAMS_24H
             hrs = u00 if is_24h else AIFS_HOURS
-            det_h = [h for h in hrs if self.is_det_cached(run_id, p, h)]
-            eps_h = [h for h in hrs if self.is_eps_cached(run_id, p, h)]
+            det_h = [h for h in hrs if self.is_det_cached(run_id, p, h, files_set=files_set)]
+            eps_h = [h for h in hrs if self.is_eps_cached(run_id, p, h, files_set=files_set)]
             summary[p] = {"det": det_h, "eps": eps_h}
         return summary
 
@@ -3226,6 +3313,7 @@ class AifsEngine:
         op: str = "ge",
         include_members: bool = False,
         include_prob_ts: bool = False,
+        skip_ts: bool = False,
     ) -> Dict[str, Any]:
         if param not in AIFS_PARAM_CONFIG:
             raise ValueError(f"Unbekannter AIFS-Parameter: {param}")
@@ -3257,10 +3345,11 @@ class AifsEngine:
             fv = float(v)
             return round(fv, nd) if math.isfinite(fv) else None
 
-        det_cached_now = self.is_det_cached(run_id, param, hour)
+        files_set = self._list_run_files(run_id)
+        det_cached_now = self.is_det_cached(run_id, param, hour, files_set=files_set)
         det_val = _fmt(self.get_det_grid(run_id, param, hour)[r, c], nd=1 if decs == 0 else 2) if det_cached_now else None
 
-        eps_avail = self.is_eps_cached(run_id, param, hour)
+        eps_avail = self.is_eps_cached(run_id, param, hour, files_set=files_set)
         eps_members: List[Optional[float]] = []
         eps_stats: Dict[str, Optional[float]] = {
             "mean": None, "p50": None, "p10": None, "p90": None,
@@ -3284,45 +3373,47 @@ class AifsEngine:
                     "prob": round(float(hits / valid.size * 100.0), 1),
                 }
 
-        run_dt = base_mod.parse_run_dt(run_id)
-        ts_hours = base_mod.utc00_hours_for_run(run_id, AIFS_MAX_HOUR) if param in base_mod.PARAMS_24H else AIFS_HOURS
-        timeseries = []
-        for h in ts_hours:
-            vdt = run_dt + dt.timedelta(hours=h)
-            det_c = self.is_det_cached(run_id, param, h)
-            d_pt = _fmt(self.get_det_grid(run_id, param, h)[r, c], nd=1 if decs == 0 else 2) if det_c else None
-            e_mean = e_p10 = e_p50 = e_p90 = e_prob = None
-            e_members: Optional[List[Optional[float]]] = None
-            if self.is_eps_cached(run_id, param, h):
-                s_mean, s_p10, s_p50, s_p90 = self._get_eps_summary(run_id, param, h)
-                e_mean = _fmt(s_mean[r, c])
-                e_p10 = _fmt(s_p10[r, c])
-                e_p50 = _fmt(s_p50[r, c])
-                e_p90 = _fmt(s_p90[r, c])
-                if include_members or include_prob_ts:
-                    vec_h = self.get_eps_grid(run_id, param, h)[:, r, c].astype(np.float64)
-                    if include_members:
-                        e_members = [_fmt(x) for x in vec_h]
-                    if include_prob_ts:
-                        valid_h = vec_h[np.isfinite(vec_h)]
-                        if valid_h.size:
-                            hits_h = np.sum((valid_h <= thr) if op_norm == "le" else (valid_h >= thr))
-                            e_prob = round(float(hits_h / valid_h.size * 100.0), 1)
-            item: Dict[str, Any] = {
-                "hour": h,
-                "time_local": base_mod.format_local_dt(vdt, short=False),
-                "time_short": base_mod.format_local_dt(vdt, short=True),
-                "det": d_pt,
-                "eps_mean": e_mean,
-                "eps_p10": e_p10,
-                "eps_p50": e_p50,
-                "eps_p90": e_p90,
-            }
-            if include_prob_ts:
-                item["eps_prob"] = e_prob
-            if include_members:
-                item["eps_members"] = e_members
-            timeseries.append(item)
+        timeseries: Optional[List[Dict[str, Any]]] = None
+        if not skip_ts:
+            run_dt = base_mod.parse_run_dt(run_id)
+            ts_hours = base_mod.utc00_hours_for_run(run_id, AIFS_MAX_HOUR) if param in base_mod.PARAMS_24H else AIFS_HOURS
+            timeseries = []
+            for h in ts_hours:
+                vdt = run_dt + dt.timedelta(hours=h)
+                det_c = self.is_det_cached(run_id, param, h, files_set=files_set)
+                d_pt = _fmt(self.get_det_grid(run_id, param, h)[r, c], nd=1 if decs == 0 else 2) if det_c else None
+                e_mean = e_p10 = e_p50 = e_p90 = e_prob = None
+                e_members: Optional[List[Optional[float]]] = None
+                if self.is_eps_cached(run_id, param, h, files_set=files_set):
+                    s_mean, s_p10, s_p50, s_p90 = self._get_eps_summary(run_id, param, h)
+                    e_mean = _fmt(s_mean[r, c])
+                    e_p10 = _fmt(s_p10[r, c])
+                    e_p50 = _fmt(s_p50[r, c])
+                    e_p90 = _fmt(s_p90[r, c])
+                    if include_members or include_prob_ts:
+                        vec_h = self.get_eps_grid(run_id, param, h)[:, r, c].astype(np.float64)
+                        if include_members:
+                            e_members = [_fmt(x) for x in vec_h]
+                        if include_prob_ts:
+                            valid_h = vec_h[np.isfinite(vec_h)]
+                            if valid_h.size:
+                                hits_h = np.sum((valid_h <= thr) if op_norm == "le" else (valid_h >= thr))
+                                e_prob = round(float(hits_h / valid_h.size * 100.0), 1)
+                item: Dict[str, Any] = {
+                    "hour": h,
+                    "time_local": base_mod.format_local_dt(vdt, short=False),
+                    "time_short": base_mod.format_local_dt(vdt, short=True),
+                    "det": d_pt,
+                    "eps_mean": e_mean,
+                    "eps_p10": e_p10,
+                    "eps_p50": e_p50,
+                    "eps_p90": e_p90,
+                }
+                if include_prob_ts:
+                    item["eps_prob"] = e_prob
+                if include_members:
+                    item["eps_members"] = e_members
+                timeseries.append(item)
 
         return {
             "run_id": run_id,
@@ -3346,6 +3437,7 @@ class AifsEngine:
             "eps_members": eps_members,
             "eps_stats": eps_stats,
             "timeseries": timeseries,
+            "ts_skipped": bool(skip_ts),
         }
 
     def query_point_compare(
@@ -3358,6 +3450,7 @@ class AifsEngine:
         lon: float,
         threshold: Optional[float] = None,
         op: str = "ge",
+        include_prob: bool = True,
     ) -> Dict[str, Any]:
         """Liefert zeitlich (valid_utc) abgeglichene Standort-Zeitreihen für bis zu 4 AIFS-Läufe."""
         if param not in AIFS_PARAM_CONFIG:
@@ -3413,6 +3506,7 @@ class AifsEngine:
 
         runs_payload: List[Dict[str, Any]] = []
         for idx_r, rid in enumerate(all_runs):
+            files_set = self._list_run_files(rid)
             delta_h = int(round((base_dt - base_mod.parse_run_dt(rid)).total_seconds() / 3600.0))
             det_vals: List[Optional[float]] = []
             mean_vals: List[Optional[float]] = []
@@ -3428,9 +3522,9 @@ class AifsEngine:
             det_align_val: Optional[float] = None
             eps_align_vec: Optional[np.ndarray] = None
             if need_align and delta_h <= AIFS_MAX_HOUR:
-                if self.is_det_cached(rid, param, delta_h):
+                if self.is_det_cached(rid, param, delta_h, files_set=files_set):
                     det_align_val = float(self.get_det_grid(rid, param, delta_h)[r, c])
-                if self.is_eps_cached(rid, param, delta_h):
+                if self.is_eps_cached(rid, param, delta_h, files_set=files_set):
                     eps_align_vec = self.get_eps_grid(rid, param, delta_h)[:, r, c].astype(np.float64)
 
             for h in ts_hours:
@@ -3439,7 +3533,7 @@ class AifsEngine:
                 dv = None
                 mv = p50v = p10v = p90v = spv = prv = None
                 if in_range:
-                    if self.is_det_cached(rid, param, rh):
+                    if self.is_det_cached(rid, param, rh, files_set=files_set):
                         c_det += 1
                         if need_align and det_align_val is not None and math.isfinite(det_align_val):
                             raw_v = float(self.get_det_grid(rid, param, rh)[r, c])
@@ -3447,22 +3541,32 @@ class AifsEngine:
                                 dv = _fmt(max(0.0, raw_v - det_align_val))
                         else:
                             dv = _fmt(self.get_det_grid(rid, param, rh)[r, c])
-                    if self.is_eps_cached(rid, param, rh):
+                    if self.is_eps_cached(rid, param, rh, files_set=files_set):
                         c_eps += 1
-                        if need_align and eps_align_vec is not None:
-                            vec = np.maximum(0.0, self.get_eps_grid(rid, param, rh)[:, r, c].astype(np.float64) - eps_align_vec)
+                        if not include_prob and not (need_align and eps_align_vec is not None):
+                            s_mean, s_p10, s_p50, s_p90 = self._get_eps_summary(rid, param, rh)
+                            mv = _fmt(s_mean[r, c])
+                            p10v = _fmt(s_p10[r, c])
+                            p50v = _fmt(s_p50[r, c])
+                            p90v = _fmt(s_p90[r, c])
+                            if p10v is not None and p90v is not None:
+                                spv = _fmt(float(s_p90[r, c]) - float(s_p10[r, c]))
                         else:
-                            vec = self.get_eps_grid(rid, param, rh)[:, r, c].astype(np.float64)
-                        valid_v = vec[np.isfinite(vec)]
-                        if valid_v.size:
-                            p10_x, p50_x, p90_x = np.percentile(valid_v, [10, 50, 90])
-                            mv = _fmt(np.mean(valid_v))
-                            p10v = _fmt(p10_x)
-                            p50v = _fmt(p50_x)
-                            p90v = _fmt(p90_x)
-                            spv = _fmt(p90_x - p10_x)
-                            hits = np.sum((valid_v <= thr) if op_norm == "le" else (valid_v >= thr))
-                            prv = round(float(hits / valid_v.size * 100.0), 1)
+                            if need_align and eps_align_vec is not None:
+                                vec = np.maximum(0.0, self.get_eps_grid(rid, param, rh)[:, r, c].astype(np.float64) - eps_align_vec)
+                            else:
+                                vec = self.get_eps_grid(rid, param, rh)[:, r, c].astype(np.float64)
+                            valid_v = vec[np.isfinite(vec)]
+                            if valid_v.size:
+                                p10_x, p50_x, p90_x = np.percentile(valid_v, [10, 50, 90])
+                                mv = _fmt(np.mean(valid_v))
+                                p10v = _fmt(p10_x)
+                                p50v = _fmt(p50_x)
+                                p90v = _fmt(p90_x)
+                                spv = _fmt(p90_x - p10_x)
+                                if include_prob:
+                                    hits = np.sum((valid_v <= thr) if op_norm == "le" else (valid_v >= thr))
+                                    prv = round(float(hits / valid_v.size * 100.0), 1)
                 det_vals.append(dv)
                 mean_vals.append(mv)
                 p50_vals.append(p50v)
@@ -3521,6 +3625,7 @@ class AifsEngine:
         op: str = "ge",
         include_members: bool = False,
         include_prob_ts: bool = False,
+        skip_ts: bool = False,
     ) -> Dict[str, Any]:
         if param not in AIFS_PARAM_CONFIG:
             raise ValueError(f"Unbekannter AIFS-Parameter: {param}")
@@ -3659,58 +3764,60 @@ class AifsEngine:
                     "prob": round(float(hits / valid.size * 100.0), 1),
                 }
 
-        run_dt = base_mod.parse_run_dt(run_id)
-        raw_ts = base_mod.utc00_hours_for_run(run_id, AIFS_MAX_HOUR) if param in base_mod.PARAMS_24H else AIFS_HOURS
-        ts_hours = [h for h in raw_ts if ov_min_h <= h <= ov_max_h]
-        timeseries: List[Dict[str, Any]] = []
-        for h in ts_hours:
-            vdt = run_dt + dt.timedelta(hours=h)
-            det_runs_h: List[Optional[float]] = []
-            det_fin_h: List[float] = []
-            eps_vecs_h: List[np.ndarray] = []
-            for idx_r, rid in enumerate(all_runs):
-                rh, _dh = base_mod.compute_ref_hour(run_id, rid, h, AIFS_MAX_HOUR)
-                dv = _det_at(idx_r, rh) if rh is not None else None
-                det_runs_h.append(dv)
-                if dv is not None:
-                    det_fin_h.append(dv)
-                if rh is not None:
-                    ev = _eps_vec_at(idx_r, rh)
-                    if ev is not None:
-                        eps_vecs_h.append(ev)
-            d_pt = _fmt(sum(det_fin_h) / len(det_fin_h)) if det_fin_h else None
-            e_mean = e_p10 = e_p50 = e_p90 = e_prob = None
-            e_members: Optional[List[Optional[float]]] = None
-            if len(eps_vecs_h) == len(all_runs) and eps_vecs_h:
-                pvh = np.concatenate(eps_vecs_h, axis=0)
-                valid_h = pvh[np.isfinite(pvh)]
-                if valid_h.size:
-                    p10_h, p50_h, p90_h = np.percentile(valid_h, [10, 50, 90])
-                    e_mean = _fmt(np.mean(valid_h))
-                    e_p10 = _fmt(p10_h)
-                    e_p50 = _fmt(p50_h)
-                    e_p90 = _fmt(p90_h)
-                    if include_prob_ts:
-                        hits_h = np.sum((valid_h <= thr) if op_norm == "le" else (valid_h >= thr))
-                        e_prob = round(float(hits_h / valid_h.size * 100.0), 1)
+        timeseries: Optional[List[Dict[str, Any]]] = None
+        if not skip_ts:
+            run_dt = base_mod.parse_run_dt(run_id)
+            raw_ts = base_mod.utc00_hours_for_run(run_id, AIFS_MAX_HOUR) if param in base_mod.PARAMS_24H else AIFS_HOURS
+            ts_hours = [h for h in raw_ts if ov_min_h <= h <= ov_max_h]
+            timeseries = []
+            for h in ts_hours:
+                vdt = run_dt + dt.timedelta(hours=h)
+                det_runs_h: List[Optional[float]] = []
+                det_fin_h: List[float] = []
+                eps_vecs_h: List[np.ndarray] = []
+                for idx_r, rid in enumerate(all_runs):
+                    rh, _dh = base_mod.compute_ref_hour(run_id, rid, h, AIFS_MAX_HOUR)
+                    dv = _det_at(idx_r, rh) if rh is not None else None
+                    det_runs_h.append(dv)
+                    if dv is not None:
+                        det_fin_h.append(dv)
+                    if rh is not None:
+                        ev = _eps_vec_at(idx_r, rh)
+                        if ev is not None:
+                            eps_vecs_h.append(ev)
+                d_pt = _fmt(sum(det_fin_h) / len(det_fin_h)) if det_fin_h else None
+                e_mean = e_p10 = e_p50 = e_p90 = e_prob = None
+                e_members: Optional[List[Optional[float]]] = None
+                if len(eps_vecs_h) == len(all_runs) and eps_vecs_h:
+                    pvh = np.concatenate(eps_vecs_h, axis=0)
+                    valid_h = pvh[np.isfinite(pvh)]
+                    if valid_h.size:
+                        p10_h, p50_h, p90_h = np.percentile(valid_h, [10, 50, 90])
+                        e_mean = _fmt(np.mean(valid_h))
+                        e_p10 = _fmt(p10_h)
+                        e_p50 = _fmt(p50_h)
+                        e_p90 = _fmt(p90_h)
+                        if include_prob_ts:
+                            hits_h = np.sum((valid_h <= thr) if op_norm == "le" else (valid_h >= thr))
+                            e_prob = round(float(hits_h / valid_h.size * 100.0), 1)
+                    if include_members:
+                        e_members = [_fmt(x) for x in pvh]
+                item: Dict[str, Any] = {
+                    "hour": h,
+                    "time_local": base_mod.format_local_dt(vdt, short=False),
+                    "time_short": base_mod.format_local_dt(vdt, short=True),
+                    "det": d_pt,
+                    "det_runs": det_runs_h,
+                    "eps_mean": e_mean,
+                    "eps_p10": e_p10,
+                    "eps_p50": e_p50,
+                    "eps_p90": e_p90,
+                }
+                if include_prob_ts:
+                    item["eps_prob"] = e_prob
                 if include_members:
-                    e_members = [_fmt(x) for x in pvh]
-            item: Dict[str, Any] = {
-                "hour": h,
-                "time_local": base_mod.format_local_dt(vdt, short=False),
-                "time_short": base_mod.format_local_dt(vdt, short=True),
-                "det": d_pt,
-                "det_runs": det_runs_h,
-                "eps_mean": e_mean,
-                "eps_p10": e_p10,
-                "eps_p50": e_p50,
-                "eps_p90": e_p90,
-            }
-            if include_prob_ts:
-                item["eps_prob"] = e_prob
-            if include_members:
-                item["eps_members"] = e_members
-            timeseries.append(item)
+                    item["eps_members"] = e_members
+                timeseries.append(item)
 
         return {
             "run_id": run_id,
@@ -3734,6 +3841,7 @@ class AifsEngine:
             "eps_members": eps_members,
             "eps_stats": eps_stats,
             "timeseries": timeseries,
+            "ts_skipped": bool(skip_ts),
             "merged_info": {
                 "runs": [{"run_id": rid, "label": base_mod.format_run_short(rid)} for rid in all_runs],
                 "det_count": len(all_runs),
