@@ -23,6 +23,7 @@ from collections import OrderedDict
 import concurrent.futures
 import datetime as dt
 import io
+import json
 import math
 import os
 import pathlib
@@ -94,12 +95,16 @@ _DWD_CLASSIC_INDEX_CACHE: Dict[Tuple[str, str, str], Tuple[float, Dict[int, str]
 _DWD_CLASSIC_KEY_LOCKS: Dict[Tuple[str, str, str], threading.Lock] = {}
 _DWD_CLASSIC_WARNED: set = set()
 
-# 8-GB-Cache-Limit am Mac
-MAX_CACHE_BYTES = 8000 * 1024 * 1024
-SOFT_CACHE_BYTES = 7600 * 1024 * 1024
-MAX_CACHE_MB = 8000
+# 12-GB-Cache-Limit am Mac
+MAX_CACHE_BYTES = 12000 * 1024 * 1024
+SOFT_CACHE_BYTES = 11400 * 1024 * 1024
+MAX_CACHE_MB = 12000
 MAX_AVAILABLE_RUNS = 4
-SHARED_CACHE_LOCK = threading.Lock()
+SHARED_CACHE_LOCK = threading.RLock()
+DEFAULT_AUTO_PRUNE_ENABLED = True
+DEFAULT_AUTO_PRUNE_MAX_RUNS = 5
+_CACHE_CONFIG_LOCK = threading.Lock()
+_RUN_SLUG_RE = re.compile(r"^\d{8}T\d{4}$")
 DEFAULT_DOWNLOAD_WORKERS = 16
 EPS_GUST_DOWNLOAD_WORKERS = 10
 PROTECTED_CACHE_FILES = {"base_relief.png", "radar_hymecng_latest.h5"}
@@ -3653,6 +3658,100 @@ def compute_sun_1h_from_aswdir(
     return np.round(out, 2).astype(np.float32)
 
 
+def load_cache_config(base_dir: pathlib.Path) -> Dict[str, Any]:
+    cfg_path = base_dir / "data" / "cache_config.json"
+    cfg: Dict[str, Any] = {
+        "auto_prune_enabled": DEFAULT_AUTO_PRUNE_ENABLED,
+        "auto_prune_max_runs": DEFAULT_AUTO_PRUNE_MAX_RUNS,
+    }
+    with _CACHE_CONFIG_LOCK:
+        if cfg_path.exists():
+            try:
+                raw = json.loads(cfg_path.read_text(encoding="utf-8"))
+                if isinstance(raw, dict):
+                    if "auto_prune_enabled" in raw:
+                        cfg["auto_prune_enabled"] = bool(raw["auto_prune_enabled"])
+                    if "auto_prune_max_runs" in raw:
+                        try:
+                            cfg["auto_prune_max_runs"] = max(1, min(20, int(raw["auto_prune_max_runs"])))
+                        except Exception:
+                            cfg["auto_prune_max_runs"] = DEFAULT_AUTO_PRUNE_MAX_RUNS
+            except Exception:
+                pass
+    return cfg
+
+
+def save_cache_config(base_dir: pathlib.Path, updates: Dict[str, Any]) -> Dict[str, Any]:
+    cfg = load_cache_config(base_dir)
+    if "auto_prune_enabled" in updates:
+        cfg["auto_prune_enabled"] = bool(updates["auto_prune_enabled"])
+    if "auto_prune_max_runs" in updates:
+        try:
+            cfg["auto_prune_max_runs"] = max(1, min(20, int(updates["auto_prune_max_runs"])))
+        except Exception:
+            pass
+    cfg_path = base_dir / "data" / "cache_config.json"
+    with _CACHE_CONFIG_LOCK:
+        cfg_path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = cfg_path.with_suffix(".tmp.json")
+        tmp.write_text(json.dumps(cfg, indent=2, ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp, cfg_path)
+    return cfg
+
+
+def prune_old_runs_if_enabled(
+    base_dir: pathlib.Path,
+    keep_model: Optional[str] = None,
+    keep_slug: Optional[str] = None,
+    force_apply: bool = False,
+) -> Dict[str, Any]:
+    cfg = load_cache_config(base_dir)
+    max_runs = max(1, int(cfg["auto_prune_max_runs"]))
+    if not cfg["auto_prune_enabled"] and not force_apply:
+        return {"removed": [], "removed_count": 0, "freed_mb": 0.0, "max_runs": max_runs}
+
+    removed: List[str] = []
+    freed_bytes = 0
+    root_cache = base_dir / "cache"
+    with SHARED_CACHE_LOCK:
+        if not root_cache.exists():
+            return {"removed": [], "removed_count": 0, "freed_mb": 0.0, "max_runs": max_runs}
+        for model_dir in sorted(root_cache.iterdir(), key=lambda p: p.name):
+            if not model_dir.is_dir():
+                continue
+            run_dirs = sorted(
+                [p for p in model_dir.iterdir() if p.is_dir() and _RUN_SLUG_RE.match(p.name)],
+                key=lambda p: p.name,
+                reverse=True,
+            )
+            if len(run_dirs) <= max_runs:
+                continue
+            for old_dir in run_dirs[max_runs:]:
+                if keep_model == model_dir.name and keep_slug == old_dir.name:
+                    continue
+                for f in old_dir.rglob("*"):
+                    if f.is_file():
+                        try:
+                            freed_bytes += f.stat().st_size
+                        except OSError:
+                            pass
+                shutil.rmtree(old_dir, ignore_errors=True)
+                removed.append(f"{model_dir.name}/{old_dir.name}")
+        if removed:
+            invalidate_cache_size(root_cache)
+            freed_mb = freed_bytes / (1024 * 1024)
+            print(
+                f"[Cache-AutoCleanup] {len(removed)} alte Läufe entfernt (> {max_runs} Läufe/Modell, {freed_mb:.1f} MB): {', '.join(removed)}",
+                flush=True,
+            )
+    return {
+        "removed": removed,
+        "removed_count": len(removed),
+        "freed_mb": round(freed_bytes / (1024 * 1024), 1),
+        "max_runs": max_runs,
+    }
+
+
 def invalidate_cache_size(root_cache: pathlib.Path) -> None:
     _CACHE_SIZE_CACHE.pop(str(root_cache), None)
 
@@ -3746,7 +3845,7 @@ class IconD2Engine:
                 self._key_locks[key] = lock
             return lock
 
-    # ---------------- Cache-Management (gemeinsames 5-GB-Limit für alle Modelle) ----------------
+    # ---------------- Cache-Management (gemeinsames 12-GB-Limit für alle Modelle) ----------------
 
     def get_cache_size_bytes(self, use_cache: bool = True) -> int:
         return get_dir_cache_size_bytes(self.base_dir / "cache", use_cache=use_cache)
@@ -3758,6 +3857,7 @@ class IconD2Engine:
         """Hält den gesamten cache/-Ordner (ICON-D2 + ICON-EU) strikt unter MAX_CACHE_BYTES."""
         with self._cache_guard:
             keep_slug = run_to_slug(keep_run_id) if keep_run_id else ""
+            prune_old_runs_if_enabled(self.base_dir, keep_model=self.cache_dir.name, keep_slug=keep_slug or None)
             root_cache = self.base_dir / "cache"
             total = self.get_cache_size_bytes(use_cache=False)
             if total <= SOFT_CACHE_BYTES:

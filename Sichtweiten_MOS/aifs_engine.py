@@ -1127,7 +1127,7 @@ class AifsEngine:
         self._eu_engine = tmp_eu
         return tmp_eu.render_relief_png(bbox=bbox, out_w=out_w)
 
-    # ---------------- Gemeinsames 5-GB-Cache-Limit ----------------
+    # ---------------- Gemeinsames 12-GB-Cache-Limit ----------------
 
     def get_cache_size_bytes(self, use_cache: bool = True) -> int:
         return base_mod.get_dir_cache_size_bytes(self.base_dir / "cache", use_cache=use_cache)
@@ -1138,6 +1138,7 @@ class AifsEngine:
     def enforce_cache_limit(self, keep_run_id: Optional[str] = None) -> float:
         with self._cache_guard:
             keep_slug = base_mod.run_to_slug(keep_run_id) if keep_run_id else ""
+            base_mod.prune_old_runs_if_enabled(self.base_dir, keep_model=self.cache_dir.name, keep_slug=keep_slug or None)
             root_cache = self.base_dir / "cache"
             total = self.get_cache_size_bytes(use_cache=False)
             if total <= SOFT_CACHE_BYTES:

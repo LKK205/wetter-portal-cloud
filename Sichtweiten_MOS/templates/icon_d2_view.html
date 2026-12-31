@@ -1366,7 +1366,7 @@
         <div class="cache-footer-row">
           <span id="cacheStatus">—</span>
           <span style="display:inline-flex;align-items:center;gap:8px;">
-            <span id="cacheSizeText">Cache: — / 8000 MB (8 GB)</span>
+            <span id="cacheSizeText">Cache: — / 12000 MB (12 GB)</span>
             <button id="btnClearOld" class="small-btn" title="Löscht zwischengespeicherte ältere Läufe">Alte Läufe leeren</button>
           </span>
         </div>
@@ -2047,7 +2047,7 @@
       }
     }
     document.getElementById("cacheSizeText").textContent =
-      `Cache: ${String(state.meta.cache_mb ?? 0).replace(".", ",")} / ${state.meta.max_cache_mb ?? 8000} MB (8 GB)`;
+      `Cache: ${String(state.meta.cache_mb ?? 0).replace(".", ",")} / ${state.meta.max_cache_mb ?? 12000} MB (${Math.round((state.meta.max_cache_mb ?? 12000) / 1000)} GB)`;
   }
 
   function projectToSvg(lat, lon) {
@@ -3960,7 +3960,7 @@
     if (!st) return;
     const pct = st.total > 0 ? Math.min(100, Math.round((st.done / st.total) * 100)) : 0;
     progressFill.style.width = `${pct}%`;
-    progressStats.textContent = `${st.done}/${st.total} (${pct}%) · ${String(st.elapsed_s ?? 0).replace(".", ",")} s · Cache ${String(st.cache_mb ?? 0).replace(".", ",")} / ${st.max_cache_mb ?? 8000} MB`;
+    progressStats.textContent = `${st.done}/${st.total} (${pct}%) · ${String(st.elapsed_s ?? 0).replace(".", ",")} s · Cache ${String(st.cache_mb ?? 0).replace(".", ",")} / ${st.max_cache_mb ?? 12000} MB`;
     progressText.textContent = `${st.label || "Preload"} – ${st.current_item || ""}`;
     document.getElementById("btnStartPreload").disabled = Boolean(st.running);
     progressWrap.classList.toggle("show", Boolean(st.running));
@@ -4130,7 +4130,7 @@
       timeSlider.step = String(state.stepHours);
       timeSlider.value = String(state.hour);
       document.getElementById("metaLine").textContent =
-        `Lauf: ${state.meta.run_local} (${state.meta.run_id}Z) · Gitter: ~2,5 km (${state.meta.grid.nx}×${state.meta.grid.ny}) · Max. Cache: ${state.meta.max_cache_mb ?? 8000} MB`;
+        `Lauf: ${state.meta.run_local} (${state.meta.run_id}Z) · Gitter: ~2,5 km (${state.meta.grid.nx}×${state.meta.grid.ny}) · Max. Cache: ${state.meta.max_cache_mb ?? 12000} MB`;
 
       syncCompareRunsWithMeta();
       renderRunSelect();
@@ -4641,7 +4641,7 @@
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
       state.meta = await resp.json();
       document.getElementById("metaLine").textContent =
-        `Lauf: ${state.meta.run_local} (${state.meta.run_id}Z) · Gitter: ~2,5 km (${state.meta.grid.nx}×${state.meta.grid.ny}) · Max. Cache: ${state.meta.max_cache_mb ?? 8000} MB`;
+        `Lauf: ${state.meta.run_local} (${state.meta.run_id}Z) · Gitter: ~2,5 km (${state.meta.grid.nx}×${state.meta.grid.ny}) · Max. Cache: ${state.meta.max_cache_mb ?? 12000} MB`;
       renderRunSelect();
       renderCompareBar();
       if (prevUtc && Array.isArray(state.meta.hours)) {

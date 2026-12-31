@@ -21,13 +21,27 @@ import threading
 import time
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
-ALL_MODELS = ("icon_d2", "icon_eu", "aifs", "aicon")
+ALL_MODELS = ("icon_eu", "aicon", "icon_d2", "aifs")
 DEFAULT_CONFIG: Dict[str, Any] = {
     "remote": "gdrive:ForecastCache",
     "auto_sync_on_start": False,
     "max_runs_per_model": 2,
     "models": list(ALL_MODELS),
+    "model_order": list(ALL_MODELS),
 }
+
+
+def _normalize_model_order(raw_list: Any) -> List[str]:
+    ordered: List[str] = []
+    if isinstance(raw_list, list):
+        for m in raw_list:
+            ms = str(m)
+            if ms in ALL_MODELS and ms not in ordered:
+                ordered.append(ms)
+    for m in ALL_MODELS:
+        if m not in ordered:
+            ordered.append(m)
+    return ordered
 
 MANIFEST_TTL_S = 300.0
 MANIFEST_NOT_FOUND_TTL_S = 60.0
@@ -159,6 +173,8 @@ class CloudSyncManager:
     def load_config(self) -> Dict[str, Any]:
         with self._cfg_lock:
             cfg = dict(DEFAULT_CONFIG)
+            cfg["models"] = list(ALL_MODELS)
+            cfg["model_order"] = list(ALL_MODELS)
             if self.config_path.exists():
                 try:
                     raw = json.loads(self.config_path.read_text(encoding="utf-8"))
@@ -170,16 +186,26 @@ class CloudSyncManager:
                             cfg["max_runs_per_model"] = max(1, min(6, int(raw.get("max_runs_per_model", 2))))
                         except Exception:
                             cfg["max_runs_per_model"] = 2
+                        if isinstance(raw.get("model_order"), list):
+                            model_order = _normalize_model_order(raw["model_order"])
+                        elif isinstance(raw.get("models"), list):
+                            model_order = _normalize_model_order(raw["models"])
+                        else:
+                            model_order = list(ALL_MODELS)
+                        cfg["model_order"] = model_order
                         if isinstance(raw.get("models"), list):
-                            valid_m = [str(m) for m in raw["models"] if str(m) in ALL_MODELS]
-                            if valid_m:
-                                cfg["models"] = valid_m
+                            valid_m = set(str(m) for m in raw["models"] if str(m) in ALL_MODELS)
+                            ordered_m = [m for m in model_order if m in valid_m]
+                            cfg["models"] = ordered_m if ordered_m else list(model_order)
+                        else:
+                            cfg["models"] = list(model_order)
                 except Exception:
                     pass
             return cfg
 
     def save_config(self, updates: Dict[str, Any]) -> Dict[str, Any]:
         cfg = self.load_config()
+        prev_remote = cfg["remote"]
         if isinstance(updates.get("remote"), str):
             val = updates["remote"].strip()
             if val and ":" in val and ".." not in val:
@@ -191,19 +217,30 @@ class CloudSyncManager:
                 cfg["max_runs_per_model"] = max(1, min(6, int(updates["max_runs_per_model"])))
             except Exception:
                 pass
-        if isinstance(updates.get("models"), list):
-            valid_m = [str(m) for m in updates["models"] if str(m) in ALL_MODELS]
+        has_order = isinstance(updates.get("model_order"), list)
+        has_models = isinstance(updates.get("models"), list)
+        if has_order:
+            cfg["model_order"] = _normalize_model_order(updates["model_order"])
+        if has_models:
+            valid_m = list(dict.fromkeys(str(m) for m in updates["models"] if str(m) in ALL_MODELS))
             if valid_m:
-                cfg["models"] = valid_m
+                if not has_order:
+                    cfg["model_order"] = _normalize_model_order(valid_m)
+                cfg["models"] = [m for m in cfg["model_order"] if m in valid_m]
+        elif has_order:
+            existing_set = set(cfg["models"])
+            ordered_m = [m for m in cfg["model_order"] if m in existing_set]
+            cfg["models"] = ordered_m if ordered_m else list(cfg["model_order"])
 
         with self._cfg_lock:
             self.config_path.parent.mkdir(parents=True, exist_ok=True)
             tmp = self.config_path.with_suffix(".tmp.json")
             tmp.write_text(json.dumps(cfg, indent=2, ensure_ascii=False), encoding="utf-8")
             os.replace(tmp, self.config_path)
-        with self._manifest_lock:
-            self._manifest_cache = None
-            self._remotes_cache = None
+        if cfg["remote"] != prev_remote:
+            with self._manifest_lock:
+                self._manifest_cache = None
+                self._remotes_cache = None
         return cfg
 
     # ---------------- Umgebung & Remote-Manifest ----------------
@@ -353,9 +390,9 @@ class CloudSyncManager:
                 "error": f"rclone-Remote '{rname or remote}' ist noch nicht eingerichtet (rclone config).",
             }
 
-        req_models = [str(m) for m in (models or cfg["models"]) if str(m) in ALL_MODELS]
+        req_models = list(dict.fromkeys(str(m) for m in (models or cfg["models"]) if str(m) in ALL_MODELS))
         if not req_models:
-            req_models = list(ALL_MODELS)
+            req_models = list(cfg["model_order"])
         max_runs = max(1, min(6, int(max_runs_per_model if max_runs_per_model is not None else cfg["max_runs_per_model"])))
 
         if not self._sync_lock.acquire(blocking=False):

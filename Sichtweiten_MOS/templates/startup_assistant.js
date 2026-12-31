@@ -3,6 +3,13 @@
 
   const SEEN_KEY = "portal_startup_seen_id";
   const THEME_KEY = "portal_theme";
+  const DEFAULT_CLOUD_MODEL_ORDER = ["icon_eu", "aicon", "icon_d2", "aifs"];
+  const CLOUD_MODEL_LABELS = {
+    icon_eu: "ICON-EU",
+    aicon: "AICON (ICON-AI)",
+    icon_d2: "ICON-D2",
+    aifs: "AIFS",
+  };
   let info = null;
   let pollTimer = null;
   let cloudPollTimer = null;
@@ -345,6 +352,104 @@
         color: #1e293b;
         font-weight: 600;
       }
+      .psa-prio-wrap {
+        margin: 8px 0 4px;
+        padding: 8px 10px;
+        border-radius: 8px;
+        background: rgba(255, 255, 255, 0.7);
+        border: 1px solid #bfdbfe;
+      }
+      .psa-prio-head {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 6px;
+        margin-bottom: 6px;
+        font-size: 0.75rem;
+        font-weight: 600;
+        color: #334155;
+      }
+      .psa-prio-list {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+      }
+      .psa-prio-item {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        padding: 4px 6px 4px 7px;
+        border-radius: 8px;
+        background: #fff;
+        border: 1px solid #cbd5e1;
+        color: #0f172a;
+        font-size: 0.75rem;
+        font-weight: 600;
+        cursor: grab;
+        user-select: none;
+        transition: opacity 0.15s, border-color 0.15s, background 0.15s;
+      }
+      .psa-prio-item:active { cursor: grabbing; }
+      .psa-prio-item.dragging { opacity: 0.45; }
+      .psa-prio-item.drag-over { border-color: #2563eb; background: #dbeafe; }
+      .psa-prio-item.disabled { opacity: 0.55; }
+      .psa-prio-item label {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        cursor: pointer;
+        margin: 0;
+      }
+      .psa-prio-num {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-width: 17px;
+        height: 17px;
+        padding: 0 4px;
+        border-radius: 999px;
+        background: #dbeafe;
+        color: #1e40af;
+        font-size: 0.68rem;
+        font-weight: 700;
+      }
+      .psa-prio-arrows {
+        display: inline-flex;
+        align-items: center;
+        gap: 2px;
+        margin-left: 2px;
+      }
+      .psa-prio-arrow {
+        border: 1px solid #cbd5e1;
+        background: #f8fafc;
+        color: #334155;
+        border-radius: 5px;
+        width: 20px;
+        height: 20px;
+        padding: 0;
+        font-size: 0.65rem;
+        line-height: 1;
+        cursor: pointer;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+      }
+      .psa-prio-arrow:hover:not(:disabled) { background: #e0f2fe; border-color: #60a5fa; color: #1d4ed8; }
+      .psa-prio-arrow:disabled { opacity: 0.35; cursor: not-allowed; }
+      .psa-auto-prune-row {
+        background: #eff6ff;
+        border-color: #bfdbfe;
+      }
+      .psa-auto-prune-ctrl {
+        display: inline-flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 6px;
+        font-weight: 600;
+        font-size: 0.8rem;
+        cursor: pointer;
+      }
       .psa-lan-bar {
         display: flex;
         flex-wrap: wrap;
@@ -657,6 +762,14 @@
       html.dark-mode .psa-prog-bar { background: #1e293b; }
       html.dark-mode .psa-cloud-box { background: #0f2137; border-color: #1e40af; }
       html.dark-mode .psa-cloud-tag { background: #162338; border-color: #334155; color: #e2e8f0; }
+      html.dark-mode .psa-prio-wrap { background: rgba(15, 23, 42, 0.55); border-color: #1e40af; }
+      html.dark-mode .psa-prio-head { color: #cbd5e1; }
+      html.dark-mode .psa-prio-item { background: #162338; border-color: #334155; color: #e2e8f0; }
+      html.dark-mode .psa-prio-item.drag-over { border-color: #60a5fa; background: #1e3a5f; }
+      html.dark-mode .psa-prio-num { background: #1e3a5f; color: #93c5fd; }
+      html.dark-mode .psa-prio-arrow { background: #0f172a; border-color: #334155; color: #cbd5e1; }
+      html.dark-mode .psa-prio-arrow:hover:not(:disabled) { background: #1e3a5f; border-color: #60a5fa; color: #fff; }
+      html.dark-mode .psa-auto-prune-row { background: #0f2137; border-color: #1e40af; }
       html.dark-mode .psa-lan-bar { background: #0f172a; border-color: #24344d; color: #cbd5e1; }
       html.dark-mode .psa-lan-bar code { background: #162338; border-color: #334155; color: #93c5fd; }
     `;
@@ -736,6 +849,120 @@
     `).join("");
   }
 
+  function normalizeCloudModelOrder(rawOrder) {
+    const out = [];
+    if (Array.isArray(rawOrder)) {
+      for (const m of rawOrder) {
+        const ms = String(m);
+        if (DEFAULT_CLOUD_MODEL_ORDER.includes(ms) && !out.includes(ms)) out.push(ms);
+      }
+    }
+    for (const m of DEFAULT_CLOUD_MODEL_ORDER) {
+      if (!out.includes(m)) out.push(m);
+    }
+    return out;
+  }
+
+  function buildCloudPriorityHtml(csCfg) {
+    const order = normalizeCloudModelOrder(csCfg?.model_order || csCfg?.models);
+    const enabledArr = Array.isArray(csCfg?.models) && csCfg.models.length
+      ? csCfg.models.map(String)
+      : order;
+    const enabledSet = new Set(enabledArr);
+    return order.map((mKey, idx) => {
+      const checked = enabledSet.has(mKey);
+      const label = CLOUD_MODEL_LABELS[mKey] || mKey.toUpperCase();
+      return `
+        <div class="psa-prio-item ${checked ? "" : "disabled"}" draggable="true" data-cloud-key="${esc(mKey)}">
+          <span class="psa-prio-num">${idx + 1}.</span>
+          <label title="Im Cloud-Sync laden">
+            <input type="checkbox" data-cloud-model="${esc(mKey)}" ${checked ? "checked" : ""} />
+            <span>${esc(label)}</span>
+          </label>
+          <span class="psa-prio-arrows">
+            <button type="button" class="psa-prio-arrow" data-cloud-move="left" data-cloud-key="${esc(mKey)}" ${idx === 0 ? "disabled" : ""} title="Weiter nach vorne">◀</button>
+            <button type="button" class="psa-prio-arrow" data-cloud-move="right" data-cloud-key="${esc(mKey)}" ${idx === order.length - 1 ? "disabled" : ""} title="Weiter nach hinten">▶</button>
+          </span>
+        </div>
+      `;
+    }).join("");
+  }
+
+  function buildDeleteListHtml(d2Inv, euInv, aifsInv, aiconInv, cacheCfg) {
+    const autoEnabled = cacheCfg ? Boolean(cacheCfg.auto_prune_enabled) : true;
+    const autoMaxRuns = Number(cacheCfg?.auto_prune_max_runs || 5);
+    const maxRunOptions = [2, 3, 4, 5, 6, 8, 10];
+    if (!maxRunOptions.includes(autoMaxRuns)) maxRunOptions.push(autoMaxRuns);
+    maxRunOptions.sort((a, b) => a - b);
+    const optHtml = maxRunOptions.map((n) =>
+      `<option value="${n}" ${n === autoMaxRuns ? "selected" : ""}>${n}${n === 5 ? " (Standard)" : ""}</option>`
+    ).join("");
+    return `
+      <div class="psa-row psa-auto-prune-row">
+        <span class="psa-auto-prune-ctrl">
+          <input type="checkbox" id="psaAutoPruneEnabled" ${autoEnabled ? "checked" : ""} />
+          <span>Automatisch löschen ab mehr als</span>
+          <select id="psaAutoPruneMaxRuns" class="psa-select">${optHtml}</select>
+          <span>Läufen pro Modell</span>
+        </span>
+        <small>Ältere Läufe werden nach jedem Laden/Sync automatisch gelöscht</small>
+      </div>
+
+      <div class="psa-row">
+        <label><input type="checkbox" id="psaD2Old" ${d2Inv.old_runs_count > 0 ? "" : "disabled"} /> ICON-D2: Alte Modellläufe löschen</label>
+        <small>${d2Inv.old_runs_count || 0} alte Läufe · ${fmtMb(d2Inv.old_runs_mb)}</small>
+      </div>
+      <div class="psa-sub">
+        <label><input type="checkbox" id="psaD2All" ${d2Inv.total_runs_mb > 0 ? "" : "disabled"} /> Auch aktuellen Lauf löschen (${fmtMb(d2Inv.current_run_mb)})</label>
+        <details style="width:100%;">
+          <summary style="cursor:pointer;color:#475569;">Einzelne ICON-D2-Läufe auswählen (${(d2Inv.runs || []).length})</summary>
+          <div style="display:flex;flex-wrap:wrap;gap:6px 14px;margin-top:6px;">${buildRunChecks("d2", d2Inv)}</div>
+        </details>
+      </div>
+
+      <div class="psa-row">
+        <label><input type="checkbox" id="psaEuOld" ${euInv.old_runs_count > 0 ? "" : "disabled"} /> ICON-EU: Alte Modellläufe löschen</label>
+        <small>${euInv.old_runs_count || 0} alte Läufe · ${fmtMb(euInv.old_runs_mb)}</small>
+      </div>
+      <div class="psa-sub">
+        <label><input type="checkbox" id="psaEuAll" ${euInv.total_runs_mb > 0 ? "" : "disabled"} /> Auch aktuellen Lauf löschen (${fmtMb(euInv.current_run_mb)})</label>
+        <details style="width:100%;">
+          <summary style="cursor:pointer;color:#475569;">Einzelne ICON-EU-Läufe auswählen (${(euInv.runs || []).length})</summary>
+          <div style="display:flex;flex-wrap:wrap;gap:6px 14px;margin-top:6px;">${buildRunChecks("eu", euInv)}</div>
+        </details>
+      </div>
+
+      <div class="psa-row">
+        <label><input type="checkbox" id="psaAifsOld" ${aifsInv.old_runs_count > 0 ? "" : "disabled"} /> ECMWF AIFS: Alte Modellläufe löschen</label>
+        <small>${aifsInv.old_runs_count || 0} alte Läufe · ${fmtMb(aifsInv.old_runs_mb)}</small>
+      </div>
+      <div class="psa-sub">
+        <label><input type="checkbox" id="psaAifsAll" ${aifsInv.total_runs_mb > 0 ? "" : "disabled"} /> Auch aktuellen Lauf löschen (${fmtMb(aifsInv.current_run_mb)})</label>
+        <details style="width:100%;">
+          <summary style="cursor:pointer;color:#475569;">Einzelne AIFS-Läufe auswählen (${(aifsInv.runs || []).length})</summary>
+          <div style="display:flex;flex-wrap:wrap;gap:6px 14px;margin-top:6px;">${buildRunChecks("aifs", aifsInv)}</div>
+        </details>
+      </div>
+
+      <div class="psa-row">
+        <label><input type="checkbox" id="psaAiconOld" ${aiconInv.old_runs_count > 0 ? "" : "disabled"} /> DWD AICON: Alte Modellläufe löschen</label>
+        <small>${aiconInv.old_runs_count || 0} alte Läufe · ${fmtMb(aiconInv.old_runs_mb)}</small>
+      </div>
+      <div class="psa-sub">
+        <label><input type="checkbox" id="psaAiconAll" ${aiconInv.total_runs_mb > 0 ? "" : "disabled"} /> Auch aktuellen Lauf löschen (${fmtMb(aiconInv.current_run_mb)})</label>
+        <details style="width:100%;">
+          <summary style="cursor:pointer;color:#475569;">Einzelne AICON-Läufe auswählen (${(aiconInv.runs || []).length})</summary>
+          <div style="display:flex;flex-wrap:wrap;gap:6px 14px;margin-top:6px;">${buildRunChecks("aicon", aiconInv)}</div>
+        </details>
+      </div>
+
+      <div class="psa-row">
+        <label><input type="checkbox" id="psaD2Radar" ${(d2Inv.radar_mb || 0) > 0 ? "" : "disabled"} /> DWD Live-Radar-Cache löschen</label>
+        <small>${(d2Inv.radar_mb || 0) > 0 ? `${Math.round(d2Inv.radar_mb * 1024)} KB` : "kein Cache"}</small>
+      </div>
+    `;
+  }
+
   function buildCloudManifestHtml(cs) {
     const manifest = cs?.manifest;
     if (!cs?.rclone_installed) {
@@ -753,9 +980,10 @@
       }
       return `<div style="font-size:0.78rem;color:#475569;margin:4px 0 6px;">ℹ️ Verbunden mit <code>${esc(cs.config?.remote)}</code>, aber es liegt noch kein Cloud-Lauf vor (Workflow auf GitHub einmal starten).</div>`;
     }
-    const labels = { icon_d2: "ICON-D2", icon_eu: "ICON-EU", aifs: "AIFS", aicon: "AICON" };
+    const order = normalizeCloudModelOrder(cs?.config?.model_order || cs?.config?.models);
     const tags = [];
-    for (const [mKey, mLabel] of Object.entries(labels)) {
+    for (const mKey of order) {
+      const mLabel = CLOUD_MODEL_LABELS[mKey] || mKey.toUpperCase();
       const list = manifest.models[mKey] || [];
       if (list.length) {
         const latest = list[0];
@@ -781,7 +1009,14 @@
     const aiconInv = info.aicon?.inventory || {};
     const mos = info.mosmix || {};
     const cs = info.cloud_sync || {};
-    const csCfg = cs.config || { remote: "gdrive:ForecastCache", auto_sync_on_start: false, max_runs_per_model: 2 };
+    const csCfg = cs.config || {
+      remote: "gdrive:ForecastCache",
+      auto_sync_on_start: false,
+      max_runs_per_model: 2,
+      models: [...DEFAULT_CLOUD_MODEL_ORDER],
+      model_order: [...DEFAULT_CLOUD_MODEL_ORDER],
+    };
+    const cacheCfg = info.cache_config || { auto_prune_enabled: true, auto_prune_max_runs: 5 };
     const csReady = Boolean(cs.configured);
     const lanUrl = info.lan_url || "";
 
@@ -808,7 +1043,14 @@
             </div>
             <div id="psaCloudManifest">${buildCloudManifestHtml(cs)}</div>
             <div id="psaCloudStatus" class="psa-status" style="margin:6px 0;"></div>
-            <div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin-top:6px;">
+            <div class="psa-prio-wrap">
+              <div class="psa-prio-head">
+                <span>Ladereihenfolge (zuerst in Cache):</span>
+                <button type="button" class="psa-chip" id="psaCloudOrderReset" title="Auf Standard zurücksetzen (ICON-EU → AICON → ICON-D2 → AIFS)">Standard</button>
+              </div>
+              <div class="psa-prio-list" id="psaCloudPriority">${buildCloudPriorityHtml(csCfg)}</div>
+            </div>
+            <div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin-top:8px;">
               <button type="button" class="psa-btn psa-btn-primary" id="psaCloudSyncBtn" ${csReady ? "" : "disabled"}>☁️ Jetzt aus Cloud synchronisieren</button>
               <button type="button" class="psa-btn psa-btn-danger" id="psaCloudCancelBtn" style="display:none;">Sync stoppen</button>
               <label class="psa-ctrl-field" style="flex-direction:row;align-items:center;gap:5px;">
@@ -817,7 +1059,8 @@
                   <option value="1" ${Number(csCfg.max_runs_per_model) === 1 ? "selected" : ""}>1 (neuester)</option>
                   <option value="2" ${Number(csCfg.max_runs_per_model) === 2 ? "selected" : ""}>2 (Standard)</option>
                   <option value="3" ${Number(csCfg.max_runs_per_model) === 3 ? "selected" : ""}>3</option>
-                  <option value="4" ${Number(csCfg.max_runs_per_model) >= 4 ? "selected" : ""}>4 (alle 24h)</option>
+                  <option value="4" ${Number(csCfg.max_runs_per_model) === 4 ? "selected" : ""}>4 (alle 24h)</option>
+                  <option value="5" ${Number(csCfg.max_runs_per_model) >= 5 ? "selected" : ""}>5 (max.)</option>
                 </select>
               </label>
               <label class="psa-extra-opt">
@@ -848,59 +1091,8 @@
               <button type="button" class="psa-chip" id="psaDelOld">Nur alte Läufe</button>
               <button type="button" class="psa-chip" id="psaDelAll">Alles löschen</button>
             </div>
-            <div class="psa-list">
-              <div class="psa-row">
-                <label><input type="checkbox" id="psaD2Old" ${d2Inv.old_runs_count > 0 ? "" : "disabled"} /> ICON-D2: Alte Modellläufe löschen</label>
-                <small>${d2Inv.old_runs_count || 0} alte Läufe · ${fmtMb(d2Inv.old_runs_mb)}</small>
-              </div>
-              <div class="psa-sub">
-                <label><input type="checkbox" id="psaD2All" ${d2Inv.total_runs_mb > 0 ? "" : "disabled"} /> Auch aktuellen Lauf löschen (${fmtMb(d2Inv.current_run_mb)})</label>
-                <details style="width:100%;">
-                  <summary style="cursor:pointer;color:#475569;">Einzelne ICON-D2-Läufe auswählen (${(d2Inv.runs || []).length})</summary>
-                  <div style="display:flex;flex-wrap:wrap;gap:6px 14px;margin-top:6px;">${buildRunChecks("d2", d2Inv)}</div>
-                </details>
-              </div>
-
-              <div class="psa-row">
-                <label><input type="checkbox" id="psaEuOld" ${euInv.old_runs_count > 0 ? "" : "disabled"} /> ICON-EU: Alte Modellläufe löschen</label>
-                <small>${euInv.old_runs_count || 0} alte Läufe · ${fmtMb(euInv.old_runs_mb)}</small>
-              </div>
-              <div class="psa-sub">
-                <label><input type="checkbox" id="psaEuAll" ${euInv.total_runs_mb > 0 ? "" : "disabled"} /> Auch aktuellen Lauf löschen (${fmtMb(euInv.current_run_mb)})</label>
-                <details style="width:100%;">
-                  <summary style="cursor:pointer;color:#475569;">Einzelne ICON-EU-Läufe auswählen (${(euInv.runs || []).length})</summary>
-                  <div style="display:flex;flex-wrap:wrap;gap:6px 14px;margin-top:6px;">${buildRunChecks("eu", euInv)}</div>
-                </details>
-              </div>
-
-              <div class="psa-row">
-                <label><input type="checkbox" id="psaAifsOld" ${aifsInv.old_runs_count > 0 ? "" : "disabled"} /> ECMWF AIFS: Alte Modellläufe löschen</label>
-                <small>${aifsInv.old_runs_count || 0} alte Läufe · ${fmtMb(aifsInv.old_runs_mb)}</small>
-              </div>
-              <div class="psa-sub">
-                <label><input type="checkbox" id="psaAifsAll" ${aifsInv.total_runs_mb > 0 ? "" : "disabled"} /> Auch aktuellen Lauf löschen (${fmtMb(aifsInv.current_run_mb)})</label>
-                <details style="width:100%;">
-                  <summary style="cursor:pointer;color:#475569;">Einzelne AIFS-Läufe auswählen (${(aifsInv.runs || []).length})</summary>
-                  <div style="display:flex;flex-wrap:wrap;gap:6px 14px;margin-top:6px;">${buildRunChecks("aifs", aifsInv)}</div>
-                </details>
-              </div>
-
-              <div class="psa-row">
-                <label><input type="checkbox" id="psaAiconOld" ${aiconInv.old_runs_count > 0 ? "" : "disabled"} /> DWD AICON: Alte Modellläufe löschen</label>
-                <small>${aiconInv.old_runs_count || 0} alte Läufe · ${fmtMb(aiconInv.old_runs_mb)}</small>
-              </div>
-              <div class="psa-sub">
-                <label><input type="checkbox" id="psaAiconAll" ${aiconInv.total_runs_mb > 0 ? "" : "disabled"} /> Auch aktuellen Lauf löschen (${fmtMb(aiconInv.current_run_mb)})</label>
-                <details style="width:100%;">
-                  <summary style="cursor:pointer;color:#475569;">Einzelne AICON-Läufe auswählen (${(aiconInv.runs || []).length})</summary>
-                  <div style="display:flex;flex-wrap:wrap;gap:6px 14px;margin-top:6px;">${buildRunChecks("aicon", aiconInv)}</div>
-                </details>
-              </div>
-
-              <div class="psa-row">
-                <label><input type="checkbox" id="psaD2Radar" ${(d2Inv.radar_mb || 0) > 0 ? "" : "disabled"} /> DWD Live-Radar-Cache löschen</label>
-                <small>${(d2Inv.radar_mb || 0) > 0 ? `${Math.round(d2Inv.radar_mb * 1024)} KB` : "kein Cache"}</small>
-              </div>
+            <div class="psa-list" id="psaDeleteList">
+              ${buildDeleteListHtml(d2Inv, euInv, aifsInv, aiconInv, cacheCfg)}
             </div>
           </section>
 
@@ -1287,6 +1479,195 @@
     if (euGustFastWrap) euGustFastWrap.style.display = euEps > 0 ? "inline-flex" : "none";
   }
 
+  function getCloudPrioritySelection() {
+    const container = modalEl?.querySelector("#psaCloudPriority");
+    if (!container) {
+      return {
+        model_order: [...DEFAULT_CLOUD_MODEL_ORDER],
+        models: [...DEFAULT_CLOUD_MODEL_ORDER],
+      };
+    }
+    const items = [...container.querySelectorAll(".psa-prio-item[data-cloud-key]")];
+    const order = normalizeCloudModelOrder(items.map((el) => el.dataset.cloudKey));
+    const checked = items
+      .filter((el) => el.querySelector("input[data-cloud-model]")?.checked)
+      .map((el) => el.dataset.cloudKey);
+    return {
+      model_order: order,
+      models: checked.length ? checked : [...order],
+    };
+  }
+
+  function applyCloudPriorityAndSave(modelOrder, models) {
+    const container = modalEl?.querySelector("#psaCloudPriority");
+    if (!container) return;
+    const normOrder = normalizeCloudModelOrder(modelOrder);
+    const normModels = Array.isArray(models) && models.length
+      ? normOrder.filter((m) => models.includes(m))
+      : [...normOrder];
+    if (info && info.cloud_sync) {
+      info.cloud_sync.config = {
+        ...(info.cloud_sync.config || {}),
+        model_order: normOrder,
+        models: normModels,
+      };
+    }
+    container.innerHTML = buildCloudPriorityHtml({ model_order: normOrder, models: normModels });
+    bindCloudPriorityEvents();
+    const manEl = modalEl?.querySelector("#psaCloudManifest");
+    if (manEl && info?.cloud_sync) manEl.innerHTML = buildCloudManifestHtml(info.cloud_sync);
+    saveCloudConfig(false);
+  }
+
+  function bindCloudPriorityEvents() {
+    const container = modalEl?.querySelector("#psaCloudPriority");
+    if (!container) return;
+    let draggedKey = null;
+
+    container.querySelectorAll("input[data-cloud-model]").forEach((cb) => {
+      cb.addEventListener("change", () => {
+        const allCbs = [...container.querySelectorAll("input[data-cloud-model]")];
+        if (!allCbs.some((el) => el.checked)) {
+          cb.checked = true;
+          showCloudStatusMessage("ℹ️ Mindestens ein Modell muss für den Cloud-Sync aktiv bleiben.", "");
+          return;
+        }
+        const item = cb.closest(".psa-prio-item");
+        if (item) item.classList.toggle("disabled", !cb.checked);
+        saveCloudConfig(false);
+      });
+    });
+
+    container.querySelectorAll("button[data-cloud-move]").forEach((btn) => {
+      btn.addEventListener("click", (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        const key = btn.dataset.cloudKey;
+        const dir = btn.dataset.cloudMove;
+        const { model_order, models } = getCloudPrioritySelection();
+        const idx = model_order.indexOf(key);
+        if (idx < 0) return;
+        const target = dir === "left" ? idx - 1 : idx + 1;
+        if (target < 0 || target >= model_order.length) return;
+        const next = [...model_order];
+        [next[idx], next[target]] = [next[target], next[idx]];
+        applyCloudPriorityAndSave(next, models);
+      });
+    });
+
+    container.querySelectorAll(".psa-prio-item[data-cloud-key]").forEach((item) => {
+      item.addEventListener("dragstart", (ev) => {
+        draggedKey = item.dataset.cloudKey;
+        item.classList.add("dragging");
+        if (ev.dataTransfer) {
+          ev.dataTransfer.effectAllowed = "move";
+          ev.dataTransfer.setData("text/plain", draggedKey);
+        }
+      });
+      item.addEventListener("dragend", () => {
+        item.classList.remove("dragging");
+        container.querySelectorAll(".psa-prio-item").forEach((el) => el.classList.remove("drag-over"));
+        draggedKey = null;
+      });
+      item.addEventListener("dragover", (ev) => {
+        ev.preventDefault();
+        if (ev.dataTransfer) ev.dataTransfer.dropEffect = "move";
+        if (draggedKey && draggedKey !== item.dataset.cloudKey) {
+          item.classList.add("drag-over");
+        }
+      });
+      item.addEventListener("dragleave", () => {
+        item.classList.remove("drag-over");
+      });
+      item.addEventListener("drop", (ev) => {
+        ev.preventDefault();
+        item.classList.remove("drag-over");
+        const srcKey = draggedKey || ev.dataTransfer?.getData("text/plain");
+        const dstKey = item.dataset.cloudKey;
+        if (!srcKey || !dstKey || srcKey === dstKey) return;
+        const { model_order, models } = getCloudPrioritySelection();
+        const fromIdx = model_order.indexOf(srcKey);
+        const toIdx = model_order.indexOf(dstKey);
+        if (fromIdx < 0 || toIdx < 0) return;
+        const next = [...model_order];
+        next.splice(fromIdx, 1);
+        next.splice(toIdx, 0, srcKey);
+        applyCloudPriorityAndSave(next, models);
+      });
+    });
+  }
+
+  function bindDeleteListEvents() {
+    const autoEn = modalEl?.querySelector("#psaAutoPruneEnabled");
+    const autoMax = modalEl?.querySelector("#psaAutoPruneMaxRuns");
+    if (autoEn) autoEn.addEventListener("change", saveCacheAutoPruneConfig);
+    if (autoMax) autoMax.addEventListener("change", saveCacheAutoPruneConfig);
+
+    const d2All = modalEl?.querySelector("#psaD2All");
+    const d2Old = modalEl?.querySelector("#psaD2Old");
+    if (d2All) d2All.addEventListener("change", () => { if (d2All.checked && d2Old && !d2Old.disabled) d2Old.checked = true; });
+    const euAll = modalEl?.querySelector("#psaEuAll");
+    const euOld = modalEl?.querySelector("#psaEuOld");
+    if (euAll) euAll.addEventListener("change", () => { if (euAll.checked && euOld && !euOld.disabled) euOld.checked = true; });
+    const aifsAll = modalEl?.querySelector("#psaAifsAll");
+    const aifsOld = modalEl?.querySelector("#psaAifsOld");
+    if (aifsAll) aifsAll.addEventListener("change", () => { if (aifsAll.checked && aifsOld && !aifsOld.disabled) aifsOld.checked = true; });
+    const aiconAll = modalEl?.querySelector("#psaAiconAll");
+    const aiconOld = modalEl?.querySelector("#psaAiconOld");
+    if (aiconAll) aiconAll.addEventListener("change", () => { if (aiconAll.checked && aiconOld && !aiconOld.disabled) aiconOld.checked = true; });
+  }
+
+  async function saveCacheAutoPruneConfig() {
+    if (!modalEl) return;
+    const autoEnabled = Boolean(modalEl.querySelector("#psaAutoPruneEnabled")?.checked);
+    const autoMaxRuns = Number(modalEl.querySelector("#psaAutoPruneMaxRuns")?.value || 5);
+    try {
+      const resp = await fetch("/api/portal/cache/config", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          auto_prune_enabled: autoEnabled,
+          auto_prune_max_runs: autoMaxRuns,
+        }),
+      });
+      const res = await resp.json();
+      if (!resp.ok || !res.ok) throw new Error(res.error || `HTTP ${resp.status}`);
+      if (res.info) info = res.info;
+      const listEl = modalEl.querySelector("#psaDeleteList");
+      if (listEl && info) {
+        listEl.innerHTML = buildDeleteListHtml(
+          info.icon_d2?.inventory || {},
+          info.icon_eu?.inventory || {},
+          info.aifs?.inventory || {},
+          info.aicon?.inventory || {},
+          res.cache_config || info.cache_config
+        );
+        bindDeleteListEvents();
+      }
+      const badge = modalEl.querySelector("#psaCacheBadge");
+      if (badge && info) {
+        badge.textContent = `Cache gesamt: ${fmtMb(info.cache_mb)} / ${info.max_cache_mb ?? 12000} MB`;
+      }
+      const pruned = res.pruned || {};
+      if (pruned.removed_count > 0) {
+        showStatusMessage(
+          `🧹 <strong>Automatische Bereinigung aktiv</strong> (max. ${autoMaxRuns} Läufe/Modell): ${pruned.removed_count} alte Läufe entfernt (${fmtMb(pruned.freed_mb)} freigegeben).`,
+          "ok"
+        );
+        emitCacheUpdated({ running: false, cleared: true });
+      } else if (autoEnabled) {
+        showStatusMessage(
+          `✅ Automatische Bereinigung gespeichert (ab mehr als ${autoMaxRuns} Läufen/Modell).`,
+          "ok"
+        );
+      } else {
+        showStatusMessage(`ℹ️ Automatische Bereinigung deaktiviert.`, "");
+      }
+    } catch (err) {
+      showStatusMessage(`❌ ${esc(err.message || String(err))}`, "err");
+    }
+  }
+
   function bindModalEvents() {
     const savedGustFast = localStorage.getItem("icon_gust_fast_mode") === "1";
     const d2Gf = modalEl.querySelector("#psaD2GustFast");
@@ -1326,12 +1707,19 @@
     const cloudSaveCfgBtn = modalEl.querySelector("#psaCloudSaveCfg");
     const cloudAutoStart = modalEl.querySelector("#psaCloudAutoStart");
     const cloudMaxRuns = modalEl.querySelector("#psaCloudMaxRuns");
+    const cloudOrderReset = modalEl.querySelector("#psaCloudOrderReset");
     if (cloudSyncBtn) cloudSyncBtn.addEventListener("click", startCloudSync);
     if (cloudCancelBtn) cloudCancelBtn.addEventListener("click", cancelCloudSync);
     if (cloudRefreshBtn) cloudRefreshBtn.addEventListener("click", () => refreshCloudManifest(true));
     if (cloudSaveCfgBtn) cloudSaveCfgBtn.addEventListener("click", () => saveCloudConfig(true));
     if (cloudAutoStart) cloudAutoStart.addEventListener("change", () => saveCloudConfig(false));
     if (cloudMaxRuns) cloudMaxRuns.addEventListener("change", () => saveCloudConfig(false));
+    if (cloudOrderReset) {
+      cloudOrderReset.addEventListener("click", () => {
+        applyCloudPriorityAndSave(DEFAULT_CLOUD_MODEL_ORDER, DEFAULT_CLOUD_MODEL_ORDER);
+      });
+    }
+    bindCloudPriorityEvents();
 
     const innerModal = modalEl.querySelector(".psa-modal");
     if (innerModal) {
@@ -1375,18 +1763,7 @@
       });
     });
 
-    const d2All = modalEl.querySelector("#psaD2All");
-    const d2Old = modalEl.querySelector("#psaD2Old");
-    if (d2All) d2All.addEventListener("change", () => { if (d2All.checked && d2Old && !d2Old.disabled) d2Old.checked = true; });
-    const euAll = modalEl.querySelector("#psaEuAll");
-    const euOld = modalEl.querySelector("#psaEuOld");
-    if (euAll) euAll.addEventListener("change", () => { if (euAll.checked && euOld && !euOld.disabled) euOld.checked = true; });
-    const aifsAll = modalEl.querySelector("#psaAifsAll");
-    const aifsOld = modalEl.querySelector("#psaAifsOld");
-    if (aifsAll) aifsAll.addEventListener("change", () => { if (aifsAll.checked && aifsOld && !aifsOld.disabled) aifsOld.checked = true; });
-    const aiconAll = modalEl.querySelector("#psaAiconAll");
-    const aiconOld = modalEl.querySelector("#psaAiconOld");
-    if (aiconAll) aiconAll.addEventListener("change", () => { if (aiconAll.checked && aiconOld && !aiconOld.disabled) aiconOld.checked = true; });
+    bindDeleteListEvents();
   }
 
   function showStatusMessage(html, cls = "") {
@@ -1419,7 +1796,7 @@
     const reloadBtn = modalEl.querySelector("#psaReloadPage");
     const badge = modalEl.querySelector("#psaCacheBadge");
     if (badge && st.cache_mb !== undefined) {
-      badge.textContent = `Cache gesamt: ${fmtMb(st.cache_mb)} / ${st.max_cache_mb ?? 8000} MB`;
+      badge.textContent = `Cache gesamt: ${fmtMb(st.cache_mb)} / ${st.max_cache_mb ?? 12000} MB`;
     }
     if (st.running) {
       const pct = Math.max(0, Math.min(100, Number(st.pct || 0)));
@@ -1558,11 +1935,19 @@
     const remote = (modalEl.querySelector("#psaCloudRemoteInput")?.value || "").trim();
     const autoStart = Boolean(modalEl.querySelector("#psaCloudAutoStart")?.checked);
     const maxRuns = Number(modalEl.querySelector("#psaCloudMaxRuns")?.value || 2);
+    const { model_order, models } = getCloudPrioritySelection();
     try {
       const resp = await fetch("/api/portal/cloud-sync/config", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ remote, auto_sync_on_start: autoStart, max_runs_per_model: maxRuns }),
+        body: JSON.stringify({
+          remote,
+          auto_sync_on_start: autoStart,
+          max_runs_per_model: maxRuns,
+          models,
+          model_order,
+          refresh_manifest: showFeedback,
+        }),
       });
       const res = await resp.json();
       if (!resp.ok || !res.ok) throw new Error(res.error || `HTTP ${resp.status}`);
@@ -1589,12 +1974,19 @@
     const remote = (modalEl.querySelector("#psaCloudRemoteInput")?.value || "").trim();
     const autoStart = Boolean(modalEl.querySelector("#psaCloudAutoStart")?.checked);
     const maxRuns = Number(modalEl.querySelector("#psaCloudMaxRuns")?.value || 2);
+    const { model_order, models } = getCloudPrioritySelection();
     try {
       showCloudStatusMessage("☁️ Starte Google-Drive-Sync…");
       const resp = await fetch("/api/portal/cloud-sync/start", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ remote, auto_sync_on_start: autoStart, max_runs_per_model: maxRuns }),
+        body: JSON.stringify({
+          remote,
+          auto_sync_on_start: autoStart,
+          max_runs_per_model: maxRuns,
+          models,
+          model_order,
+        }),
       });
       const res = await resp.json();
       if (!resp.ok || !res.ok) throw new Error(res.error || `HTTP ${resp.status}`);
@@ -1627,7 +2019,7 @@
     const reloadBtn = modalEl.querySelector("#psaReloadPage");
     const badge = modalEl.querySelector("#psaCacheBadge");
     if (badge && st.cache_mb !== undefined) {
-      badge.textContent = `Cache gesamt: ${fmtMb(st.cache_mb)} / ${st.max_cache_mb ?? 8000} MB`;
+      badge.textContent = `Cache gesamt: ${fmtMb(st.cache_mb)} / ${st.max_cache_mb ?? 12000} MB`;
     }
     if (st.running) {
       const pct = st.sub_total > 0 ? Math.min(100, Math.round((st.sub_done / st.sub_total) * 100)) : 0;
@@ -1881,7 +2273,7 @@
         if (res.info) info = res.info;
         freedMsg = `🧹 ${fmtMb(res.freed_mb)} freigegeben (neu: ${fmtMb(res.after_mb)}).`;
         const badge = modalEl.querySelector("#psaCacheBadge");
-        if (badge) badge.textContent = `Cache gesamt: ${fmtMb(res.after_mb)} / ${info.max_cache_mb ?? 8000} MB`;
+        if (badge) badge.textContent = `Cache gesamt: ${fmtMb(res.after_mb)} / ${info.max_cache_mb ?? 12000} MB`;
         emitCacheUpdated({ running: false, cleared: true });
       }
 

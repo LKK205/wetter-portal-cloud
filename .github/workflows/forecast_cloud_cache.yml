@@ -17,9 +17,9 @@ on:
   workflow_dispatch:
     inputs:
       models:
-        description: "Modelle (Komma-getrennt: icon_d2,icon_eu,aifs,aicon)"
+        description: "Modelle (Komma-getrennt: icon_eu,aicon,icon_d2,aifs)"
         required: false
-        default: "icon_d2,icon_eu,aifs,aicon"
+        default: "icon_eu,aicon,icon_d2,aifs"
       cycles:
         description: "UTC-Läufe (Standard: 00,06,12,18)"
         required: false
@@ -77,7 +77,7 @@ jobs:
       - name: Cloud-Preload starten (00Z/06Z/12Z/18Z -> Google Drive)
         env:
           RCLONE_REMOTE: ${{ vars.RCLONE_REMOTE || 'gdrive:ForecastCache' }}
-          INPUT_MODELS: ${{ github.event.inputs.models || 'icon_d2,icon_eu,aifs,aicon' }}
+          INPUT_MODELS: ${{ github.event.inputs.models || 'icon_eu,aicon,icon_d2,aifs' }}
           INPUT_CYCLES: ${{ github.event.inputs.cycles || '00,06,12,18' }}
           INPUT_FORCE: ${{ github.event.inputs.force || 'false' }}
         run: |
@@ -96,6 +96,6 @@ jobs:
             --d2-eps-step 3 \
             --eu-horizon 120h \
             --aifs-horizon 180h \
-            --keep-runs 4 \
-            --max-drive-gb 14.0 \
+            --keep-runs 5 \
+            --max-drive-gb 24.0 \
             $EXTRA_ARGS

@@ -612,7 +612,7 @@
         <div class="cache-footer-row">
           <span id="cacheStatus">—</span>
           <span style="display:inline-flex;align-items:center;gap:8px;">
-            <span id="cacheSizeText">Cache gesamt: — / 8000 MB (8 GB)</span>
+            <span id="cacheSizeText">Cache gesamt: — / 12000 MB (12 GB)</span>
             <button id="btnClearOld" class="small-btn">Alte EU-Läufe leeren</button>
           </span>
         </div>
@@ -1252,7 +1252,7 @@
         document.getElementById("cacheStatus").textContent = `Cache (${state.meta.params[state.param].label}): Det ${detCnt}/${detTot} · ${epsTxt}`;
       }
     }
-    document.getElementById("cacheSizeText").textContent = `Cache gesamt: ${String(state.meta.cache_mb ?? 0).replace(".", ",")} / ${state.meta.max_cache_mb ?? 8000} MB (8 GB)`;
+    document.getElementById("cacheSizeText").textContent = `Cache gesamt: ${String(state.meta.cache_mb ?? 0).replace(".", ",")} / ${state.meta.max_cache_mb ?? 12000} MB (${Math.round((state.meta.max_cache_mb ?? 12000) / 1000)} GB)`;
   }
 
   function syncModeButtons() {
@@ -2808,7 +2808,7 @@
     if (!st) return;
     const pct = st.total > 0 ? Math.min(100, Math.round((st.done / st.total) * 100)) : 0;
     progressFill.style.width = `${pct}%`;
-    progressStats.textContent = `${st.done}/${st.total} (${pct}%) · ${String(st.elapsed_s ?? 0).replace(".", ",")} s · Cache ${String(st.cache_mb ?? 0).replace(".", ",")} / ${st.max_cache_mb ?? 8000} MB`;
+    progressStats.textContent = `${st.done}/${st.total} (${pct}%) · ${String(st.elapsed_s ?? 0).replace(".", ",")} s · Cache ${String(st.cache_mb ?? 0).replace(".", ",")} / ${st.max_cache_mb ?? 12000} MB`;
     progressText.textContent = `${st.label || "Preload"} – ${st.current_item || ""}`;
     document.getElementById("btnStartPreload").disabled = Boolean(st.running);
     progressWrap.classList.toggle("show", Boolean(st.running));

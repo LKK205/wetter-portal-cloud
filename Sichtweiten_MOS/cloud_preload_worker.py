@@ -6,7 +6,7 @@ Lädt die jeweils neuesten vollständigen 00Z / 06Z / 12Z / 18Z Läufe aller vie
 Wettermodelle (ICON-D2, ICON-EU, ECMWF AIFS, DWD AICON) inkl. aller Parameter
 (Böen im 2h-Schnellmodus, vorberechnete EPS-Statistiken) parallel (DWD || ECMWF),
 überspringt bereits auf Google Drive vorhandene Läufe und räumt ältere Läufe
-automatisch unterhalb des Speicherlimits (Standard: 14 GB) auf.
+automatisch unterhalb des Speicherlimits (Standard: 24 GB) auf.
 """
 
 from __future__ import annotations
@@ -40,13 +40,13 @@ import icon_eu_engine
 # Im Cloud-Runner lokales Limit hochsetzen (Aufräumen erfolgt direkt nach Upload pro Modell)
 for _m in (icon_d2_engine, icon_eu_engine, aifs_engine, aicon_engine):
     if hasattr(_m, "MAX_CACHE_BYTES"):
-        setattr(_m, "MAX_CACHE_BYTES", 14 * 1024 * 1024 * 1024)
+        setattr(_m, "MAX_CACHE_BYTES", 24 * 1024 * 1024 * 1024)
     if hasattr(_m, "SOFT_CACHE_BYTES"):
-        setattr(_m, "SOFT_CACHE_BYTES", 13 * 1024 * 1024 * 1024)
+        setattr(_m, "SOFT_CACHE_BYTES", 23 * 1024 * 1024 * 1024)
     if hasattr(_m, "MAX_CACHE_MB"):
-        setattr(_m, "MAX_CACHE_MB", 14336)
+        setattr(_m, "MAX_CACHE_MB", 24576)
 
-ALL_MODELS = ("icon_d2", "icon_eu", "aifs", "aicon")
+ALL_MODELS = ("icon_eu", "aicon", "icon_d2", "aifs")
 MANIFEST_VERSION = 1
 
 
@@ -254,7 +254,7 @@ def prune_remote_runs(
             removed.append(f"{model}/{slug}")
         manifest["models"][model] = keep
 
-    # 2) Globales Speicherlimit (z. B. 14 GB für 16-GB-Google-Drive) einhalten
+    # 2) Globales Speicherlimit (z. B. 24 GB auf Google Drive) einhalten
     max_mb = float(max_drive_gb) * 1024.0
     while True:
         all_items: List[Tuple[str, Dict[str, Any]]] = []
@@ -301,8 +301,8 @@ def run_cloud_preload(
     eu_horizon: str = "120h",
     aifs_horizon: str = "180h",
     gust_fast: bool = True,
-    keep_runs_per_model: int = 4,
-    max_drive_gb: float = 14.0,
+    keep_runs_per_model: int = 5,
+    max_drive_gb: float = 24.0,
     force: bool = False,
     dry_run: bool = False,
     cleanup_local_after_upload: bool = True,
@@ -557,7 +557,7 @@ def run_cloud_preload(
 def main() -> int:
     parser = argparse.ArgumentParser(description="Cloud-Preload-Worker für Google Drive (via rclone).")
     parser.add_argument("--rclone-remote", default=os.environ.get("RCLONE_REMOTE", "gdrive:ForecastCache"))
-    parser.add_argument("--models", default="icon_d2,icon_eu,aifs,aicon", help="Komma-getrennte Modellliste.")
+    parser.add_argument("--models", default="icon_eu,aicon,icon_d2,aifs", help="Komma-getrennte Modellliste.")
     parser.add_argument("--cycles", default="00,06,12,18", help="Erlaubte UTC-Laufstunden für EU/AIFS/AICON (Standard: 00,06,12,18).")
     parser.add_argument("--d2-cycles", default="00,03,06,09,12,15,18,21", help="Erlaubte UTC-Laufstunden für ICON-D2 (Standard: alle 3h).")
     parser.add_argument("--det-step", type=int, default=3)
@@ -567,8 +567,8 @@ def main() -> int:
     parser.add_argument("--eu-horizon", default="120h")
     parser.add_argument("--aifs-horizon", default="180h")
     parser.add_argument("--exact-gust", action="store_true", help="Exakte 1h-Böen statt 2h-Schnellmodus laden.")
-    parser.add_argument("--keep-runs", type=int, default=4, help="Anzahl Läufe pro Modell auf Google Drive.")
-    parser.add_argument("--max-drive-gb", type=float, default=14.0, help="Maximaler Speicher auf Google Drive in GB.")
+    parser.add_argument("--keep-runs", type=int, default=5, help="Anzahl Läufe pro Modell auf Google Drive.")
+    parser.add_argument("--max-drive-gb", type=float, default=24.0, help="Maximaler Speicher auf Google Drive in GB.")
     parser.add_argument("--force", action="store_true", help="Auch bereits vorhandene Läufe neu hochladen.")
     parser.add_argument("--dry-run", action="store_true", help="Nur laden, nichts per rclone hochladen.")
     parser.add_argument("--keep-local", action="store_true", help="Lokale Dateien nach Upload nicht löschen.")

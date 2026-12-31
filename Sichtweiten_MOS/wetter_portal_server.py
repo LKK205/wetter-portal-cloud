@@ -382,6 +382,7 @@ class PortalState:
             "preload": dict(self.portal_preload_status),
             "runs_stale": runs_stale,
             "cloud_stale": bool(cs_info.get("manifest_stale")),
+            "cache_config": icon_d2_engine.load_cache_config(self.base_dir),
             "cloud_sync": cs_info,
             "lan_url": (
                 f"http://{lan_ip}:{self.bind_port}/"
@@ -390,7 +391,28 @@ class PortalState:
             ),
         }
 
+    def apply_auto_prune(self, force_apply: bool = False) -> Dict[str, Any]:
+        res = icon_d2_engine.prune_old_runs_if_enabled(self.base_dir, force_apply=force_apply)
+        if res.get("removed_count", 0) > 0:
+            affected = {str(item).split("/", 1)[0] for item in res.get("removed", [])}
+            engine_map = {
+                "icon_d2": self.icon_engine,
+                "icon_eu": self.icon_eu_engine,
+                "aifs": self.aifs_engine,
+                "aicon": self.aicon_engine,
+            }
+            for m_key in affected:
+                eng = engine_map.get(m_key)
+                if eng is not None:
+                    try:
+                        eng._clear_mem_caches(keep_run_id=getattr(eng, "_active_run", None))
+                    except Exception:
+                        pass
+            icon_d2_engine.invalidate_cache_size(self.base_dir / "cache")
+        return res
+
     def _on_cloud_sync_complete(self) -> None:
+        self.apply_auto_prune()
         icon_d2_engine.invalidate_cache_size(self.base_dir / "cache")
 
     def clear_portal_cache(self, body: Dict[str, Any]) -> Dict[str, Any]:
@@ -451,38 +473,40 @@ class PortalState:
             dwd_stages.append(("MOSMIX Sichtweiten", None, None))
         if do_radar:
             dwd_stages.append(("DWD Live-Radar", None, None))
-        if d2_cfg and d2_cfg.get("enabled") and d2_cfg.get("scope"):
-            raw_rids = d2_cfg.get("run_ids")
-            if isinstance(raw_rids, list) and raw_rids:
-                rids = list(dict.fromkeys([str(r) for r in raw_rids if isinstance(r, str) and r]))
-            else:
-                rids = [self.icon_engine.find_latest_complete_run()]
-            for rid in rids:
-                dwd_stages.append((f"ICON-D2 ({rid}Z)", rid, d2_cfg))
-        if eu_cfg and eu_cfg.get("enabled") and eu_cfg.get("scope"):
-            raw_rids = eu_cfg.get("run_ids")
-            if isinstance(raw_rids, list) and raw_rids:
-                rids = list(dict.fromkeys([str(r) for r in raw_rids if isinstance(r, str) and r]))
-            else:
-                rids = [self.icon_eu_engine.find_latest_complete_run()]
-            for rid in rids:
-                dwd_stages.append((f"ICON-EU ({rid}Z)", rid, eu_cfg))
-        if aifs_cfg and aifs_cfg.get("enabled") and aifs_cfg.get("scope"):
-            raw_rids = aifs_cfg.get("run_ids")
-            if isinstance(raw_rids, list) and raw_rids:
-                rids = list(dict.fromkeys([str(r) for r in raw_rids if isinstance(r, str) and r]))
-            else:
-                rids = [self.aifs_engine.find_latest_complete_run()]
-            for rid in rids:
-                ecmwf_stages.append((f"ECMWF AIFS ({rid}Z)", rid, aifs_cfg))
-        if aicon_cfg and aicon_cfg.get("enabled") and aicon_cfg.get("scope"):
-            raw_rids = aicon_cfg.get("run_ids")
-            if isinstance(raw_rids, list) and raw_rids:
-                rids = list(dict.fromkeys([str(r) for r in raw_rids if isinstance(r, str) and r]))
-            else:
-                rids = [self.aicon_engine.find_latest_complete_run()]
-            for rid in rids:
-                dwd_stages.append((f"DWD AICON ({rid}Z)", rid, aicon_cfg))
+        model_order = self.cloud_sync.load_config().get("model_order", list(cloud_sync.ALL_MODELS))
+        for m_key in model_order:
+            if m_key == "icon_d2" and d2_cfg and d2_cfg.get("enabled") and d2_cfg.get("scope"):
+                raw_rids = d2_cfg.get("run_ids")
+                if isinstance(raw_rids, list) and raw_rids:
+                    rids = list(dict.fromkeys([str(r) for r in raw_rids if isinstance(r, str) and r]))
+                else:
+                    rids = [self.icon_engine.find_latest_complete_run()]
+                for rid in rids:
+                    dwd_stages.append((f"ICON-D2 ({rid}Z)", rid, d2_cfg))
+            elif m_key == "icon_eu" and eu_cfg and eu_cfg.get("enabled") and eu_cfg.get("scope"):
+                raw_rids = eu_cfg.get("run_ids")
+                if isinstance(raw_rids, list) and raw_rids:
+                    rids = list(dict.fromkeys([str(r) for r in raw_rids if isinstance(r, str) and r]))
+                else:
+                    rids = [self.icon_eu_engine.find_latest_complete_run()]
+                for rid in rids:
+                    dwd_stages.append((f"ICON-EU ({rid}Z)", rid, eu_cfg))
+            elif m_key == "aicon" and aicon_cfg and aicon_cfg.get("enabled") and aicon_cfg.get("scope"):
+                raw_rids = aicon_cfg.get("run_ids")
+                if isinstance(raw_rids, list) and raw_rids:
+                    rids = list(dict.fromkeys([str(r) for r in raw_rids if isinstance(r, str) and r]))
+                else:
+                    rids = [self.aicon_engine.find_latest_complete_run()]
+                for rid in rids:
+                    dwd_stages.append((f"DWD AICON ({rid}Z)", rid, aicon_cfg))
+            elif m_key == "aifs" and aifs_cfg and aifs_cfg.get("enabled") and aifs_cfg.get("scope"):
+                raw_rids = aifs_cfg.get("run_ids")
+                if isinstance(raw_rids, list) and raw_rids:
+                    rids = list(dict.fromkeys([str(r) for r in raw_rids if isinstance(r, str) and r]))
+                else:
+                    rids = [self.aifs_engine.find_latest_complete_run()]
+                for rid in rids:
+                    ecmwf_stages.append((f"ECMWF AIFS ({rid}Z)", rid, aifs_cfg))
 
         total_stages = len(dwd_stages) + len(ecmwf_stages)
         if total_stages == 0:
@@ -2414,11 +2438,43 @@ class PortalRequestHandler(http.server.BaseHTTPRequestHandler):
             self._send_json(200, self.state.cancel_portal_preload())
             return
 
+        if path == "/api/portal/cache/config":
+            try:
+                body = self._read_json_body()
+                cfg = icon_d2_engine.save_cache_config(self.state.base_dir, body)
+                if cfg.get("auto_prune_enabled"):
+                    pruned = self.state.apply_auto_prune()
+                else:
+                    pruned = {
+                        "removed": [],
+                        "removed_count": 0,
+                        "freed_mb": 0.0,
+                        "max_runs": cfg["auto_prune_max_runs"],
+                    }
+                self._send_json(
+                    200,
+                    {
+                        "ok": True,
+                        "cache_config": cfg,
+                        "pruned": pruned,
+                        "info": self.state.get_startup_info(fast=True),
+                    },
+                )
+            except Exception as exc:
+                self._send_json(500, {"ok": False, "error": str(exc)})
+            return
+
         if path == "/api/portal/cloud-sync/config":
             try:
                 body = self._read_json_body()
-                self.state.cloud_sync.save_config(body)
-                info = self.state.cloud_sync.get_info(include_manifest=True, force_manifest=True)
+                prev_remote = self.state.cloud_sync.load_config().get("remote")
+                new_cfg = self.state.cloud_sync.save_config(body)
+                need_refresh = bool(body.get("refresh_manifest")) or (new_cfg.get("remote") != prev_remote)
+                info = self.state.cloud_sync.get_info(
+                    include_manifest=True,
+                    force_manifest=need_refresh,
+                    cached_only=not need_refresh,
+                )
                 self._send_json(200, {"ok": True, **info})
             except Exception as exc:
                 self._send_json(500, {"ok": False, "error": str(exc)})
@@ -2427,7 +2483,7 @@ class PortalRequestHandler(http.server.BaseHTTPRequestHandler):
         if path == "/api/portal/cloud-sync/start":
             try:
                 body = self._read_json_body()
-                if any(k in body for k in ("remote", "max_runs_per_model", "auto_sync_on_start", "models")):
+                if any(k in body for k in ("remote", "max_runs_per_model", "auto_sync_on_start", "models", "model_order")):
                     self.state.cloud_sync.save_config(body)
                 res = self.state.cloud_sync.start_sync(
                     models=body.get("models") if isinstance(body.get("models"), list) else None,
@@ -2770,6 +2826,13 @@ def main() -> int:
         if not args.no_open:
             webbrowser.open(url)
         return 0
+
+    prune_res = state.apply_auto_prune()
+    if prune_res.get("removed_count", 0) > 0:
+        print(
+            f"   🧹 Auto-Cleanup: {prune_res['removed_count']} alte Läufe gelöscht (> {prune_res['max_runs']} Läufe/Modell, {prune_res['freed_mb']:.1f} MB frei)",
+            flush=True,
+        )
 
     lan_ip = cloud_sync.detect_lan_ip() if actual_host in ("0.0.0.0", "::") else None
     print(f"\n🌤️  Wetter-Prognose-Portal gestartet: {url}", flush=True)
