@@ -76,6 +76,51 @@ def _run_rclone(args: Sequence[str], check: bool = True, timeout: int = 1800) ->
     return proc
 
 
+def _run_rclone_stream(args: Sequence[str], label: str, timeout: int = 900) -> None:
+    rclone_bin = find_rclone_binary()
+    if not rclone_bin:
+        raise RuntimeError("rclone wurde nicht gefunden.")
+    cmd = [rclone_bin, *args]
+    proc = subprocess.Popen(
+        cmd,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        bufsize=1,
+    )
+    timed_out = threading.Event()
+
+    def _on_timeout() -> None:
+        timed_out.set()
+        try:
+            proc.kill()
+        except Exception:
+            pass
+
+    timer = threading.Timer(timeout, _on_timeout)
+    timer.daemon = True
+    timer.start()
+    tail: List[str] = []
+    try:
+        if proc.stdout is not None:
+            for raw_line in proc.stdout:
+                line = raw_line.strip()
+                if not line:
+                    continue
+                print(f"  [{label}] {line[:200]}", flush=True)
+                tail.append(line)
+                if len(tail) > 10:
+                    del tail[0]
+        rc = proc.wait()
+    finally:
+        timer.cancel()
+
+    if timed_out.is_set():
+        raise subprocess.TimeoutExpired(cmd=cmd, timeout=timeout)
+    if rc != 0:
+        raise RuntimeError(f"rclone fehlgeschlagen ({rc}): {' | '.join(tail[-5:])[-600:]}")
+
+
 def _slug_to_run_id(slug: str) -> str:
     return f"{slug[:4]}-{slug[4:6]}-{slug[6:8]}T{slug[9:11]}:{slug[11:13]}"
 
@@ -617,15 +662,26 @@ def run_cloud_preload(
                     size_mb = tar_mb
                     n_files = tar_files
                     remote_tar = f"{rclone_remote.rstrip('/')}/cache/{model}/{slug}.tar"
-                    _run_rclone(
+                    print(
+                        f"[{model.upper()}] Starte Upload als 1 .tar-Paket ({size_mb} MB) nach Google Drive…",
+                        flush=True,
+                    )
+                    _run_rclone_stream(
                         [
                             "copyto",
                             str(tar_tmp),
                             remote_tar,
-                            "--drive-chunk-size", "64M",
+                            "--drive-chunk-size", "32M",
+                            "--timeout", "60s",
+                            "--contimeout", "30s",
+                            "--retries", "3",
+                            "--low-level-retries", "5",
+                            "--stats", "15s",
+                            "--stats-one-line",
+                            "--stats-log-level", "NOTICE",
                         ],
-                        check=True,
-                        timeout=1800,
+                        label=f"{model.upper()}-Upload",
+                        timeout=900,
                     )
                 finally:
                     try:
