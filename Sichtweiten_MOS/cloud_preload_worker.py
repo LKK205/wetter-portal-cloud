@@ -16,6 +16,7 @@ import datetime as dt
 import json
 import os
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
@@ -48,6 +49,7 @@ for _m in (icon_d2_engine, icon_eu_engine, aifs_engine, aicon_engine):
 
 ALL_MODELS = ("icon_eu", "aicon", "icon_d2", "aifs")
 MANIFEST_VERSION = 1
+_SLUG_TAR_RE = re.compile(r"^([a-z0-9_]+)/(\d{8}T\d{4})\.tar$")
 
 
 def find_rclone_binary() -> Optional[str]:
@@ -74,49 +76,199 @@ def _run_rclone(args: Sequence[str], check: bool = True, timeout: int = 1800) ->
     return proc
 
 
+def _slug_to_run_id(slug: str) -> str:
+    return f"{slug[:4]}-{slug[4:6]}-{slug[6:8]}T{slug[9:11]}:{slug[11:13]}"
+
+
+def _reconstruct_manifest_from_remote(remote: str) -> Optional[Dict[str, Any]]:
+    remote_clean = remote.rstrip("/")
+    empty: Dict[str, Any] = {
+        "version": MANIFEST_VERSION,
+        "updated_utc": "",
+        "models": {m: [] for m in ALL_MODELS},
+    }
+    for attempt in range(1, 3):
+        try:
+            proc = _run_rclone(
+                ["lsl", f"{remote_clean}/cache", "--max-depth", "2"],
+                check=False,
+                timeout=90,
+            )
+            if proc.returncode == 3 or "not found" in (proc.stderr or "").lower():
+                return empty
+            if proc.returncode == 0:
+                out_models: Dict[str, List[Dict[str, Any]]] = {m: [] for m in ALL_MODELS}
+                for raw_line in proc.stdout.splitlines():
+                    parts = raw_line.strip().split(None, 3)
+                    if len(parts) != 4:
+                        continue
+                    match = _SLUG_TAR_RE.match(parts[3])
+                    if not match:
+                        continue
+                    model, slug = match.group(1), match.group(2)
+                    if model not in ALL_MODELS:
+                        continue
+                    try:
+                        size_bytes = int(parts[0])
+                    except ValueError:
+                        size_bytes = 0
+                    updated_utc = f"{parts[1]}T{parts[2][:8]}Z"
+                    out_models[model].append(
+                        {
+                            "run_id": _slug_to_run_id(slug),
+                            "slug": slug,
+                            "format": "tar",
+                            "size_mb": round(size_bytes / (1024 * 1024), 1),
+                            "updated_utc": updated_utc,
+                            "status": "complete",
+                        }
+                    )
+                for m in ALL_MODELS:
+                    out_models[m].sort(key=lambda e: str(e.get("slug") or ""), reverse=True)
+                return {
+                    "version": MANIFEST_VERSION,
+                    "updated_utc": "",
+                    "models": out_models,
+                }
+            print(
+                f"[Cloud] Hinweis: rclone lsl Versuch {attempt}/2 fehlgeschlagen ({proc.returncode}): "
+                f"{(proc.stderr or proc.stdout or '').strip()[-240:]}",
+                flush=True,
+            )
+        except Exception as exc:
+            print(f"[Cloud] Hinweis: rclone lsl Versuch {attempt}/2 fehlgeschlagen ({exc})", flush=True)
+        if attempt < 2:
+            time.sleep(3)
+    return None
+
+
+def _remote_tar_exists(remote: str, model: str, slug: str) -> bool:
+    expected = f"{slug}.tar"
+    try:
+        proc = _run_rclone(
+            ["lsf", f"{remote.rstrip('/')}/cache/{model}/{expected}"],
+            check=False,
+            timeout=45,
+        )
+        if proc.returncode == 0:
+            lines = {line.strip() for line in proc.stdout.splitlines() if line.strip()}
+            return expected in lines
+    except Exception as exc:
+        print(f"[Cloud] Hinweis: Existenzprüfung für {model}/{expected} fehlgeschlagen ({exc})", flush=True)
+    return False
+
+
 def load_remote_manifest(remote: str) -> Dict[str, Any]:
     empty: Dict[str, Any] = {
         "version": MANIFEST_VERSION,
         "updated_utc": "",
         "models": {m: [] for m in ALL_MODELS},
     }
-    try:
-        proc = _run_rclone(["cat", f"{remote.rstrip('/')}/manifest.json"], check=False, timeout=45)
-        if proc.returncode != 0 or not proc.stdout.strip():
-            return empty
-        data = json.loads(proc.stdout)
-        if not isinstance(data, dict):
-            return empty
-        models = data.get("models")
-        if not isinstance(models, dict):
-            models = {}
-        out_models: Dict[str, List[Dict[str, Any]]] = {}
-        for m in ALL_MODELS:
-            raw_list = models.get(m, [])
-            out_models[m] = [x for x in raw_list if isinstance(x, dict) and x.get("slug")] if isinstance(raw_list, list) else []
-        return {
-            "version": MANIFEST_VERSION,
-            "updated_utc": str(data.get("updated_utc") or ""),
-            "models": out_models,
-        }
-    except Exception as exc:
-        print(f"[Cloud] Hinweis: Remote-Manifest nicht lesbar ({exc}) – starte frisch.", flush=True)
-        return empty
+    manifest_missing = False
+    last_err: Optional[str] = None
+    for attempt in range(1, 4):
+        try:
+            proc = _run_rclone(["cat", f"{remote.rstrip('/')}/manifest.json"], check=False, timeout=60)
+            if proc.returncode == 0 and proc.stdout.strip():
+                data = json.loads(proc.stdout)
+                if not isinstance(data, dict):
+                    raise ValueError("manifest.json ist kein JSON-Objekt")
+                models = data.get("models")
+                if not isinstance(models, dict):
+                    models = {}
+                out_models: Dict[str, List[Dict[str, Any]]] = {}
+                for m in ALL_MODELS:
+                    raw_list = models.get(m, [])
+                    out_models[m] = (
+                        [x for x in raw_list if isinstance(x, dict) and x.get("slug")]
+                        if isinstance(raw_list, list)
+                        else []
+                    )
+                return {
+                    "version": MANIFEST_VERSION,
+                    "updated_utc": str(data.get("updated_utc") or ""),
+                    "models": out_models,
+                }
+            stderr_low = (proc.stderr or "").lower()
+            if proc.returncode == 3 or "not found" in stderr_low:
+                manifest_missing = True
+                break
+            last_err = (proc.stderr or proc.stdout or f"Exit {proc.returncode}").strip()[-240:]
+            print(f"[Cloud] Hinweis: manifest.json Versuch {attempt}/3 fehlgeschlagen ({last_err})", flush=True)
+        except Exception as exc:
+            last_err = str(exc)
+            print(f"[Cloud] Hinweis: manifest.json Versuch {attempt}/3 fehlgeschlagen ({exc})", flush=True)
+        if attempt < 3:
+            time.sleep(3 * attempt)
+
+    if manifest_missing:
+        print("[Cloud] Hinweis: Kein manifest.json auf Google Drive gefunden – prüfe vorhandene .tar-Pakete.", flush=True)
+    else:
+        print(
+            f"[Cloud] Hinweis: Remote-Manifest nicht lesbar ({last_err}) – rekonstruiere aus Google-Drive-Dateiliste.",
+            flush=True,
+        )
+
+    reconstructed = _reconstruct_manifest_from_remote(remote)
+    if reconstructed is not None:
+        total = sum(len(reconstructed["models"].get(m, [])) for m in ALL_MODELS)
+        if total > 0:
+            print(f"[Cloud] Manifest aus Google-Drive-Dateiliste wiederhergestellt ({total} Läufe erkannt).", flush=True)
+        return reconstructed
+
+    print(
+        "[Cloud] Warnung: Weder manifest.json noch Dateiliste auf Google Drive erreichbar – "
+        "markiere Manifest als unverified (kein Überschreiben/Cleanup).",
+        flush=True,
+    )
+    empty["_unverified"] = True
+    return empty
 
 
 def save_remote_manifest(remote: str, manifest: Dict[str, Any]) -> None:
+    if manifest.get("_unverified"):
+        fresh = load_remote_manifest(remote)
+        if fresh.get("_unverified"):
+            print(
+                "[Cloud] Warnung: Manifest-Upload übersprungen, um bestehendes Drive-Manifest nicht zu überschreiben.",
+                flush=True,
+            )
+            return
+        local_models = manifest.get("models", {})
+        for m in ALL_MODELS:
+            for entry in local_models.get(m, []):
+                if isinstance(entry, dict) and entry.get("slug"):
+                    _upsert_manifest_run(fresh, m, entry)
+        manifest["models"] = fresh["models"]
+        manifest.pop("_unverified", None)
+
     manifest["version"] = MANIFEST_VERSION
     manifest["updated_utc"] = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    payload = json.dumps(manifest, indent=2, ensure_ascii=False)
+    clean_manifest = {k: v for k, v in manifest.items() if not str(k).startswith("_")}
+    payload = json.dumps(clean_manifest, indent=2, ensure_ascii=False)
     with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json", delete=False) as tf:
         tf.write(payload)
         tmp_path = tf.name
     try:
-        _run_rclone(
-            ["copyto", tmp_path, f"{remote.rstrip('/')}/manifest.json"],
-            check=True,
-            timeout=60,
-        )
+        last_exc: Optional[Exception] = None
+        for attempt in range(1, 4):
+            try:
+                _run_rclone(
+                    ["copyto", tmp_path, f"{remote.rstrip('/')}/manifest.json"],
+                    check=True,
+                    timeout=90,
+                )
+                return
+            except Exception as exc:
+                last_exc = exc
+                print(
+                    f"[Cloud] Hinweis: manifest.json Upload Versuch {attempt}/3 fehlgeschlagen ({exc})",
+                    flush=True,
+                )
+                if attempt < 3:
+                    time.sleep(3 * attempt)
+        if last_exc is not None:
+            raise last_exc
     finally:
         try:
             os.unlink(tmp_path)
@@ -321,6 +473,14 @@ def run_cloud_preload(
     manifest_lock = threading.Lock()
     summary: Dict[str, Any] = {"uploaded": [], "skipped": [], "errors": []}
 
+    def _is_already_uploaded(model: str, slug: str) -> bool:
+        with manifest_lock:
+            already = _manifest_has_run(manifest, model, slug)
+            unverified = bool(manifest.get("_unverified"))
+        if not already and unverified and not dry_run:
+            return _remote_tar_exists(rclone_remote, model, slug)
+        return already
+
     def _process_model(model: str) -> None:
         t0 = time.time()
         try:
@@ -331,9 +491,7 @@ def run_cloud_preload(
                 if not run_id:
                     raise RuntimeError("Kein vollständiger ICON-D2-Lauf gefunden.")
                 slug = icon_d2_engine.run_to_slug(run_id)
-                with manifest_lock:
-                    already = _manifest_has_run(manifest, model, slug)
-                if already and not force:
+                if _is_already_uploaded(model, slug) and not force:
                     print(f"[ICON-D2] Lauf {run_id}Z bereits im Cloud-Cache -> übersprungen.", flush=True)
                     with manifest_lock:
                         summary["skipped"].append(f"{model}/{slug}")
@@ -364,9 +522,7 @@ def run_cloud_preload(
                 if not run_id:
                     raise RuntimeError("Kein vollständiger ICON-EU-Lauf gefunden.")
                 slug = icon_d2_engine.run_to_slug(run_id)
-                with manifest_lock:
-                    already = _manifest_has_run(manifest, model, slug)
-                if already and not force:
+                if _is_already_uploaded(model, slug) and not force:
                     print(f"[ICON-EU] Lauf {run_id}Z bereits im Cloud-Cache -> übersprungen.", flush=True)
                     with manifest_lock:
                         summary["skipped"].append(f"{model}/{slug}")
@@ -398,9 +554,7 @@ def run_cloud_preload(
                 if not run_id:
                     raise RuntimeError("Kein vollständiger ECMWF-AIFS-Lauf gefunden.")
                 slug = icon_d2_engine.run_to_slug(run_id)
-                with manifest_lock:
-                    already = _manifest_has_run(manifest, model, slug)
-                if already and not force:
+                if _is_already_uploaded(model, slug) and not force:
                     print(f"[AIFS] Lauf {run_id}Z bereits im Cloud-Cache -> übersprungen.", flush=True)
                     with manifest_lock:
                         summary["skipped"].append(f"{model}/{slug}")
@@ -431,9 +585,7 @@ def run_cloud_preload(
                 if not run_id:
                     raise RuntimeError("Kein vollständiger DWD-AICON-Lauf gefunden.")
                 slug = icon_d2_engine.run_to_slug(run_id)
-                with manifest_lock:
-                    already = _manifest_has_run(manifest, model, slug)
-                if already and not force:
+                if _is_already_uploaded(model, slug) and not force:
                     print(f"[AICON] Lauf {run_id}Z bereits im Cloud-Cache -> übersprungen.", flush=True)
                     with manifest_lock:
                         summary["skipped"].append(f"{model}/{slug}")
@@ -534,20 +686,24 @@ def run_cloud_preload(
 
     # Altdaten auf Google Drive bereinigen & finales Manifest sichern (darf Upload nie fehlschlagen lassen)
     if not dry_run:
-        try:
-            removed = prune_remote_runs(
-                rclone_remote,
-                manifest,
-                keep_runs_per_model=keep_runs_per_model,
-                max_drive_gb=max_drive_gb,
-                dry_run=dry_run,
-            )
-            if removed:
-                save_remote_manifest(rclone_remote, manifest)
-            summary["removed"] = removed
-        except Exception as exc:
-            print(f"[Cloud-Cleanup] Warnung (Upload bleibt erfolgreich): {exc}", file=sys.stderr, flush=True)
+        if manifest.get("_unverified"):
+            print("[Cloud-Cleanup] Übersprungen, da Remote-Manifest unverified ist.", flush=True)
             summary["removed"] = []
+        else:
+            try:
+                removed = prune_remote_runs(
+                    rclone_remote,
+                    manifest,
+                    keep_runs_per_model=keep_runs_per_model,
+                    max_drive_gb=max_drive_gb,
+                    dry_run=dry_run,
+                )
+                if removed:
+                    save_remote_manifest(rclone_remote, manifest)
+                summary["removed"] = removed
+            except Exception as exc:
+                print(f"[Cloud-Cleanup] Warnung (Upload bleibt erfolgreich): {exc}", file=sys.stderr, flush=True)
+                summary["removed"] = []
 
     summary["elapsed_s"] = round(time.time() - t_start, 1)
     print(f"\n[Cloud-Preload] Abgeschlossen in {summary['elapsed_s']} s: {json.dumps(summary, ensure_ascii=False)}", flush=True)
