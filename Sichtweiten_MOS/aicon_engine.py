@@ -366,9 +366,7 @@ AICON_PARAM_CONFIG: Dict[str, Dict[str, Any]] = {
 
 
 def _atomic_save_npy(path: pathlib.Path, arr: np.ndarray) -> None:
-    tmp = path.with_name(f"{path.stem}.{threading.get_ident()}.tmp.npy")
-    np.save(tmp, arr)
-    os.replace(tmp, path)
+    base_mod._atomic_save_npy(path, arr)
 
 
 def _wet_bulb_stull(tc: np.ndarray, rh_pct: np.ndarray) -> np.ndarray:
@@ -650,6 +648,7 @@ class AiconEngine:
         self._mem_lock = threading.Lock()
         self._det_mem_cache: "OrderedDict[Tuple[str, str, int], np.ndarray]" = OrderedDict()
         self._contour_png_cache: "OrderedDict[Tuple[Any, ...], bytes]" = OrderedDict()
+        self._overlay_png_cache: "OrderedDict[Tuple[Any, ...], Tuple[bytes, Dict[str, Any]]]" = OrderedDict()
         self._mpl_lock = threading.Lock()
         self._preload_lock = threading.Lock()
         self._preload_cancel = threading.Event()
@@ -694,6 +693,9 @@ class AiconEngine:
             keep_slug = base_mod.run_to_slug(keep_run_id) if keep_run_id else ""
             base_mod.prune_old_runs_if_enabled(self.base_dir, keep_model=self.cache_dir.name, keep_slug=keep_slug or None)
             root_cache = self.base_dir / "cache"
+            total_est = self.get_cache_size_bytes(use_cache=True)
+            if total_est <= SOFT_CACHE_BYTES - (128 * 1024 * 1024):
+                return round(total_est / (1024 * 1024), 1)
             total = self.get_cache_size_bytes(use_cache=False)
             if total <= SOFT_CACHE_BYTES:
                 return round(total / (1024 * 1024), 1)
@@ -745,8 +747,9 @@ class AiconEngine:
             if not keep_run_id:
                 self._det_mem_cache.clear()
                 self._contour_png_cache.clear()
+                self._overlay_png_cache.clear()
             else:
-                for cache in (self._det_mem_cache, self._contour_png_cache):
+                for cache in (self._det_mem_cache, self._contour_png_cache, self._overlay_png_cache):
                     for k in [k for k in cache if k[0] != keep_run_id]:
                         del cache[k]
 
@@ -767,39 +770,14 @@ class AiconEngine:
             return arr
 
     def get_cache_inventory(self) -> Dict[str, Any]:
-        runs: List[Dict[str, Any]] = []
         current_slug = base_mod.run_to_slug(self._active_run) if self._active_run else None
-        if self.cache_dir.exists():
-            dirs = sorted([p for p in self.cache_dir.iterdir() if p.is_dir()], key=lambda x: x.name, reverse=True)
-            if current_slug is None and dirs:
-                current_slug = dirs[0].name
-            for p in dirs:
-                sz = 0
-                cnt = 0
-                for fp in p.rglob("*"):
-                    if fp.is_file() and not fp.name.endswith(base_mod._TEMP_CACHE_SUFFIXES):
-                        try:
-                            sz += fp.stat().st_size
-                            cnt += 1
-                        except OSError:
-                            pass
-                runs.append(
-                    {
-                        "slug": p.name,
-                        "size_mb": round(sz / (1024 * 1024), 1),
-                        "files": cnt,
-                        "is_current": (p.name == current_slug),
-                    }
-                )
-        old_runs = [r for r in runs if not r["is_current"]]
-        return {
-            "current_slug": current_slug,
-            "runs": runs,
-            "old_runs_count": len(old_runs),
-            "old_runs_mb": round(sum(r["size_mb"] for r in old_runs), 1),
-            "current_run_mb": round(sum(r["size_mb"] for r in runs if r["is_current"]), 1),
-            "total_runs_mb": round(sum(r["size_mb"] for r in runs), 1),
-        }
+        return base_mod.scan_model_cache_inventory(self.cache_dir, current_slug)
+
+    def _list_run_files(self, run_id: str) -> set:
+        try:
+            return set(os.listdir(self._run_dir(run_id)))
+        except OSError:
+            return set()
 
     def clear_cache(
         self,
@@ -1064,7 +1042,7 @@ class AiconEngine:
         vals = base_mod.decode_grib_message(base_mod.http_get_bytes(url, timeout=30, retries=3, cancel_event=cancel_event))
         return np.where(grid["det_valid"], vals[grid["det_idx"]], np.nan).astype(np.float32)
 
-    def is_det_cached(self, run_id: str, param: str, hour: int) -> bool:
+    def is_det_cached(self, run_id: str, param: str, hour: int, files_set: Optional[set] = None) -> bool:
         h = int(hour)
         if (param in ("tot_prec", "snow_prec") or param in AICON_SNOW_WINDOWS) and h == 0:
             return True
@@ -1072,28 +1050,34 @@ class AiconEngine:
             if h == 0:
                 return True
             prev_h = max(0, h - AICON_PREC_WINDOWS[param])
-            return self.is_det_cached(run_id, "tot_prec", h) and self.is_det_cached(run_id, "tot_prec", prev_h)
+            return self.is_det_cached(run_id, "tot_prec", h, files_set=files_set) and self.is_det_cached(run_id, "tot_prec", prev_h, files_set=files_set)
         if param in ("tmax24h", "tmin24h"):
-            return all(self.is_det_cached(run_id, "t2m", sh) for sh in self._temp24h_sub_hours(h))
+            return all(self.is_det_cached(run_id, "t2m", sh, files_set=files_set) for sh in self._temp24h_sub_hours(h))
+
+        def _has(ck: str, hh: int) -> bool:
+            if files_set is not None:
+                return f"det_{ck}_h{int(hh):03d}.npy" in files_set
+            return self._det_path(run_id, ck, hh).exists()
+
         if param == "gust3h":
-            return self._det_path(run_id, "GUST_10M", h).exists()
+            return _has("GUST_10M", h)
         if param == "gust6h":
             if h <= 0:
-                return self._det_path(run_id, "GUST_10M", 0).exists()
-            return self._det_path(run_id, "GUST_10M", h).exists() and self._det_path(run_id, "GUST_10M", max(0, h - 3)).exists()
+                return _has("GUST_10M", 0)
+            return _has("GUST_10M", h) and _has("GUST_10M", max(0, h - 3))
         if param == "gust24h":
-            return all(self._det_path(run_id, "GUST_10M", sh).exists() for sh in self._temp24h_sub_hours(h))
+            return all(_has("GUST_10M", sh) for sh in self._temp24h_sub_hours(h))
         if param in AICON_SNOW_WINDOWS:
             win = AICON_SNOW_WINDOWS[param]
             subs = [k for k in range(max(3, h - win + 3), h + 1, 3)]
-            return bool(subs) and all(self._det_path(run_id, "SNOW_3H", k).exists() for k in subs)
+            return bool(subs) and all(_has("SNOW_3H", k) for k in subs)
         if param == "snow_prec":
             subs = list(range(3, h + 1, 3))
-            return bool(subs) and all(self._det_path(run_id, "SNOW_3H", k).exists() for k in subs)
+            return bool(subs) and all(_has("SNOW_3H", k) for k in subs)
         if param not in AICON_PARAM_CONFIG:
             return False
         ck = AICON_PARAM_CONFIG[param]["cache_key"]
-        return self._det_path(run_id, ck, h).exists()
+        return _has(ck, h)
 
     def _ensure_snow_3h_hours(
         self,
@@ -1203,7 +1187,6 @@ class AiconEngine:
                 if progress_cb is not None:
                     progress_cb(sh)
 
-            base_mod.invalidate_cache_size(self.base_dir / "cache")
             if enforce_cache:
                 self.enforce_cache_limit(keep_run_id=run_id)
         finally:
@@ -1358,7 +1341,6 @@ class AiconEngine:
                 raise ValueError(f"Unbekannter AICON-Parameter: {param}")
 
             _atomic_save_npy(path, arr)
-            base_mod.invalidate_cache_size(self.base_dir / "cache")
             self._put_det_mem(run_id, param, h, arr)
             if enforce_cache:
                 self.enforce_cache_limit(keep_run_id=run_id)
@@ -1400,11 +1382,27 @@ class AiconEngine:
         bbox: Optional[Tuple[float, float, float, float]] = None,
         out_w: int = 1000,
     ) -> Tuple[bytes, Dict[str, Any]]:
+        fx0, fy0, fx1, fy1, is_full = eu_mod.eu_parse_bbox_fractions(bbox)
+        rw, rh = eu_mod.eu_compute_output_size(fx0, fy0, fx1, fy1, out_w=out_w)
+        bbox_key = "full" if is_full else (round(fx0, 4), round(fy0, 4), round(fx1, 4), round(fy1, 4))
+        okey = (
+            run_id, "base", param, int(hour),
+            round(float(vmin), 3) if vmin is not None else None,
+            round(float(vmax), 3) if vmax is not None else None,
+            round(float(cutoff), 3) if cutoff is not None else None,
+            palette or "default",
+            round(float(step), 3) if step is not None else None,
+            bbox_key, rw, rh,
+        )
+        with self._mem_lock:
+            hit = self._overlay_png_cache.get(okey)
+            if hit is not None:
+                self._overlay_png_cache.move_to_end(okey)
+                return hit
+
         field, legend, eff_cutoff, bins = self.compute_layer(
             run_id=run_id, param=param, hour=hour, vmin=vmin, vmax=vmax, cutoff=cutoff, palette=palette, step=step
         )
-        fx0, fy0, fx1, fy1, _is_full = eu_mod.eu_parse_bbox_fractions(bbox)
-        rw, rh = eu_mod.eu_compute_output_size(fx0, fy0, fx1, fy1, out_w=out_w)
         if bins is not None:
             clamp_low = legend.get("palette", "default") != "prec_meteo" and param not in ("gust6h", "gust24h", "wind10m")
             field_hi = base_mod.resample_field_bbox(field, fx0, fy0, fx1, fy1, rw, rh)
@@ -1416,8 +1414,14 @@ class AiconEngine:
 
         img = Image.fromarray(rgba_hi, mode="RGBA")
         buf = io.BytesIO()
-        img.save(buf, format="PNG", compress_level=3)
-        return buf.getvalue(), legend
+        img.save(buf, format="PNG", compress_level=1)
+        result = (buf.getvalue(), legend)
+        with self._mem_lock:
+            self._overlay_png_cache[okey] = result
+            self._overlay_png_cache.move_to_end(okey)
+            while len(self._overlay_png_cache) > 48:
+                self._overlay_png_cache.popitem(last=False)
+        return result
 
     def render_contours_png(
         self,
@@ -1516,16 +1520,37 @@ class AiconEngine:
         bbox: Optional[Tuple[float, float, float, float]] = None,
         out_w: int = 1000,
     ) -> Tuple[bytes, Dict[str, Any]]:
+        fx0, fy0, fx1, fy1, is_full = eu_mod.eu_parse_bbox_fractions(bbox)
+        rw, rh = eu_mod.eu_compute_output_size(fx0, fy0, fx1, fy1, out_w=out_w)
+        bbox_key = "full" if is_full else (round(fx0, 4), round(fy0, 4), round(fx1, 4), round(fy1, 4))
+        okey = (
+            run_id, "diff", ref_run_id, param, int(hour),
+            round(float(vmin), 3) if vmin is not None else None,
+            round(float(vmax), 3) if vmax is not None else None,
+            round(float(cutoff), 3) if cutoff is not None else None,
+            palette or "default",
+            bbox_key, rw, rh,
+        )
+        with self._mem_lock:
+            hit = self._overlay_png_cache.get(okey)
+            if hit is not None:
+                self._overlay_png_cache.move_to_end(okey)
+                return hit
+
         diff, legend, eff_cut = self.compute_diff_layer(
             run_id=run_id, ref_run_id=ref_run_id, param=param, hour=hour, vmin=vmin, vmax=vmax, cutoff=cutoff, palette=palette
         )
-        fx0, fy0, fx1, fy1, _is_full = eu_mod.eu_parse_bbox_fractions(bbox)
-        rw, rh = eu_mod.eu_compute_output_size(fx0, fy0, fx1, fy1, out_w=out_w)
         rgba = base_mod.apply_colormap_rgba(diff, legend["stops"], cutoff=eff_cut, symmetric_cutoff=True)
         img_tmp = base_mod.resample_rgba_bbox(rgba, fx0, fy0, fx1, fy1, rw, rh)
         buf = io.BytesIO()
-        img_tmp.save(buf, format="PNG", compress_level=3)
-        return buf.getvalue(), legend
+        img_tmp.save(buf, format="PNG", compress_level=1)
+        result = (buf.getvalue(), legend)
+        with self._mem_lock:
+            self._overlay_png_cache[okey] = result
+            self._overlay_png_cache.move_to_end(okey)
+            while len(self._overlay_png_cache) > 48:
+                self._overlay_png_cache.popitem(last=False)
+        return result
 
     def render_diff_contours_png(
         self,
@@ -1549,14 +1574,18 @@ class AiconEngine:
                 return hit
 
         diff, legend, _cut = self.compute_diff_layer(run_id=run_id, ref_run_id=ref_run_id, param=param, hour=hour)
-        valid = np.isfinite(diff)
+        diff_f = diff.astype(np.float32, copy=False)
+        valid = np.isfinite(diff_f)
         if not np.any(valid):
             return base_mod._EMPTY_PNG_1X1
 
         sigma = 1.15
-        w = gaussian_filter(valid.astype(np.float32), sigma=sigma)
-        filled = np.where(valid, diff, 0.0).astype(np.float32)
-        sm = np.where(w > 0.5, gaussian_filter(filled, sigma=sigma) / np.maximum(w, 1e-6), np.nan)
+        if bool(valid.all()):
+            sm = gaussian_filter(diff_f, sigma=sigma)
+        else:
+            w = gaussian_filter(valid.astype(np.float32), sigma=sigma)
+            filled = np.where(valid, diff_f, 0.0).astype(np.float32)
+            sm = np.where(w > 0.5, gaussian_filter(filled, sigma=sigma) / np.maximum(w, 1e-6), np.nan)
         fmin, fmax = float(np.nanmin(sm)), float(np.nanmax(sm))
         neg_lv, pos_lv = base_mod.diff_contour_levels(param, "det", float(legend["vmax"]))
         act_neg = [lv for lv in neg_lv if fmin < lv < fmax]
@@ -1585,9 +1614,7 @@ class AiconEngine:
                 csp = ax.contour(sm, levels=act_pos, colors="#991b1b", linewidths=1.15 * sc, alpha=0.9)
                 for txt in ax.clabel(csp, inline=True, inline_spacing=4, fmt="%+g", fontsize=8.4 * sc, colors="#991b1b"):
                     txt.set_path_effects([pe.withStroke(linewidth=2.3 * sc, foreground="white", alpha=0.92)])
-            buf = io.BytesIO()
-            canvas.print_png(buf)
-            png_out = buf.getvalue()
+            png_out = base_mod.encode_mpl_canvas_png(canvas)
 
         with self._mem_lock:
             self._contour_png_cache[ckey] = png_out
@@ -1682,19 +1709,29 @@ class AiconEngine:
         bbox: Optional[Tuple[float, float, float, float]] = None,
         out_w: int = 1000,
     ) -> Tuple[bytes, Dict[str, Any]]:
-        field, legend, eff_cutoff, bins = self.compute_mean_layer(
-            run_id=run_id,
-            ref_run_ids=ref_run_ids,
-            param=param,
-            hour=hour,
-            vmin=vmin,
-            vmax=vmax,
-            cutoff=cutoff,
-            palette=palette,
-            step=step,
-        )
-        fx0, fy0, fx1, fy1, _is_full = eu_mod.eu_parse_bbox_fractions(bbox)
+        fx0, fy0, fx1, fy1, is_full = eu_mod.eu_parse_bbox_fractions(bbox)
         rw, rh = eu_mod.eu_compute_output_size(fx0, fy0, fx1, fy1, out_w=out_w)
+        bbox_key = "full" if is_full else (round(fx0, 4), round(fy0, 4), round(fx1, 4), round(fy1, 4))
+        runs_key = tuple(dict.fromkeys([run_id] + [str(r).strip() for r in ref_run_ids if str(r or "").strip()][:3]))
+        okey = (
+            run_id, "mean", runs_key, param, int(hour),
+            round(float(vmin), 3) if vmin is not None else None,
+            round(float(vmax), 3) if vmax is not None else None,
+            round(float(cutoff), 3) if cutoff is not None else None,
+            palette or "default",
+            round(float(step), 3) if step is not None else None,
+            bbox_key, rw, rh,
+        )
+        with self._mem_lock:
+            hit = self._overlay_png_cache.get(okey)
+            if hit is not None:
+                self._overlay_png_cache.move_to_end(okey)
+                return hit
+
+        field, legend, eff_cutoff, bins = self.compute_mean_layer(
+            run_id=run_id, ref_run_ids=ref_run_ids, param=param, hour=hour,
+            vmin=vmin, vmax=vmax, cutoff=cutoff, palette=palette, step=step,
+        )
         if bins is not None:
             clamp_low = legend.get("palette", "default") != "prec_meteo" and param not in ("gust6h", "gust24h", "wind10m")
             field_hi = base_mod.resample_field_bbox(field, fx0, fy0, fx1, fy1, rw, rh)
@@ -1706,8 +1743,14 @@ class AiconEngine:
 
         img = Image.fromarray(rgba_hi, mode="RGBA")
         buf = io.BytesIO()
-        img.save(buf, format="PNG", compress_level=3)
-        return buf.getvalue(), legend
+        img.save(buf, format="PNG", compress_level=1)
+        result = (buf.getvalue(), legend)
+        with self._mem_lock:
+            self._overlay_png_cache[okey] = result
+            self._overlay_png_cache.move_to_end(okey)
+            while len(self._overlay_png_cache) > 48:
+                self._overlay_png_cache.popitem(last=False)
+        return result
 
     def render_mean_contours_png(
         self,
@@ -1816,12 +1859,29 @@ class AiconEngine:
         bbox: Optional[Tuple[float, float, float, float]] = None,
         out_w: int = 1000,
     ) -> Tuple[bytes, Dict[str, Any]]:
+        fx0, fy0, fx1, fy1, is_full = eu_mod.eu_parse_bbox_fractions(bbox)
+        rw, rh = eu_mod.eu_compute_output_size(fx0, fy0, fx1, fy1, out_w=out_w)
+        bbox_key = "full" if is_full else (round(fx0, 4), round(fy0, 4), round(fx1, 4), round(fy1, 4))
+        runs_key = tuple(dict.fromkeys([run_id] + [str(r).strip() for r in merge_run_ids if str(r or "").strip()][:3]))
+        okey = (
+            run_id, "merge", runs_key, param, int(hour),
+            round(float(vmin), 3) if vmin is not None else None,
+            round(float(vmax), 3) if vmax is not None else None,
+            round(float(cutoff), 3) if cutoff is not None else None,
+            palette or "default",
+            round(float(step), 3) if step is not None else None,
+            bbox_key, rw, rh,
+        )
+        with self._mem_lock:
+            hit = self._overlay_png_cache.get(okey)
+            if hit is not None:
+                self._overlay_png_cache.move_to_end(okey)
+                return hit
+
         field, legend, eff_cutoff, bins = self.compute_merged_layer(
             run_id=run_id, merge_run_ids=merge_run_ids, param=param, hour=hour,
             vmin=vmin, vmax=vmax, cutoff=cutoff, palette=palette, step=step,
         )
-        fx0, fy0, fx1, fy1, _is_full = eu_mod.eu_parse_bbox_fractions(bbox)
-        rw, rh = eu_mod.eu_compute_output_size(fx0, fy0, fx1, fy1, out_w=out_w)
         if bins is not None:
             clamp_low = legend.get("palette", "default") != "prec_meteo" and param not in ("gust6h", "gust24h", "wind10m")
             field_hi = base_mod.resample_field_bbox(field, fx0, fy0, fx1, fy1, rw, rh)
@@ -1833,8 +1893,14 @@ class AiconEngine:
 
         img = Image.fromarray(rgba_hi, mode="RGBA")
         buf = io.BytesIO()
-        img.save(buf, format="PNG", compress_level=3)
-        return buf.getvalue(), legend
+        img.save(buf, format="PNG", compress_level=1)
+        result = (buf.getvalue(), legend)
+        with self._mem_lock:
+            self._overlay_png_cache[okey] = result
+            self._overlay_png_cache.move_to_end(okey)
+            while len(self._overlay_png_cache) > 48:
+                self._overlay_png_cache.popitem(last=False)
+        return result
 
     def render_merged_contours_png(
         self,
@@ -1878,9 +1944,10 @@ class AiconEngine:
         max_h = self.get_run_max_hour(run_id)
         u00 = base_mod.utc00_hours_for_run(run_id, max_h)
         all_h = list(range(0, max_h + 1, AICON_STEP_H))
+        files_set = self._list_run_files(run_id)
         for p in AICON_PARAM_CONFIG:
             hrs = u00 if p in base_mod.PARAMS_24H else all_h
-            det_h = [h for h in hrs if self.is_det_cached(run_id, p, h)]
+            det_h = [h for h in hrs if self.is_det_cached(run_id, p, h, files_set=files_set)]
             summary[p] = {"det": det_h, "eps": []}
         return summary
 
@@ -1956,6 +2023,7 @@ class AiconEngine:
         hour: int,
         lat: float,
         lon: float,
+        skip_ts: bool = False,
     ) -> Dict[str, Any]:
         if param not in AICON_PARAM_CONFIG:
             raise ValueError(f"Unbekannter AICON-Parameter: {param}")
@@ -1987,29 +2055,32 @@ class AiconEngine:
             fv = float(v)
             return round(fv, nd) if math.isfinite(fv) else None
 
-        det_cached_now = self.is_det_cached(run_id, param, hour)
+        files_set = self._list_run_files(run_id)
+        det_cached_now = self.is_det_cached(run_id, param, hour, files_set=files_set)
         det_val = _fmt(self.get_det_grid(run_id, param, hour)[rd, cd], nd=1 if decs == 0 else 2) if det_cached_now else None
 
-        run_dt = base_mod.parse_run_dt(run_id)
         max_h = self.get_run_max_hour(run_id)
-        ts_hours = base_mod.utc00_hours_for_run(run_id, max_h) if param in base_mod.PARAMS_24H else list(range(0, max_h + 1, AICON_STEP_H))
-        timeseries = []
-        for h in ts_hours:
-            vdt = run_dt + dt.timedelta(hours=h)
-            det_c = self.is_det_cached(run_id, param, h)
-            d_pt = _fmt(self.get_det_grid(run_id, param, h)[rd, cd], nd=1 if decs == 0 else 2) if det_c else None
-            timeseries.append(
-                {
-                    "hour": h,
-                    "time_local": base_mod.format_local_dt(vdt, short=False),
-                    "time_short": base_mod.format_local_dt(vdt, short=True),
-                    "det": d_pt,
-                    "eps_mean": None,
-                    "eps_p10": None,
-                    "eps_p50": None,
-                    "eps_p90": None,
-                }
-            )
+        timeseries: Optional[List[Dict[str, Any]]] = None
+        if not skip_ts:
+            run_dt = base_mod.parse_run_dt(run_id)
+            ts_hours = base_mod.utc00_hours_for_run(run_id, max_h) if param in base_mod.PARAMS_24H else list(range(0, max_h + 1, AICON_STEP_H))
+            timeseries = []
+            for h in ts_hours:
+                vdt = run_dt + dt.timedelta(hours=h)
+                det_c = self.is_det_cached(run_id, param, h, files_set=files_set)
+                d_pt = _fmt(self.get_det_grid(run_id, param, h)[rd, cd], nd=1 if decs == 0 else 2) if det_c else None
+                timeseries.append(
+                    {
+                        "hour": h,
+                        "time_local": base_mod.format_local_dt(vdt, short=False),
+                        "time_short": base_mod.format_local_dt(vdt, short=True),
+                        "det": d_pt,
+                        "eps_mean": None,
+                        "eps_p10": None,
+                        "eps_p50": None,
+                        "eps_p90": None,
+                    }
+                )
 
         return {
             "run_id": run_id,
@@ -2028,6 +2099,7 @@ class AiconEngine:
             "nearest_km": round(nearest_city[1], 1) if nearest_city else None,
             "det": det_val,
             "timeseries": timeseries,
+            "ts_skipped": bool(skip_ts),
         }
 
     def get_point_overlay_series(
@@ -2037,6 +2109,7 @@ class AiconEngine:
         hour: int,
         lat: float,
         lon: float,
+        skip_ts: bool = False,
     ) -> Optional[Dict[str, Any]]:
         """Liest gecachte AICON-Werte für ein kombiniertes ICON-EU+AICON-Diagramm (ohne Downloads!)."""
         if param not in AICON_PARAM_CONFIG or not self.grid_cache_path.exists():
@@ -2054,23 +2127,34 @@ class AiconEngine:
             fv = float(v)
             return round(fv, nd) if math.isfinite(fv) else None
 
-        run_dt = base_mod.parse_run_dt(run_id)
+        files_set = self._list_run_files(run_id)
         max_h = self.get_run_max_hour(run_id)
-        ts_hours = base_mod.utc00_hours_for_run(run_id, max_h) if param in base_mod.PARAMS_24H else list(range(0, max_h + 1, AICON_STEP_H))
         no_zero = param in ("tot_prec", "snow_prec") or param in AICON_PREC_WINDOWS or param in AICON_SNOW_WINDOWS
         det_at_h = None
-        if 0 <= int(hour) <= max_h and int(hour) % AICON_STEP_H == 0 and self.is_det_cached(run_id, param, int(hour)):
+        if 0 <= int(hour) <= max_h and int(hour) % AICON_STEP_H == 0 and self.is_det_cached(run_id, param, int(hour), files_set=files_set):
             if not (no_zero and int(hour) == 0):
                 det_at_h = _fmt(self.get_det_grid(run_id, param, int(hour))[rd, cd])
             else:
                 det_at_h = 0.0
 
+        if skip_ts:
+            return {
+                "run_id": run_id,
+                "max_hour": max_h,
+                "det": det_at_h,
+                "cached_count": None,
+                "timeseries": None,
+                "ts_skipped": True,
+            }
+
+        run_dt = base_mod.parse_run_dt(run_id)
+        ts_hours = base_mod.utc00_hours_for_run(run_id, max_h) if param in base_mod.PARAMS_24H else list(range(0, max_h + 1, AICON_STEP_H))
         series: List[Dict[str, Any]] = []
         cached_cnt = 0
         for h in ts_hours:
             vdt = run_dt + dt.timedelta(hours=h)
             val = None
-            if self.is_det_cached(run_id, param, h):
+            if self.is_det_cached(run_id, param, h, files_set=files_set):
                 if not (no_zero and h == 0):
                     val = _fmt(self.get_det_grid(run_id, param, h)[rd, cd])
                     if val is not None:
@@ -2098,6 +2182,7 @@ class AiconEngine:
             "det": det_at_h,
             "cached_count": cached_cnt,
             "timeseries": series,
+            "ts_skipped": False,
         }
 
     def query_point_compare(
@@ -2161,8 +2246,10 @@ class AiconEngine:
                 }
             )
 
+        files_by_run: Dict[str, set] = {rid_i: self._list_run_files(rid_i) for rid_i in all_runs}
         runs_payload: List[Dict[str, Any]] = []
         for idx_r, rid in enumerate(all_runs):
+            fs_r = files_by_run[rid]
             r_max = self.get_run_max_hour(rid)
             delta_h = int(round((base_dt - base_mod.parse_run_dt(rid)).total_seconds() / 3600.0))
             det_vals: List[Optional[float]] = []
@@ -2170,13 +2257,13 @@ class AiconEngine:
 
             need_align = delta_h > 0 and param in ("tot_prec", "snow_prec") and (delta_h % 3 == 0)
             det_align_val: Optional[float] = None
-            if need_align and delta_h <= r_max and self.is_det_cached(rid, param, delta_h):
+            if need_align and delta_h <= r_max and self.is_det_cached(rid, param, delta_h, files_set=fs_r):
                 det_align_val = float(self.get_det_grid(rid, param, delta_h)[rd, cd])
 
             for h in ts_hours:
                 rh = h + delta_h
                 dv = None
-                if 0 <= rh <= r_max and (rh % 3 == 0) and self.is_det_cached(rid, param, rh):
+                if 0 <= rh <= r_max and (rh % 3 == 0) and self.is_det_cached(rid, param, rh, files_set=fs_r):
                     c_det += 1
                     if need_align and det_align_val is not None and math.isfinite(det_align_val):
                         raw_v = float(self.get_det_grid(rid, param, rh)[rd, cd])
@@ -2232,6 +2319,7 @@ class AiconEngine:
         hour: int,
         lat: float,
         lon: float,
+        skip_ts: bool = False,
     ) -> Dict[str, Any]:
         if param not in AICON_PARAM_CONFIG:
             raise ValueError(f"Unbekannter AICON-Parameter: {param}")
@@ -2316,35 +2404,37 @@ class AiconEngine:
 
         det_val = _fmt(sum(det_finite) / len(det_finite)) if det_finite else None
 
-        run_dt = base_mod.parse_run_dt(run_id)
-        max_h = self.get_run_max_hour(run_id)
-        raw_ts = base_mod.utc00_hours_for_run(run_id, max_h) if param in base_mod.PARAMS_24H else list(range(0, max_h + 1, AICON_STEP_H))
-        ts_hours = [h for h in raw_ts if ov_min_h <= h <= ov_max_h]
-        timeseries: List[Dict[str, Any]] = []
-        for h in ts_hours:
-            vdt = run_dt + dt.timedelta(hours=h)
-            det_runs_h: List[Optional[float]] = []
-            det_fin_h: List[float] = []
-            for idx_r, rid in enumerate(all_runs):
-                rh, _dh = base_mod.compute_ref_hour(run_id, rid, h, self.get_run_max_hour(rid))
-                dv = _det_at(idx_r, rh) if rh is not None else None
-                det_runs_h.append(dv)
-                if dv is not None:
-                    det_fin_h.append(dv)
-            d_pt = _fmt(sum(det_fin_h) / len(det_fin_h)) if det_fin_h else None
-            timeseries.append(
-                {
-                    "hour": h,
-                    "time_local": base_mod.format_local_dt(vdt, short=False),
-                    "time_short": base_mod.format_local_dt(vdt, short=True),
-                    "det": d_pt,
-                    "det_runs": det_runs_h,
-                    "eps_mean": None,
-                    "eps_p10": None,
-                    "eps_p50": None,
-                    "eps_p90": None,
-                }
-            )
+        timeseries: Optional[List[Dict[str, Any]]] = None
+        if not skip_ts:
+            run_dt = base_mod.parse_run_dt(run_id)
+            max_h = self.get_run_max_hour(run_id)
+            raw_ts = base_mod.utc00_hours_for_run(run_id, max_h) if param in base_mod.PARAMS_24H else list(range(0, max_h + 1, AICON_STEP_H))
+            ts_hours = [h for h in raw_ts if ov_min_h <= h <= ov_max_h]
+            timeseries = []
+            for h in ts_hours:
+                vdt = run_dt + dt.timedelta(hours=h)
+                det_runs_h: List[Optional[float]] = []
+                det_fin_h: List[float] = []
+                for idx_r, rid in enumerate(all_runs):
+                    rh, _dh = base_mod.compute_ref_hour(run_id, rid, h, self.get_run_max_hour(rid))
+                    dv = _det_at(idx_r, rh) if rh is not None else None
+                    det_runs_h.append(dv)
+                    if dv is not None:
+                        det_fin_h.append(dv)
+                d_pt = _fmt(sum(det_fin_h) / len(det_fin_h)) if det_fin_h else None
+                timeseries.append(
+                    {
+                        "hour": h,
+                        "time_local": base_mod.format_local_dt(vdt, short=False),
+                        "time_short": base_mod.format_local_dt(vdt, short=True),
+                        "det": d_pt,
+                        "det_runs": det_runs_h,
+                        "eps_mean": None,
+                        "eps_p10": None,
+                        "eps_p50": None,
+                        "eps_p90": None,
+                    }
+                )
 
         return {
             "run_id": run_id,
@@ -2371,6 +2461,7 @@ class AiconEngine:
             },
             "height_analysis": None,
             "timeseries": timeseries,
+            "ts_skipped": bool(skip_ts),
             "merged_info": {
                 "runs": [{"run_id": rid, "label": base_mod.format_run_short(rid)} for rid in all_runs],
                 "det_count": len(all_runs),

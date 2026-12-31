@@ -13,19 +13,23 @@ from __future__ import annotations
 import atexit
 import bz2
 import concurrent.futures
+import contextlib
 import multiprocessing
 import os
 import struct
 import threading
-from typing import Dict, List, Optional, Sequence, Tuple
+from typing import Dict, Iterator, List, Optional, Sequence, Tuple
 
 import eccodes
 import numpy as np
 
 GRIB_MP_WORKERS = min(4, max(2, (os.cpu_count() or 4) // 2))
+POOL_IDLE_TIMEOUT_S = 90.0
 
 _POOL_LOCK = threading.Lock()
 _POOL: Optional[concurrent.futures.ProcessPoolExecutor] = None
+_ACTIVE_TASKS = 0
+_IDLE_TIMER: Optional[threading.Timer] = None
 _MP_DISABLED = False
 
 
@@ -33,15 +37,55 @@ def _worker_init() -> None:
     os.environ["OMP_NUM_THREADS"] = "1"
     os.environ["OPENBLAS_NUM_THREADS"] = "1"
     os.environ["MKL_NUM_THREADS"] = "1"
+    os.environ["VECLIB_MAXIMUM_THREADS"] = "1"
     try:
         os.nice(10)
     except Exception:
         pass
 
 
+def _cancel_idle_timer_locked() -> None:
+    global _IDLE_TIMER
+    timer = _IDLE_TIMER
+    _IDLE_TIMER = None
+    if timer is not None:
+        try:
+            timer.cancel()
+        except Exception:
+            pass
+
+
+def _shutdown_if_idle() -> None:
+    global _POOL, _IDLE_TIMER
+    with _POOL_LOCK:
+        _IDLE_TIMER = None
+        if _ACTIVE_TASKS > 0 or _POOL is None:
+            return
+        pool = _POOL
+        _POOL = None
+    try:
+        pool.shutdown(wait=False, cancel_futures=True)
+    except TypeError:
+        pool.shutdown(wait=False)
+    except Exception:
+        pass
+
+
+def _schedule_idle_shutdown_locked() -> None:
+    global _IDLE_TIMER
+    _cancel_idle_timer_locked()
+    if _POOL is None or _ACTIVE_TASKS > 0:
+        return
+    timer = threading.Timer(POOL_IDLE_TIMEOUT_S, _shutdown_if_idle)
+    timer.daemon = True
+    _IDLE_TIMER = timer
+    timer.start()
+
+
 def _shutdown_decode_pool() -> None:
     global _POOL
     with _POOL_LOCK:
+        _cancel_idle_timer_locked()
         pool = _POOL
         _POOL = None
     if pool is not None:
@@ -53,33 +97,66 @@ def _shutdown_decode_pool() -> None:
             pass
 
 
+def shutdown_decode_pool() -> None:
+    """Beendet den GRIB2-Worker-Pool sofort und bricht einen laufenden Idle-Timer ab."""
+    _shutdown_decode_pool()
+
+
 atexit.register(_shutdown_decode_pool)
 
 
-def get_decode_pool() -> Optional[concurrent.futures.ProcessPoolExecutor]:
+def _get_or_create_pool_locked() -> Optional[concurrent.futures.ProcessPoolExecutor]:
     global _POOL, _MP_DISABLED
     if _MP_DISABLED or GRIB_MP_WORKERS <= 1:
         return None
+    if _POOL is None:
+        try:
+            ctx = multiprocessing.get_context("spawn")
+            _POOL = concurrent.futures.ProcessPoolExecutor(
+                max_workers=GRIB_MP_WORKERS,
+                mp_context=ctx,
+                initializer=_worker_init,
+            )
+        except Exception:
+            _MP_DISABLED = True
+            _POOL = None
+    return _POOL
+
+
+def get_decode_pool() -> Optional[concurrent.futures.ProcessPoolExecutor]:
     with _POOL_LOCK:
-        if _MP_DISABLED:
-            return None
-        if _POOL is None:
-            try:
-                ctx = multiprocessing.get_context("spawn")
-                _POOL = concurrent.futures.ProcessPoolExecutor(
-                    max_workers=GRIB_MP_WORKERS,
-                    mp_context=ctx,
-                    initializer=_worker_init,
-                )
-            except Exception:
-                _MP_DISABLED = True
-                _POOL = None
-        return _POOL
+        _cancel_idle_timer_locked()
+        pool = _get_or_create_pool_locked()
+        if pool is not None and _ACTIVE_TASKS == 0:
+            _schedule_idle_shutdown_locked()
+        return pool
+
+
+@contextlib.contextmanager
+def _acquire_decode_pool() -> Iterator[Optional[concurrent.futures.ProcessPoolExecutor]]:
+    global _ACTIVE_TASKS
+    pool: Optional[concurrent.futures.ProcessPoolExecutor]
+    acquired = False
+    with _POOL_LOCK:
+        _cancel_idle_timer_locked()
+        pool = _get_or_create_pool_locked()
+        if pool is not None:
+            _ACTIVE_TASKS += 1
+            acquired = True
+    try:
+        yield pool
+    finally:
+        if acquired:
+            with _POOL_LOCK:
+                _ACTIVE_TASKS = max(0, _ACTIVE_TASKS - 1)
+                if _ACTIVE_TASKS == 0:
+                    _schedule_idle_shutdown_locked()
 
 
 def _reset_broken_pool() -> None:
     global _POOL, _MP_DISABLED
     with _POOL_LOCK:
+        _cancel_idle_timer_locked()
         old = _POOL
         _POOL = None
         _MP_DISABLED = True
@@ -206,21 +283,21 @@ def decode_dwd_multi_member_bz2(
     split_across_workers: bool = True,
 ) -> np.ndarray:
     """Dekodiert eine einzelne DWD-Multi-Member-.grib2.bz2-Datei auf (M, NY, NX) float32."""
-    pool = get_decode_pool() if use_mp else None
-    if pool is not None and not split_across_workers:
-        try:
-            fut = pool.submit(
-                _decode_bz2_bundle_regrid_worker,
-                raw_bz2,
-                idx_grid,
-                valid_mask,
-                expected_members,
-                expected_grid_size,
-            )
-            return fut.result()
-        except (concurrent.futures.BrokenExecutor, OSError, PermissionError):
-            _reset_broken_pool()
-            pool = None
+    if use_mp and not split_across_workers:
+        with _acquire_decode_pool() as pool:
+            if pool is not None:
+                try:
+                    fut = pool.submit(
+                        _decode_bz2_bundle_regrid_worker,
+                        raw_bz2,
+                        idx_grid,
+                        valid_mask,
+                        expected_members,
+                        expected_grid_size,
+                    )
+                    return fut.result()
+                except (concurrent.futures.BrokenExecutor, OSError, PermissionError):
+                    _reset_broken_pool()
 
     raw_grib = bz2.decompress(raw_bz2)
     msgs = split_grib2_messages(raw_grib)
@@ -229,26 +306,28 @@ def decode_dwd_multi_member_bz2(
             f"Zu wenige GRIB2-Nachrichten im Bündel: {len(msgs)} < {expected_members}"
         )
 
-    if pool is not None and len(msgs) >= 8:
-        n_chunks = min(GRIB_MP_WORKERS, len(msgs))
-        chunks = [msgs[i::n_chunks] for i in range(n_chunks)]
-        try:
-            futs = [
-                pool.submit(
-                    _decode_dwd_messages_regrid,
-                    ch,
-                    idx_grid,
-                    valid_mask,
-                    expected_grid_size,
-                )
-                for ch in chunks
-            ]
-            decoded: List[Tuple[int, np.ndarray]] = []
-            for fut in futs:
-                decoded.extend(fut.result())
-            return _assemble_member_stack(decoded, expected_members, idx_grid.shape)
-        except (concurrent.futures.BrokenExecutor, OSError, PermissionError):
-            _reset_broken_pool()
+    if use_mp and len(msgs) >= 8:
+        with _acquire_decode_pool() as pool:
+            if pool is not None:
+                n_chunks = min(GRIB_MP_WORKERS, len(msgs))
+                chunks = [msgs[i::n_chunks] for i in range(n_chunks)]
+                try:
+                    futs = [
+                        pool.submit(
+                            _decode_dwd_messages_regrid,
+                            ch,
+                            idx_grid,
+                            valid_mask,
+                            expected_grid_size,
+                        )
+                        for ch in chunks
+                    ]
+                    decoded: List[Tuple[int, np.ndarray]] = []
+                    for fut in futs:
+                        decoded.extend(fut.result())
+                    return _assemble_member_stack(decoded, expected_members, idx_grid.shape)
+                except (concurrent.futures.BrokenExecutor, OSError, PermissionError):
+                    _reset_broken_pool()
 
     decoded = _decode_dwd_messages_regrid(msgs, idx_grid, valid_mask, expected_grid_size)
     return _assemble_member_stack(decoded, expected_members, idx_grid.shape)
@@ -278,23 +357,24 @@ def decode_dwd_multi_member_bz2_batch(
             )
         ]
 
-    pool = get_decode_pool() if use_mp else None
-    if pool is not None:
-        try:
-            futs = [
-                pool.submit(
-                    _decode_bz2_bundle_regrid_worker,
-                    blob,
-                    idx_grid,
-                    valid_mask,
-                    expected_members,
-                    expected_grid_size,
-                )
-                for blob in bz2_list
-            ]
-            return [f.result() for f in futs]
-        except (concurrent.futures.BrokenExecutor, OSError, PermissionError):
-            _reset_broken_pool()
+    if use_mp:
+        with _acquire_decode_pool() as pool:
+            if pool is not None:
+                try:
+                    futs = [
+                        pool.submit(
+                            _decode_bz2_bundle_regrid_worker,
+                            blob,
+                            idx_grid,
+                            valid_mask,
+                            expected_members,
+                            expected_grid_size,
+                        )
+                        for blob in bz2_list
+                    ]
+                    return [f.result() for f in futs]
+                except (concurrent.futures.BrokenExecutor, OSError, PermissionError):
+                    _reset_broken_pool()
 
     return [
         _decode_bz2_bundle_regrid_worker(
@@ -368,23 +448,24 @@ def decode_aifs_messages_parallel(
     läuft der Chunk als einzelner Worker-Task (parallel zu anderen Download-Threads)."""
     if not items:
         return []
-    pool = get_decode_pool() if (use_mp and len(items) >= 2) else None
-    if pool is not None:
-        try:
-            if len(items) < 4:
-                return pool.submit(
-                    _decode_aifs_europe_batch_worker, list(items), aifs_lats, aifs_lons
-                ).result()
-            n_chunks = min(GRIB_MP_WORKERS, max(1, len(items) // 2))
-            chunks = [items[i::n_chunks] for i in range(n_chunks)]
-            futs = [
-                pool.submit(_decode_aifs_europe_batch_worker, ch, aifs_lats, aifs_lons)
-                for ch in chunks
-            ]
-            out: List[Tuple[int, np.ndarray]] = []
-            for fut in futs:
-                out.extend(fut.result())
-            return out
-        except (concurrent.futures.BrokenExecutor, OSError, PermissionError):
-            _reset_broken_pool()
+    if use_mp and len(items) >= 2:
+        with _acquire_decode_pool() as pool:
+            if pool is not None:
+                try:
+                    if len(items) < 4:
+                        return pool.submit(
+                            _decode_aifs_europe_batch_worker, list(items), aifs_lats, aifs_lons
+                        ).result()
+                    n_chunks = min(GRIB_MP_WORKERS, max(1, len(items) // 2))
+                    chunks = [items[i::n_chunks] for i in range(n_chunks)]
+                    futs = [
+                        pool.submit(_decode_aifs_europe_batch_worker, ch, aifs_lats, aifs_lons)
+                        for ch in chunks
+                    ]
+                    out: List[Tuple[int, np.ndarray]] = []
+                    for fut in futs:
+                        out.extend(fut.result())
+                    return out
+                except (concurrent.futures.BrokenExecutor, OSError, PermissionError):
+                    _reset_broken_pool()
     return _decode_aifs_europe_batch_worker(items, aifs_lats, aifs_lons)
