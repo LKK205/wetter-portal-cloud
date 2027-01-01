@@ -430,6 +430,29 @@ def select_latest_cycle_run(avail_runs: Sequence[str], allowed_cycles: Sequence[
     return avail_runs[0] if avail_runs else None
 
 
+def select_target_cycle_runs(
+    avail_runs: Sequence[str],
+    allowed_cycles: Sequence[int],
+    max_runs: int = 1,
+) -> List[str]:
+    """Wählt bis zu max_runs neueste vollständige Läufe aus allowed_cycles (neueste zuerst)."""
+    allowed_set = {int(c) % 24 for c in allowed_cycles}
+    limit = max(1, int(max_runs))
+    picked: List[str] = []
+    for rid in avail_runs:
+        try:
+            rdt = icon_d2_engine.parse_run_dt(rid)
+            if rdt.hour in allowed_set:
+                picked.append(rid)
+                if len(picked) >= limit:
+                    break
+        except Exception:
+            continue
+    if not picked and avail_runs:
+        return [avail_runs[0]]
+    return picked
+
+
 def _wait_engine_preload(label: str, engine: Any, poll_s: float = 4.0) -> Dict[str, Any]:
     last_log = 0.0
     while True:
@@ -569,6 +592,9 @@ def run_cloud_preload(
     gust_fast: bool = True,
     keep_runs_per_model: int = 5,
     max_drive_gb: float = 24.0,
+    backfill_depth: int = 1,
+    d2_backfill_depth: int = 2,
+    backfill_time_budget_s: float = 1500.0,
     force: bool = False,
     dry_run: bool = False,
     cleanup_local_after_upload: bool = True,
@@ -585,7 +611,7 @@ def run_cloud_preload(
         "models": {m: [] for m in ALL_MODELS},
     }
     manifest_lock = threading.Lock()
-    summary: Dict[str, Any] = {"uploaded": [], "skipped": [], "errors": []}
+    summary: Dict[str, Any] = {"uploaded": [], "skipped": [], "errors": [], "backfill_errors": []}
 
     def _is_already_uploaded(model: str, slug: str) -> bool:
         with manifest_lock:
@@ -595,180 +621,219 @@ def run_cloud_preload(
             return _remote_tar_exists(rclone_remote, model, slug)
         return already
 
-    def _process_model(model: str) -> None:
+    def _download_and_upload_run(model: str, run_id: str, is_backfill: bool) -> None:
         t0 = time.time()
+        slug = icon_d2_engine.run_to_slug(run_id)
+        if model == "icon_d2":
+            det_params = [k for k, v in icon_d2_engine.PARAM_CONFIG.items() if not v.get("derived_from")]
+            eps_params = [
+                k for k, v in icon_d2_engine.PARAM_CONFIG.items()
+                if not v.get("derived_from") and v.get("eps_supported", True)
+            ]
+            print(f"[ICON-D2] Lade Lauf {run_id}Z (Det {d2_det_step_h}h, EPS {d2_eps_step_h}h, gust_fast={gust_fast})…", flush=True)
+            res = d2_eng.start_preload_job(
+                run_id=run_id,
+                scope="custom",
+                custom_det=det_params,
+                custom_eps=eps_params,
+                det_step_h=d2_det_step_h,
+                eps_step_h=d2_eps_step_h,
+                gust_fast=gust_fast,
+            )
+            if not res.get("ok"):
+                raise RuntimeError(res.get("error", "Start fehlgeschlagen"))
+            _wait_engine_preload("ICON-D2", d2_eng)
+            local_dir = d2_eng._run_dir(run_id)
+
+        elif model == "icon_eu":
+            det_params = [k for k, v in icon_eu_engine.EU_PARAM_CONFIG.items() if not v.get("derived_from")]
+            eps_params = [
+                k for k, v in icon_eu_engine.EU_PARAM_CONFIG.items()
+                if not v.get("derived_from") and v.get("eps_supported", True)
+            ]
+            print(f"[ICON-EU] Lade Lauf {run_id}Z (Det {det_step_h}h, EPS {eps_step_h}h/{eu_horizon}, gust_fast={gust_fast})…", flush=True)
+            res = eu_eng.start_preload_job(
+                run_id=run_id,
+                scope="custom",
+                custom_det=det_params,
+                custom_eps=eps_params,
+                det_step_h=det_step_h,
+                eps_step_h=eps_step_h,
+                eps_horizon=eu_horizon,
+                gust_fast=gust_fast,
+            )
+            if not res.get("ok"):
+                raise RuntimeError(res.get("error", "Start fehlgeschlagen"))
+            _wait_engine_preload("ICON-EU", eu_eng)
+            local_dir = eu_eng._run_dir(run_id)
+
+        elif model == "aifs":
+            det_params = [k for k, v in aifs_engine.AIFS_PARAM_CONFIG.items() if not v.get("derived_from")]
+            eps_params = [
+                k for k, v in aifs_engine.AIFS_PARAM_CONFIG.items()
+                if not v.get("derived_from") and v.get("eps_supported", True)
+            ]
+            print(f"[AIFS] Lade Lauf {run_id}Z (Det 6h, EPS {eps_step_h}h/{aifs_horizon})…", flush=True)
+            res = aifs_eng.start_preload_job(
+                run_id=run_id,
+                scope="custom",
+                custom_det=det_params,
+                custom_eps=eps_params,
+                det_step_h=6,
+                eps_step_h=eps_step_h,
+                eps_horizon=aifs_horizon,
+            )
+            if not res.get("ok"):
+                raise RuntimeError(res.get("error", "Start fehlgeschlagen"))
+            _wait_engine_preload("AIFS", aifs_eng)
+            local_dir = aifs_eng._run_dir(run_id)
+
+        elif model == "aicon":
+            det_params = [k for k, v in aicon_engine.AICON_PARAM_CONFIG.items() if not v.get("derived_from")]
+            print(f"[AICON] Lade Lauf {run_id}Z (Det {det_step_h}h, alle Parameter)…", flush=True)
+            res = aicon_eng.start_preload_job(
+                run_id=run_id,
+                scope="custom",
+                custom_det=det_params,
+                det_step_h=det_step_h,
+            )
+            if not res.get("ok"):
+                raise RuntimeError(res.get("error", "Start fehlgeschlagen"))
+            _wait_engine_preload("AICON", aicon_eng)
+            local_dir = aicon_eng._run_dir(run_id)
+        else:
+            raise ValueError(f"Unbekanntes Modell: {model}")
+
+        size_mb, n_files = _dir_stats(local_dir)
+        dl_s = round(time.time() - t0, 1)
+        print(f"[{model.upper()}] Fertig geladen: {n_files} Dateien ({size_mb} MB) in {dl_s} s.", flush=True)
+
+        tags: List[str] = [f"{size_mb} MB"]
+        if is_backfill:
+            tags.append("backfill")
+
+        if not dry_run:
+            t_up = time.time()
+            tar_tmp = local_dir.parent / f"{slug}.tmp.tar"
+            try:
+                tar_mb, tar_files = _pack_run_tar(local_dir, tar_tmp)
+                size_mb = tar_mb
+                n_files = tar_files
+                tags[0] = f"{size_mb} MB"
+                remote_tar = f"{rclone_remote.rstrip('/')}/cache/{model}/{slug}.tar"
+                print(
+                    f"[{model.upper()}] Starte Upload als 1 .tar-Paket ({size_mb} MB) nach Google Drive…",
+                    flush=True,
+                )
+                _upload_tar_with_retry(tar_tmp, remote_tar, model.upper())
+            finally:
+                try:
+                    if tar_tmp.exists():
+                        tar_tmp.unlink()
+                except OSError:
+                    pass
+            print(
+                f"[{model.upper()}] Upload als 1 .tar-Paket ({size_mb} MB) nach Google Drive fertig in {time.time() - t_up:.1f} s.",
+                flush=True,
+            )
+
+            entry = {
+                "run_id": run_id,
+                "slug": slug,
+                "format": "tar",
+                "size_mb": size_mb,
+                "files": n_files,
+                "det_step_h": 6 if model == "aifs" else (d2_det_step_h if model == "icon_d2" else det_step_h),
+                "eps_step_h": 0 if model == "aicon" else (d2_eps_step_h if model == "icon_d2" else eps_step_h),
+                "gust_fast": bool(gust_fast) if model in ("icon_d2", "icon_eu") else False,
+                "updated_utc": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "status": "complete",
+            }
+            with manifest_lock:
+                _upsert_manifest_run(manifest, model, entry)
+                save_remote_manifest(rclone_remote, manifest)
+                summary["uploaded"].append(f"{model}/{slug} ({', '.join(tags)})")
+
+            if cleanup_local_after_upload and local_dir.exists():
+                shutil.rmtree(local_dir, ignore_errors=True)
+        else:
+            tags.append("dry-run")
+            with manifest_lock:
+                summary["uploaded"].append(f"{model}/{slug} ({', '.join(tags)})")
+
+    def _process_model(model: str) -> None:
         try:
             if model == "icon_d2":
                 avail = d2_eng.list_complete_runs(force=True, limit=8)
-                eff_d2_cycles = d2_cycles if d2_cycles else cycles
-                run_id = select_latest_cycle_run(avail, eff_d2_cycles)
-                if not run_id:
-                    raise RuntimeError("Kein vollständiger ICON-D2-Lauf gefunden.")
-                slug = icon_d2_engine.run_to_slug(run_id)
-                if _is_already_uploaded(model, slug) and not force:
-                    print(f"[ICON-D2] Lauf {run_id}Z bereits im Cloud-Cache -> übersprungen.", flush=True)
-                    with manifest_lock:
-                        summary["skipped"].append(f"{model}/{slug}")
-                    return
-                det_params = [k for k, v in icon_d2_engine.PARAM_CONFIG.items() if not v.get("derived_from")]
-                eps_params = [
-                    k for k, v in icon_d2_engine.PARAM_CONFIG.items()
-                    if not v.get("derived_from") and v.get("eps_supported", True)
-                ]
-                print(f"[ICON-D2] Lade Lauf {run_id}Z (Det {d2_det_step_h}h, EPS {d2_eps_step_h}h, gust_fast={gust_fast})…", flush=True)
-                res = d2_eng.start_preload_job(
-                    run_id=run_id,
-                    scope="custom",
-                    custom_det=det_params,
-                    custom_eps=eps_params,
-                    det_step_h=d2_det_step_h,
-                    eps_step_h=d2_eps_step_h,
-                    gust_fast=gust_fast,
-                )
-                if not res.get("ok"):
-                    raise RuntimeError(res.get("error", "Start fehlgeschlagen"))
-                _wait_engine_preload("ICON-D2", d2_eng)
-                local_dir = d2_eng._run_dir(run_id)
-
+                allowed_cycles = d2_cycles if d2_cycles else cycles
+                depth = d2_backfill_depth
+                label = "ICON-D2"
+                empty_msg = "Kein vollständiger ICON-D2-Lauf gefunden."
             elif model == "icon_eu":
                 avail = eu_eng.list_complete_runs(force=True, limit=8)
-                run_id = select_latest_cycle_run(avail, cycles)
-                if not run_id:
-                    raise RuntimeError("Kein vollständiger ICON-EU-Lauf gefunden.")
-                slug = icon_d2_engine.run_to_slug(run_id)
-                if _is_already_uploaded(model, slug) and not force:
-                    print(f"[ICON-EU] Lauf {run_id}Z bereits im Cloud-Cache -> übersprungen.", flush=True)
-                    with manifest_lock:
-                        summary["skipped"].append(f"{model}/{slug}")
-                    return
-                det_params = [k for k, v in icon_eu_engine.EU_PARAM_CONFIG.items() if not v.get("derived_from")]
-                eps_params = [
-                    k for k, v in icon_eu_engine.EU_PARAM_CONFIG.items()
-                    if not v.get("derived_from") and v.get("eps_supported", True)
-                ]
-                print(f"[ICON-EU] Lade Lauf {run_id}Z (Det {det_step_h}h, EPS {eps_step_h}h/{eu_horizon}, gust_fast={gust_fast})…", flush=True)
-                res = eu_eng.start_preload_job(
-                    run_id=run_id,
-                    scope="custom",
-                    custom_det=det_params,
-                    custom_eps=eps_params,
-                    det_step_h=det_step_h,
-                    eps_step_h=eps_step_h,
-                    eps_horizon=eu_horizon,
-                    gust_fast=gust_fast,
-                )
-                if not res.get("ok"):
-                    raise RuntimeError(res.get("error", "Start fehlgeschlagen"))
-                _wait_engine_preload("ICON-EU", eu_eng)
-                local_dir = eu_eng._run_dir(run_id)
-
+                allowed_cycles = cycles
+                depth = backfill_depth
+                label = "ICON-EU"
+                empty_msg = "Kein vollständiger ICON-EU-Lauf gefunden."
             elif model == "aifs":
                 avail = aifs_eng.list_complete_runs(force=True, limit=6)
-                run_id = select_latest_cycle_run(avail, cycles)
-                if not run_id:
-                    raise RuntimeError("Kein vollständiger ECMWF-AIFS-Lauf gefunden.")
-                slug = icon_d2_engine.run_to_slug(run_id)
-                if _is_already_uploaded(model, slug) and not force:
-                    print(f"[AIFS] Lauf {run_id}Z bereits im Cloud-Cache -> übersprungen.", flush=True)
-                    with manifest_lock:
-                        summary["skipped"].append(f"{model}/{slug}")
-                    return
-                det_params = [k for k, v in aifs_engine.AIFS_PARAM_CONFIG.items() if not v.get("derived_from")]
-                eps_params = [
-                    k for k, v in aifs_engine.AIFS_PARAM_CONFIG.items()
-                    if not v.get("derived_from") and v.get("eps_supported", True)
-                ]
-                print(f"[AIFS] Lade Lauf {run_id}Z (Det 6h, EPS {eps_step_h}h/{aifs_horizon})…", flush=True)
-                res = aifs_eng.start_preload_job(
-                    run_id=run_id,
-                    scope="custom",
-                    custom_det=det_params,
-                    custom_eps=eps_params,
-                    det_step_h=6,
-                    eps_step_h=eps_step_h,
-                    eps_horizon=aifs_horizon,
-                )
-                if not res.get("ok"):
-                    raise RuntimeError(res.get("error", "Start fehlgeschlagen"))
-                _wait_engine_preload("AIFS", aifs_eng)
-                local_dir = aifs_eng._run_dir(run_id)
-
+                allowed_cycles = cycles
+                depth = backfill_depth
+                label = "AIFS"
+                empty_msg = "Kein vollständiger ECMWF-AIFS-Lauf gefunden."
             elif model == "aicon":
                 avail = aicon_eng.list_complete_runs(force=True, limit=6)
-                run_id = select_latest_cycle_run(avail, cycles)
-                if not run_id:
-                    raise RuntimeError("Kein vollständiger DWD-AICON-Lauf gefunden.")
-                slug = icon_d2_engine.run_to_slug(run_id)
-                if _is_already_uploaded(model, slug) and not force:
-                    print(f"[AICON] Lauf {run_id}Z bereits im Cloud-Cache -> übersprungen.", flush=True)
-                    with manifest_lock:
-                        summary["skipped"].append(f"{model}/{slug}")
-                    return
-                det_params = [k for k, v in aicon_engine.AICON_PARAM_CONFIG.items() if not v.get("derived_from")]
-                print(f"[AICON] Lade Lauf {run_id}Z (Det {det_step_h}h, alle Parameter)…", flush=True)
-                res = aicon_eng.start_preload_job(
-                    run_id=run_id,
-                    scope="custom",
-                    custom_det=det_params,
-                    det_step_h=det_step_h,
-                )
-                if not res.get("ok"):
-                    raise RuntimeError(res.get("error", "Start fehlgeschlagen"))
-                _wait_engine_preload("AICON", aicon_eng)
-                local_dir = aicon_eng._run_dir(run_id)
+                allowed_cycles = cycles
+                depth = backfill_depth
+                label = "AICON"
+                empty_msg = "Kein vollständiger DWD-AICON-Lauf gefunden."
             else:
                 raise ValueError(f"Unbekanntes Modell: {model}")
 
-            size_mb, n_files = _dir_stats(local_dir)
-            dl_s = round(time.time() - t0, 1)
-            print(f"[{model.upper()}] Fertig geladen: {n_files} Dateien ({size_mb} MB) in {dl_s} s.", flush=True)
+            window = 1 if force else min(1 + max(0, depth), max(1, keep_runs_per_model))
+            candidates = select_target_cycle_runs(avail, allowed_cycles, max_runs=window)
+            if not candidates:
+                raise RuntimeError(empty_msg)
 
-            if not dry_run:
-                t_up = time.time()
-                tar_tmp = local_dir.parent / f"{slug}.tmp.tar"
-                try:
-                    tar_mb, tar_files = _pack_run_tar(local_dir, tar_tmp)
-                    size_mb = tar_mb
-                    n_files = tar_files
-                    remote_tar = f"{rclone_remote.rstrip('/')}/cache/{model}/{slug}.tar"
+            uploads_done = 0
+            max_uploads_per_model = 2
+            for idx, run_id in enumerate(candidates):
+                is_backfill = idx > 0
+                slug = icon_d2_engine.run_to_slug(run_id)
+                if _is_already_uploaded(model, slug) and not (force and idx == 0):
+                    if not is_backfill:
+                        print(f"[{label}] Lauf {run_id}Z bereits im Cloud-Cache -> übersprungen.", flush=True)
+                        with manifest_lock:
+                            summary["skipped"].append(f"{model}/{slug}")
+                    continue
+
+                if is_backfill:
+                    if uploads_done >= max_uploads_per_model:
+                        break
+                    if (time.time() - t_start) >= backfill_time_budget_s:
+                        print(
+                            f"[{label}] Backfill {run_id}Z auf nächsten Lauf verschoben (Zeitbudget).",
+                            flush=True,
+                        )
+                        break
                     print(
-                        f"[{model.upper()}] Starte Upload als 1 .tar-Paket ({size_mb} MB) nach Google Drive…",
+                        f"[{label}] Lücken-Füller (Backfill): fehlenden Vorgänger-Lauf {run_id}Z nachladen…",
                         flush=True,
                     )
-                    _upload_tar_with_retry(tar_tmp, remote_tar, model.upper())
-                finally:
-                    try:
-                        if tar_tmp.exists():
-                            tar_tmp.unlink()
-                    except OSError:
-                        pass
-                print(
-                    f"[{model.upper()}] Upload als 1 .tar-Paket ({size_mb} MB) nach Google Drive fertig in {time.time() - t_up:.1f} s.",
-                    flush=True,
-                )
 
-                entry = {
-                    "run_id": run_id,
-                    "slug": slug,
-                    "format": "tar",
-                    "size_mb": size_mb,
-                    "files": n_files,
-                    "det_step_h": 6 if model == "aifs" else (d2_det_step_h if model == "icon_d2" else det_step_h),
-                    "eps_step_h": 0 if model == "aicon" else (d2_eps_step_h if model == "icon_d2" else eps_step_h),
-                    "gust_fast": bool(gust_fast) if model in ("icon_d2", "icon_eu") else False,
-                    "updated_utc": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-                    "status": "complete",
-                }
-                with manifest_lock:
-                    _upsert_manifest_run(manifest, model, entry)
-                    save_remote_manifest(rclone_remote, manifest)
-                    summary["uploaded"].append(f"{model}/{slug} ({size_mb} MB)")
-
-                if cleanup_local_after_upload and local_dir.exists():
-                    shutil.rmtree(local_dir, ignore_errors=True)
-            else:
-                with manifest_lock:
-                    summary["uploaded"].append(f"{model}/{slug} ({size_mb} MB, dry-run)")
+                try:
+                    _download_and_upload_run(model, run_id, is_backfill=is_backfill)
+                    uploads_done += 1
+                except Exception as exc:
+                    if is_backfill:
+                        print(
+                            f"[{label}] Hinweis: Backfill {run_id}Z übersprungen ({exc})",
+                            flush=True,
+                        )
+                        with manifest_lock:
+                            summary["backfill_errors"].append(f"{model}/{slug}: {exc}")
+                    else:
+                        raise
         except Exception as exc:
             print(f"[{model.upper()}] FEHLER: {exc}", file=sys.stderr, flush=True)
             with manifest_lock:
@@ -834,6 +899,8 @@ def main() -> int:
     parser.add_argument("--exact-gust", action="store_true", help="Exakte 1h-Böen statt 2h-Schnellmodus laden.")
     parser.add_argument("--keep-runs", type=int, default=5, help="Anzahl Läufe pro Modell auf Google Drive.")
     parser.add_argument("--max-drive-gb", type=float, default=24.0, help="Maximaler Speicher auf Google Drive in GB.")
+    parser.add_argument("--backfill-depth", type=int, default=1, help="Anzahl älterer Vorgänger-Läufe für EU/AIFS/AICON zum Nachladen (Standard: 1).")
+    parser.add_argument("--d2-backfill-depth", type=int, default=2, help="Anzahl älterer Vorgänger-Läufe für ICON-D2 zum Nachladen (Standard: 2).")
     parser.add_argument("--force", action="store_true", help="Auch bereits vorhandene Läufe neu hochladen.")
     parser.add_argument("--dry-run", action="store_true", help="Nur laden, nichts per rclone hochladen.")
     parser.add_argument("--keep-local", action="store_true", help="Lokale Dateien nach Upload nicht löschen.")
@@ -865,6 +932,8 @@ def main() -> int:
         gust_fast=not args.exact_gust,
         keep_runs_per_model=args.keep_runs,
         max_drive_gb=args.max_drive_gb,
+        backfill_depth=args.backfill_depth,
+        d2_backfill_depth=args.d2_backfill_depth,
         force=args.force,
         dry_run=args.dry_run,
         cleanup_local_after_upload=not args.keep_local,
