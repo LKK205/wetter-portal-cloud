@@ -393,7 +393,7 @@ AIFS_PARAM_CONFIG: Dict[str, Dict[str, Any]] = {
         "label": "Windböen (abgel.)",
         "unit": "km/h",
         "cache_key": "GUST_10M",
-        "eps_supported": True,
+        "eps_supported": False,
         "decimals": 1,
         "default_threshold": 65.0,
         "default_op": "ge",
@@ -414,7 +414,7 @@ AIFS_PARAM_CONFIG: Dict[str, Dict[str, Any]] = {
         "unit": "km/h",
         "cache_key": "GUST_10M",
         "derived_from": "gust",
-        "eps_supported": True,
+        "eps_supported": False,
         "decimals": 1,
         "default_threshold": 65.0,
         "default_op": "ge",
@@ -1702,6 +1702,8 @@ class AifsEngine:
         return (f"det_{ck}_h{h:03d}.npy" in files_set) if files_set is not None else self._det_path(run_id, ck, h).exists()
 
     def is_eps_cached(self, run_id: str, param: str, hour: int, files_set: Optional[set] = None) -> bool:
+        if param in AIFS_PARAM_CONFIG and not AIFS_PARAM_CONFIG[param].get("eps_supported", True):
+            return False
         h = int(hour)
         if param in ("tot_prec", "snow_prec") and h == 0:
             return True
@@ -2176,6 +2178,8 @@ class AifsEngine:
         pool: Optional[concurrent.futures.ThreadPoolExecutor] = None,
         enforce_cache: bool = True,
     ) -> np.ndarray:
+        if param in AIFS_PARAM_CONFIG and not AIFS_PARAM_CONFIG[param].get("eps_supported", True):
+            raise ValueError(f"{AIFS_PARAM_CONFIG[param]['label']} ist im AIFS-EPS nicht verfügbar (nur Hauptlauf).")
         h = int(hour)
         if h < 0 or h > AIFS_MAX_HOUR or h % 6 != 0:
             raise ValueError(f"ECMWF AIFS-EPS unterstützt 6h-Schritte von 0 bis {AIFS_MAX_HOUR}h (angefragt: +{h}h).")
@@ -2371,6 +2375,8 @@ class AifsEngine:
         if mode not in base_mod.VALID_MODES:
             raise ValueError(f"Unbekannter Modus: {mode}")
         cfg = AIFS_PARAM_CONFIG[param]
+        if mode != "det" and not cfg.get("eps_supported", True):
+            raise ValueError(f"{cfg['label']} ist im AIFS-EPS nicht verfügbar (nur Hauptlauf).")
         thr = cfg["default_threshold"] if threshold is None else float(threshold)
         op_norm = "le" if op == "le" else "ge"
 
@@ -2595,6 +2601,8 @@ class AifsEngine:
         if mode not in base_mod.VALID_MODES:
             raise ValueError(f"Unbekannter Modus: {mode}")
         cfg = AIFS_PARAM_CONFIG[param]
+        if mode != "det" and not cfg.get("eps_supported", True):
+            raise ValueError(f"{cfg['label']} ist im AIFS-EPS nicht verfügbar (nur Hauptlauf).")
         ref_hour, delta_h = base_mod.compute_ref_hour(run_id, ref_run_id, hour, AIFS_MAX_HOUR)
         if ref_hour is None or (param in ("sun12h", "sun24h") and ref_hour <= 0):
             raise ValueError(
@@ -2795,6 +2803,8 @@ class AifsEngine:
         if mode not in base_mod.VALID_MODES:
             raise ValueError(f"Unbekannter Modus: {mode}")
         cfg = AIFS_PARAM_CONFIG[param]
+        if mode != "det" and not cfg.get("eps_supported", True):
+            raise ValueError(f"{cfg['label']} ist im AIFS-EPS nicht verfügbar (nur Hauptlauf).")
 
         all_runs: List[str] = [run_id]
         for r in ref_run_ids:
@@ -3063,6 +3073,8 @@ class AifsEngine:
         if mode not in base_mod.VALID_MODES:
             raise ValueError(f"Unbekannter Modus: {mode}")
         cfg = AIFS_PARAM_CONFIG[param]
+        if mode != "det" and not cfg.get("eps_supported", True):
+            raise ValueError(f"{cfg['label']} ist im AIFS-EPS nicht verfügbar (nur Hauptlauf).")
         all_runs, common_start_dt, ov_min_h, ov_max_h = base_mod.compute_merge_overlap(
             run_id, merge_run_ids, lambda _r: AIFS_MAX_HOUR
         )
@@ -3238,7 +3250,11 @@ class AifsEngine:
             is_24h = p in base_mod.PARAMS_24H
             hrs = u00 if is_24h else AIFS_HOURS
             det_h = [h for h in hrs if self.is_det_cached(run_id, p, h, files_set=files_set)]
-            eps_h = [h for h in hrs if self.is_eps_cached(run_id, p, h, files_set=files_set)]
+            eps_h = (
+                [h for h in hrs if self.is_eps_cached(run_id, p, h, files_set=files_set)]
+                if AIFS_PARAM_CONFIG[p].get("eps_supported", True)
+                else []
+            )
             summary[p] = {"det": det_h, "eps": eps_h}
         return summary
 
@@ -3421,7 +3437,7 @@ class AifsEngine:
             "unit": cfg["unit"],
             "label": cfg["label"],
             "decimals": decs,
-            "eps_supported": True,
+            "eps_supported": bool(cfg.get("eps_supported", True)),
             "eps_members_count": AIFS_EPS_MEMBERS,
             "hour": hour,
             "threshold": thr,
@@ -3599,7 +3615,7 @@ class AifsEngine:
             "label": cfg["label"],
             "unit": cfg["unit"],
             "decimals": decs,
-            "eps_supported": True,
+            "eps_supported": bool(cfg.get("eps_supported", True)),
             "hour": int(hour),
             "threshold": thr,
             "op": op_norm,
@@ -3825,7 +3841,7 @@ class AifsEngine:
             "unit": cfg["unit"],
             "label": cfg["label"],
             "decimals": decs,
-            "eps_supported": True,
+            "eps_supported": bool(cfg.get("eps_supported", True)),
             "eps_members_count": len(eps_members) if eps_members else AIFS_EPS_MEMBERS * len(all_runs),
             "hour": eff_hour,
             "threshold": thr,
@@ -3908,7 +3924,12 @@ class AifsEngine:
             e_step = eps_step_h if eps_step_h in (6, 12) else 6
             max_h = _parse_horizon(eps_horizon)
             tasks = _expand("det", [p for p in (custom_det or []) if p in AIFS_PARAM_CONFIG], d_step, AIFS_MAX_HOUR)
-            tasks += _expand("eps", [p for p in (custom_eps or []) if p in AIFS_PARAM_CONFIG], e_step, max_h)
+            tasks += _expand(
+                "eps",
+                [p for p in (custom_eps or []) if p in AIFS_PARAM_CONFIG and AIFS_PARAM_CONFIG[p].get("eps_supported", True)],
+                e_step,
+                max_h,
+            )
             deduped = list(dict.fromkeys(tasks))
             if not deduped:
                 raise ValueError("Keine AIFS-Parameter für das Vorladen ausgewählt.")
@@ -3919,6 +3940,8 @@ class AifsEngine:
 
         if scope in ("param_eps_72h", "param_eps_120h", "param_eps_12h", "param_eps"):
             p = param if param in AIFS_PARAM_CONFIG else "t2m"
+            if not AIFS_PARAM_CONFIG[p].get("eps_supported", True):
+                raise ValueError(f"{AIFS_PARAM_CONFIG[p]['label']} ist im AIFS-EPS nicht verfügbar (nur Hauptlauf).")
             cp = _canonical_param(p)
             if scope == "param_eps_72h":
                 max_h, st_h = 72, 6
