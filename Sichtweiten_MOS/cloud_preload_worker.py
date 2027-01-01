@@ -33,6 +33,11 @@ if str(SCRIPT_DIR) not in sys.path:
 os.environ.setdefault("MPLBACKEND", "Agg")
 os.environ.setdefault("MPLCONFIGDIR", "/tmp/mpl_cloud_cache")
 
+try:
+    import zstandard as _zstd
+except ImportError:
+    _zstd = None
+
 import aicon_engine
 import aifs_engine
 import icon_d2_engine
@@ -49,7 +54,19 @@ for _m in (icon_d2_engine, icon_eu_engine, aifs_engine, aicon_engine):
 
 ALL_MODELS = ("icon_eu", "aicon", "icon_d2", "aifs")
 MANIFEST_VERSION = 1
-_SLUG_TAR_RE = re.compile(r"^([a-z0-9_]+)/(\d{8}T\d{4})\.tar$")
+_SLUG_TAR_RE = re.compile(r"^([a-z0-9_]+)/(\d{8}T\d{4})\.(tar\.zst|tar)$")
+
+
+def _is_archive_format(fmt: Any) -> bool:
+    return fmt in ("tar", "tar.zst")
+
+
+def _archive_filename(slug: str, fmt: str) -> str:
+    if fmt == "tar.zst":
+        return f"{slug}.tar.zst"
+    if fmt == "tar":
+        return f"{slug}.tar"
+    return slug
 
 
 def find_rclone_binary() -> Optional[str]:
@@ -151,17 +168,18 @@ def _upload_tar_with_retry(
     tar_tmp: pathlib.Path,
     remote_tar: str,
     model_label: str,
-    max_attempts: int = 4,
+    max_attempts: int = 3,
 ) -> None:
     cmd_args = [
         "copyto",
         str(tar_tmp),
         remote_tar,
-        "--drive-chunk-size", "32M",
-        "--timeout", "60s",
+        "--drive-chunk-size", "128M",
+        "--timeout", "5m",
         "--contimeout", "30s",
-        "--retries", "4",
-        "--low-level-retries", "12",
+        "--retries", "2",
+        "--low-level-retries", "8",
+        "--retries-sleep", "10s",
         "--stats", "15s",
         "--stats-one-line",
         "--stats-log-level", "NOTICE",
@@ -211,7 +229,7 @@ def _reconstruct_manifest_from_remote(remote: str) -> Optional[Dict[str, Any]]:
             if proc.returncode == 3 or "not found" in (proc.stderr or "").lower():
                 return empty
             if proc.returncode == 0:
-                out_models: Dict[str, List[Dict[str, Any]]] = {m: [] for m in ALL_MODELS}
+                deduped: Dict[Tuple[str, str], Dict[str, Any]] = {}
                 for raw_line in proc.stdout.splitlines():
                     parts = raw_line.strip().split(None, 3)
                     if len(parts) != 4:
@@ -219,7 +237,7 @@ def _reconstruct_manifest_from_remote(remote: str) -> Optional[Dict[str, Any]]:
                     match = _SLUG_TAR_RE.match(parts[3])
                     if not match:
                         continue
-                    model, slug = match.group(1), match.group(2)
+                    model, slug, ext = match.group(1), match.group(2), match.group(3)
                     if model not in ALL_MODELS:
                         continue
                     try:
@@ -227,16 +245,21 @@ def _reconstruct_manifest_from_remote(remote: str) -> Optional[Dict[str, Any]]:
                     except ValueError:
                         size_bytes = 0
                     updated_utc = f"{parts[1]}T{parts[2][:8]}Z"
-                    out_models[model].append(
-                        {
-                            "run_id": _slug_to_run_id(slug),
-                            "slug": slug,
-                            "format": "tar",
-                            "size_mb": round(size_bytes / (1024 * 1024), 1),
-                            "updated_utc": updated_utc,
-                            "status": "complete",
-                        }
-                    )
+                    entry = {
+                        "run_id": _slug_to_run_id(slug),
+                        "slug": slug,
+                        "format": ext,
+                        "size_mb": round(size_bytes / (1024 * 1024), 1),
+                        "updated_utc": updated_utc,
+                        "status": "complete",
+                    }
+                    key = (model, slug)
+                    existing = deduped.get(key)
+                    if existing is None or (ext == "tar.zst" and existing.get("format") != "tar.zst"):
+                        deduped[key] = entry
+                out_models: Dict[str, List[Dict[str, Any]]] = {m: [] for m in ALL_MODELS}
+                for (model, _slug), entry in deduped.items():
+                    out_models[model].append(entry)
                 for m in ALL_MODELS:
                     out_models[m].sort(key=lambda e: str(e.get("slug") or ""), reverse=True)
                 return {
@@ -257,18 +280,18 @@ def _reconstruct_manifest_from_remote(remote: str) -> Optional[Dict[str, Any]]:
 
 
 def _remote_tar_exists(remote: str, model: str, slug: str) -> bool:
-    expected = f"{slug}.tar"
+    expected = {f"{slug}.tar.zst", f"{slug}.tar"}
     try:
         proc = _run_rclone(
-            ["lsf", f"{remote.rstrip('/')}/cache/{model}/{expected}"],
+            ["lsf", "--files-only", f"{remote.rstrip('/')}/cache/{model}"],
             check=False,
             timeout=45,
         )
         if proc.returncode == 0:
             lines = {line.strip() for line in proc.stdout.splitlines() if line.strip()}
-            return expected in lines
+            return bool(expected & lines)
     except Exception as exc:
-        print(f"[Cloud] Hinweis: Existenzprüfung für {model}/{expected} fehlgeschlagen ({exc})", flush=True)
+        print(f"[Cloud] Hinweis: Existenzprüfung für {model}/{slug} fehlgeschlagen ({exc})", flush=True)
     return False
 
 
@@ -403,6 +426,48 @@ def _pack_run_tar(local_dir: pathlib.Path, tar_path: pathlib.Path) -> Tuple[floa
     return size_mb, n_files
 
 
+def _pack_run_archive(
+    local_dir: pathlib.Path,
+    out_dir: pathlib.Path,
+    slug: str,
+) -> Tuple[pathlib.Path, str, float, int]:
+    """Packt einen Modelllauf als .tar.zst (Zstd level=1, multi-threaded), wenn zstandard
+    verfügbar ist; fällt sonst sauber auf unkomprimiertes .tar zurück."""
+    if _zstd is None:
+        out_path = out_dir / f"{slug}.tmp.tar"
+        try:
+            size_mb, n_files = _pack_run_tar(local_dir, out_path)
+            return out_path, "tar", size_mb, n_files
+        except Exception:
+            try:
+                if out_path.exists():
+                    out_path.unlink()
+            except OSError:
+                pass
+            raise
+
+    out_path = out_dir / f"{slug}.tmp.tar.zst"
+    n_files = 0
+    try:
+        cctx = _zstd.ZstdCompressor(level=1, threads=-1)
+        with open(out_path, "wb") as raw_fh:
+            with cctx.stream_writer(raw_fh, closefd=False) as zfh:
+                with tarfile.open(fileobj=zfh, mode="w|") as tf:
+                    for fp in sorted(local_dir.iterdir()):
+                        if fp.is_file() and not fp.name.endswith(icon_d2_engine._TEMP_CACHE_SUFFIXES):
+                            tf.add(fp, arcname=fp.name)
+                            n_files += 1
+        size_mb = round(out_path.stat().st_size / (1024 * 1024), 1) if out_path.exists() else 0.0
+        return out_path, "tar.zst", size_mb, n_files
+    except Exception:
+        try:
+            if out_path.exists():
+                out_path.unlink()
+        except OSError:
+            pass
+        raise
+
+
 def _dir_stats(path: pathlib.Path) -> Tuple[float, int]:
     total = 0
     files = 0
@@ -516,7 +581,7 @@ def prune_remote_runs(
                 kept_existing = []
                 for e in entries:
                     slug = str(e.get("slug") or "")
-                    expected_name = f"{slug}.tar" if e.get("format") == "tar" else slug
+                    expected_name = _archive_filename(slug, str(e.get("format") or ""))
                     if expected_name in existing:
                         kept_existing.append(e)
                     else:
@@ -535,11 +600,12 @@ def prune_remote_runs(
         drop = entries[max(1, keep_runs_per_model) :]
         for item in drop:
             slug = str(item["slug"])
-            is_tar = item.get("format") == "tar"
-            target = f"{remote_clean}/cache/{model}/{slug}.tar" if is_tar else f"{remote_clean}/cache/{model}/{slug}"
+            fmt = str(item.get("format") or "")
+            is_arch = _is_archive_format(fmt)
+            target = f"{remote_clean}/cache/{model}/{_archive_filename(slug, fmt)}"
             print(f"[Cloud-Cleanup] Lösche alten Lauf ({model}): {slug} ({item.get('size_mb', '?')} MB)", flush=True)
             if not dry_run:
-                _run_rclone(["deletefile" if is_tar else "purge", target], check=False, timeout=180)
+                _run_rclone(["deletefile" if is_arch else "purge", target], check=False, timeout=180)
             removed.append(f"{model}/{slug}")
         manifest["models"][model] = keep
 
@@ -561,14 +627,15 @@ def prune_remote_runs(
         all_items.sort(key=lambda pair: str(pair[1].get("slug") or ""))
         old_model, old_entry = all_items[0]
         slug = str(old_entry["slug"])
-        is_tar = old_entry.get("format") == "tar"
-        target = f"{remote_clean}/cache/{old_model}/{slug}.tar" if is_tar else f"{remote_clean}/cache/{old_model}/{slug}"
+        fmt = str(old_entry.get("format") or "")
+        is_arch = _is_archive_format(fmt)
+        target = f"{remote_clean}/cache/{old_model}/{_archive_filename(slug, fmt)}"
         print(
             f"[Cloud-Cleanup] Limit {total_mb:.0f}/{max_mb:.0f} MB -> lösche {old_model}/{slug}",
             flush=True,
         )
         if not dry_run:
-            _run_rclone(["deletefile" if is_tar else "purge", target], check=False, timeout=180)
+            _run_rclone(["deletefile" if is_arch else "purge", target], check=False, timeout=180)
         manifest["models"][old_model] = [
             e for e in manifest["models"][old_model] if e.get("slug") != slug
         ]
@@ -611,6 +678,7 @@ def run_cloud_preload(
         "models": {m: [] for m in ALL_MODELS},
     }
     manifest_lock = threading.Lock()
+    drive_upload_lock = threading.Lock()
     summary: Dict[str, Any] = {"uploaded": [], "skipped": [], "errors": [], "backfill_errors": []}
 
     def _is_already_uploaded(model: str, slug: str) -> bool:
@@ -713,34 +781,55 @@ def run_cloud_preload(
             tags.append("backfill")
 
         if not dry_run:
+            raw_size_mb = size_mb
+            archive_fmt = "tar"
+            tar_tmp: Optional[pathlib.Path] = None
             t_up = time.time()
-            tar_tmp = local_dir.parent / f"{slug}.tmp.tar"
             try:
-                tar_mb, tar_files = _pack_run_tar(local_dir, tar_tmp)
+                t_pack = time.time()
+                tar_tmp, archive_fmt, tar_mb, tar_files = _pack_run_archive(local_dir, local_dir.parent, slug)
+                pack_s = time.time() - t_pack
                 size_mb = tar_mb
                 n_files = tar_files
                 tags[0] = f"{size_mb} MB"
-                remote_tar = f"{rclone_remote.rstrip('/')}/cache/{model}/{slug}.tar"
+                remote_name = _archive_filename(slug, archive_fmt)
+                remote_tar = f"{rclone_remote.rstrip('/')}/cache/{model}/{remote_name}"
                 print(
-                    f"[{model.upper()}] Starte Upload als 1 .tar-Paket ({size_mb} MB) nach Google Drive…",
+                    f"[{model.upper()}] Gepackt als .{archive_fmt} ({size_mb} MB statt {raw_size_mb} MB) in {pack_s:.1f} s.",
                     flush=True,
                 )
-                _upload_tar_with_retry(tar_tmp, remote_tar, model.upper())
+                acquired = drive_upload_lock.acquire(blocking=False)
+                if not acquired:
+                    print(
+                        f"[{model.upper()}] Warte auf laufenden Google-Drive-Upload…",
+                        flush=True,
+                    )
+                    drive_upload_lock.acquire()
+                try:
+                    t_up = time.time()
+                    print(
+                        f"[{model.upper()}] Starte Upload als 1 .{archive_fmt}-Paket ({size_mb} MB) nach Google Drive…",
+                        flush=True,
+                    )
+                    _upload_tar_with_retry(tar_tmp, remote_tar, model.upper())
+                finally:
+                    drive_upload_lock.release()
             finally:
                 try:
-                    if tar_tmp.exists():
+                    if tar_tmp is not None and tar_tmp.exists():
                         tar_tmp.unlink()
                 except OSError:
                     pass
             print(
-                f"[{model.upper()}] Upload als 1 .tar-Paket ({size_mb} MB) nach Google Drive fertig in {time.time() - t_up:.1f} s.",
+                f"[{model.upper()}] Upload als 1 .{archive_fmt}-Paket ({size_mb} MB) nach Google Drive fertig in {time.time() - t_up:.1f} s.",
                 flush=True,
             )
 
+            prev_fmt: Optional[str] = None
             entry = {
                 "run_id": run_id,
                 "slug": slug,
-                "format": "tar",
+                "format": archive_fmt,
                 "size_mb": size_mb,
                 "files": n_files,
                 "det_step_h": 6 if model == "aifs" else (d2_det_step_h if model == "icon_d2" else det_step_h),
@@ -750,9 +839,28 @@ def run_cloud_preload(
                 "status": "complete",
             }
             with manifest_lock:
+                for old_e in manifest.get("models", {}).get(model, []):
+                    if old_e.get("slug") == slug and _is_archive_format(old_e.get("format")):
+                        if old_e.get("format") != archive_fmt:
+                            prev_fmt = str(old_e.get("format"))
+                        break
                 _upsert_manifest_run(manifest, model, entry)
                 save_remote_manifest(rclone_remote, manifest)
                 summary["uploaded"].append(f"{model}/{slug} ({', '.join(tags)})")
+
+            if prev_fmt:
+                old_remote = f"{rclone_remote.rstrip('/')}/cache/{model}/{_archive_filename(slug, prev_fmt)}"
+                print(
+                    f"[{model.upper()}] Entferne abgelöstes Archiv {old_remote}…",
+                    flush=True,
+                )
+                try:
+                    _run_rclone(["deletefile", old_remote], check=False, timeout=90)
+                except Exception as exc:
+                    print(
+                        f"[{model.upper()}] Hinweis: Altes Archiv konnte nicht gelöscht werden ({exc})",
+                        flush=True,
+                    )
 
             if cleanup_local_after_upload and local_dir.exists():
                 shutil.rmtree(local_dir, ignore_errors=True)
