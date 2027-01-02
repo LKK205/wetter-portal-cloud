@@ -853,13 +853,13 @@ def compute_region_stats(
     if eff_mode != "det" and not eps_supported:
         eff_mode = "det"
 
-    det_r, det_c, det_w_1d, det_total, det_fb, reg_meta = catalog.get_indexed_weights(
+    det_ri, det_ci, det_w_1d, det_total, det_fb, reg_meta = catalog.get_indexed_weights(
         region_id, det_key, det_lats, det_lons, custom_bbox=custom_bbox
     )
     if eps_key == det_key:
-        eps_r, eps_c, eps_w_1d, eps_total, eps_fb = det_r, det_c, det_w_1d, det_total, det_fb
+        eps_ri, eps_ci, eps_w_1d, eps_total, eps_fb = det_ri, det_ci, det_w_1d, det_total, det_fb
     else:
-        eps_r, eps_c, eps_w_1d, eps_total, eps_fb, _ = catalog.get_indexed_weights(
+        eps_ri, eps_ci, eps_w_1d, eps_total, eps_fb, _ = catalog.get_indexed_weights(
             region_id, eps_key, eps_lats, eps_lons, custom_bbox=custom_bbox
         )
 
@@ -903,7 +903,7 @@ def compute_region_stats(
         used_runs = active_legend.get("used_runs") or [run_id]
         aligned_from = active_legend.get("aligned_from")
         common_start_dt = d2_mod.parse_run_dt(aligned_from) if aligned_from else None
-        use_r, use_c, use_w = (det_r, det_c, det_w_1d) if eff_mode == "det" else (eps_r, eps_c, eps_w_1d)
+        use_ri, use_ci, use_w = (det_ri, det_ci, det_w_1d) if eff_mode == "det" else (eps_ri, eps_ci, eps_w_1d)
         for rid in used_runs:
             rmax_r = engine.get_run_max_hour(rid) if model_norm == "aicon" else (engine.param_max_hour(rid, param) if model_norm == "ifs" else max_h)
             rh, dh = d2_mod.compute_ref_hour(run_id, rid, eff_hour, rmax_r)
@@ -922,7 +922,7 @@ def compute_region_stats(
                 rf = engine._get_aligned_field(rid, param, rh, eff_mode, thr, op_norm, gust_fast=gust_fast, align_start_h=align_h)
             else:
                 rf = engine._get_aligned_field(rid, param, rh, eff_mode, thr, op_norm, align_start_h=align_h)
-            r_mean = _weighted_scalar_mean_1d(rf[use_r, use_c], use_w, digits=digits)
+            r_mean = _weighted_scalar_mean_1d(rf[use_ri, use_ci], use_w, digits=digits)
             per_run_area.append({
                 "run_id": rid,
                 "label": d2_mod.format_run_short(rid),
@@ -949,7 +949,7 @@ def compute_region_stats(
         used_runs = active_legend.get("used_runs") or [run_id]
         aligned_from = active_legend.get("aligned_from")
         common_start_dt = d2_mod.parse_run_dt(aligned_from) if aligned_from else None
-        use_r, use_c, use_w = (det_r, det_c, det_w_1d) if eff_mode == "det" else (eps_r, eps_c, eps_w_1d)
+        use_ri, use_ci, use_w = (det_ri, det_ci, det_w_1d) if eff_mode == "det" else (eps_ri, eps_ci, eps_w_1d)
         for rid in used_runs:
             rmax_r = engine.get_run_max_hour(rid) if model_norm == "aicon" else (engine.param_max_hour(rid, param) if model_norm == "ifs" else max_h)
             rh, dh = d2_mod.compute_ref_hour(run_id, rid, hour, rmax_r)
@@ -968,7 +968,7 @@ def compute_region_stats(
                 rf = engine._get_aligned_field(rid, param, rh, eff_mode, thr, op_norm, gust_fast=gust_fast, align_start_h=align_h)
             else:
                 rf = engine._get_aligned_field(rid, param, rh, eff_mode, thr, op_norm, align_start_h=align_h)
-            r_mean = _weighted_scalar_mean_1d(rf[use_r, use_c], use_w, digits=digits)
+            r_mean = _weighted_scalar_mean_1d(rf[use_ri, use_ci], use_w, digits=digits)
             per_run_area.append({
                 "run_id": rid,
                 "label": d2_mod.format_run_short(rid),
@@ -1005,12 +1005,12 @@ def compute_region_stats(
             )
 
     active_is_eps = eff_mode != "det"
-    act_r, act_c, act_w_1d, act_total = (eps_r, eps_c, eps_w_1d, eps_total) if active_is_eps else (det_r, det_c, det_w_1d, det_total)
+    act_ri, act_ci, act_w_1d, act_total = (eps_ri, eps_ci, eps_w_1d, eps_total) if active_is_eps else (det_ri, det_ci, det_w_1d, det_total)
     act_fb = eps_fb if active_is_eps else det_fb
     act_unit = active_legend.get("unit") or ("%" if eff_mode == "eps_prob" else cfg["unit"])
     act_digits = 1 if (eff_mode == "eps_prob" or decs == 0) else 2
     active_stats = _weighted_spatial_stats_1d(
-        active_field[act_r, act_c],
+        active_field[act_ri, act_ci],
         act_w_1d,
         act_total,
         digits=act_digits,
@@ -1045,7 +1045,7 @@ def compute_region_stats(
         det_stats = active_stats
     elif engine.is_det_cached(run_id, param, hour):
         det_stats = _weighted_spatial_stats_1d(
-            _get_det(run_id, param, hour)[det_r, det_c], det_w_1d, det_total, digits=digits, threshold=thr, op=op_norm
+            _get_det(run_id, param, hour)[det_ri, det_ci], det_w_1d, det_total, digits=digits, threshold=thr, op=op_norm
         )
 
     # EPS-Gebietsmittel-Verteilung über alle Member (wenn aktiv oder bereits gecacht)
@@ -1070,7 +1070,7 @@ def compute_region_stats(
                         else engine.get_merged_eps_stack(run_id, clean_merge_runs, param, m_eff_h)
                     )
                     eps_area = _eps_member_area_means_sub(
-                        pooled_stack[:, eps_r, eps_c], eps_w_1d, digits=digits, threshold=thr, op=op_norm
+                        pooled_stack[:, eps_ri, eps_ci], eps_w_1d, digits=digits, threshold=thr, op=op_norm
                     )
                     if merged_info is not None:
                         merged_info["eps_member_count"] = int(m_meta.get("eps_member_count", pooled_stack.shape[0]))
@@ -1078,7 +1078,7 @@ def compute_region_stats(
                         eps_area["spatial_min"] = active_stats["min"]
                         eps_area["spatial_max"] = active_stats["max"]
                     else:
-                        s_mean_1d = np.nanmean(pooled_stack[:, eps_r, eps_c], axis=0)
+                        s_mean_1d = np.nanmean(pooled_stack[:, eps_ri, eps_ci], axis=0)
                         sp_st = _weighted_spatial_stats_1d(s_mean_1d.astype(np.float32), eps_w_1d, eps_total, digits=digits)
                         eps_area["spatial_min"] = sp_st["min"]
                         eps_area["spatial_max"] = sp_st["max"]
@@ -1089,7 +1089,7 @@ def compute_region_stats(
             if eps_ready:
                 eps_stack = _get_eps(run_id, param, hour)
                 eps_area = _eps_member_area_means_sub(
-                    eps_stack[:, eps_r, eps_c], eps_w_1d, digits=digits, threshold=thr, op=op_norm
+                    eps_stack[:, eps_ri, eps_ci], eps_w_1d, digits=digits, threshold=thr, op=op_norm
                 )
                 if active_kind == "normal" and eff_mode == "eps_mean":
                     eps_area["spatial_min"] = active_stats["min"]
@@ -1100,7 +1100,7 @@ def compute_region_stats(
                         if has_gust_fast
                         else engine._get_eps_summary(run_id, param, hour)
                     )
-                    sp_st = _weighted_spatial_stats_1d(s_mean[eps_r, eps_c].astype(np.float32), eps_w_1d, eps_total, digits=digits)
+                    sp_st = _weighted_spatial_stats_1d(s_mean[eps_ri, eps_ci].astype(np.float32), eps_w_1d, eps_total, digits=digits)
                     eps_area["spatial_min"] = sp_st["min"]
                     eps_area["spatial_max"] = sp_st["max"]
 
@@ -1118,23 +1118,23 @@ def compute_region_stats(
         )
 
         # Optional: AICON-Overlay-Zeitreihe im ICON-EU-Modus (nur gecachte Schritte)
-        aicon_r = aicon_c = aicon_w_1d = None
+        aicon_ri = aicon_ci = aicon_w_1d = None
         aicon_max_h = 0
         if model_norm == "icon-eu" and aicon_eng is not None and param in aicon_engine.AICON_PARAM_CONFIG and aicon_eng.grid_cache_path.exists():
-            aicon_r, aicon_c, aicon_w_1d, _at, _afb, _ = catalog.get_indexed_weights(
+            aicon_ri, aicon_ci, aicon_w_1d, _at, _afb, _ = catalog.get_indexed_weights(
                 region_id, "eu_eps", aicon_engine.AICON_LATS, aicon_engine.AICON_LONS, custom_bbox=custom_bbox
             )
             aicon_max_h = aicon_eng.get_run_max_hour(run_id)
 
         for h in ts_hours:
-            det_c = engine.is_det_cached(run_id, param, h, files_set=run_files)
-            eps_c = _is_eps_cached(run_id, param, h, files_set=run_files)
-            if model_norm in ("icon-d2", "icon-ruc") and param not in d2_mod.PARAMS_24H and not det_c and not eps_c and (h % 3 != 0):
+            det_cached = engine.is_det_cached(run_id, param, h, files_set=run_files)
+            eps_cached = _is_eps_cached(run_id, param, h, files_set=run_files)
+            if model_norm in ("icon-d2", "icon-ruc") and param not in d2_mod.PARAMS_24H and not det_cached and not eps_cached and (h % 3 != 0):
                 continue
             vdt = run_dt + dt.timedelta(hours=h)
             d_mean = d_min = d_max = None
-            if det_c:
-                vals_1d = _get_det(run_id, param, h)[det_r, det_c]
+            if det_cached:
+                vals_1d = _get_det(run_id, param, h)[det_ri, det_ci]
                 fin = np.isfinite(vals_1d)
                 if np.any(fin):
                     vals = vals_1d[fin].astype(np.float64)
@@ -1146,10 +1146,10 @@ def compute_region_stats(
                         d_max = round(float(np.max(vals)), digits)
 
             e_mean = e_p10 = e_p50 = e_p90 = None
-            if eps_c:
+            if eps_cached:
                 # Wenn Raw-EPS bereits gecacht ist (kein Download!), exakte Member-Flächenmittel-Perzentile nutzen
                 try:
-                    sub_2d = _get_eps(run_id, param, h)[:, eps_r, eps_c].astype(np.float64)
+                    sub_2d = _get_eps(run_id, param, h)[:, eps_ri, eps_ci].astype(np.float64)
                     e_mean, e_p10, e_p50, e_p90, _e_sp, _e_pr = _eps_member_area_stats_sub(
                         sub_2d, eps_w_1d, digits=digits, include_prob=False
                     )
@@ -1159,17 +1159,17 @@ def compute_region_stats(
                         if has_gust_fast
                         else engine._get_eps_summary(run_id, param, h)
                     )
-                    e_mean = _weighted_scalar_mean_1d(s_mean[eps_r, eps_c], eps_w_1d, digits=digits)
-                    e_p10 = _weighted_scalar_mean_1d(s_p10[eps_r, eps_c], eps_w_1d, digits=digits)
-                    e_p50 = _weighted_scalar_mean_1d(s_p50[eps_r, eps_c], eps_w_1d, digits=digits)
-                    e_p90 = _weighted_scalar_mean_1d(s_p90[eps_r, eps_c], eps_w_1d, digits=digits)
+                    e_mean = _weighted_scalar_mean_1d(s_mean[eps_ri, eps_ci], eps_w_1d, digits=digits)
+                    e_p10 = _weighted_scalar_mean_1d(s_p10[eps_ri, eps_ci], eps_w_1d, digits=digits)
+                    e_p50 = _weighted_scalar_mean_1d(s_p50[eps_ri, eps_ci], eps_w_1d, digits=digits)
+                    e_p90 = _weighted_scalar_mean_1d(s_p90[eps_ri, eps_ci], eps_w_1d, digits=digits)
 
             a_mean = None
-            if aicon_r is not None and aicon_c is not None and aicon_w_1d is not None and aicon_eng is not None and h <= aicon_max_h and h % 3 == 0:
+            if aicon_ri is not None and aicon_ci is not None and aicon_w_1d is not None and aicon_eng is not None and h <= aicon_max_h and h % 3 == 0:
                 if aicon_eng.is_det_cached(run_id, param, h, files_set=aicon_files):
                     no_z = param in ("tot_prec", "snow_prec") or param in aicon_engine.AICON_PREC_WINDOWS or param in aicon_engine.AICON_SNOW_WINDOWS
                     if not (no_z and h == 0):
-                        a_mean = _weighted_scalar_mean_1d(aicon_eng.get_det_grid(run_id, param, h)[aicon_r, aicon_c], aicon_w_1d, digits=digits)
+                        a_mean = _weighted_scalar_mean_1d(aicon_eng.get_det_grid(run_id, param, h)[aicon_ri, aicon_ci], aicon_w_1d, digits=digits)
 
             timeseries.append(
                 {
@@ -1317,13 +1317,13 @@ def compute_region_compare(
     raw_p = cfg.get("raw_param")
     has_gust_fast = model_norm in ("icon-d2", "icon-ruc", "icon-eu", "ifs")
 
-    det_r, det_c, det_w_sub, _dtot, det_fb, reg_meta = catalog.get_indexed_weights(
+    det_ri, det_ci, det_w_sub, _dtot, det_fb, reg_meta = catalog.get_indexed_weights(
         region_id, det_key, det_lats, det_lons, custom_bbox=custom_bbox
     )
     if eps_key == det_key:
-        eps_r, eps_c, eps_w_sub, _etot, _eps_fb = det_r, det_c, det_w_sub, _dtot, det_fb
+        eps_ri, eps_ci, eps_w_sub, _etot, _eps_fb = det_ri, det_ci, det_w_sub, _dtot, det_fb
     else:
-        eps_r, eps_c, eps_w_sub, _etot, _eps_fb, _ = catalog.get_indexed_weights(
+        eps_ri, eps_ci, eps_w_sub, _etot, _eps_fb, _ = catalog.get_indexed_weights(
             region_id, eps_key, eps_lats, eps_lons, custom_bbox=custom_bbox
         )
 
@@ -1423,11 +1423,11 @@ def compute_region_compare(
             if delta_h > 0 and delta_h <= r_max and step_ok_align:
                 if model_norm in ("icon-d2", "icon-ruc") and raw_p:
                     if engine.is_raw_det_cached(rid, raw_p, delta_h, files_set=fs_r):
-                        det_align_sub = engine.get_det_grid(rid, raw_p, delta_h)[det_r, det_c].astype(np.float64)
+                        det_align_sub = engine.get_det_grid(rid, raw_p, delta_h)[det_ri, det_ci].astype(np.float64)
                         aligned_det = True
                 else:
                     if engine.is_det_cached(rid, param, delta_h, files_set=fs_r):
-                        det_align_sub = engine.get_det_grid(rid, param, delta_h)[det_r, det_c].astype(np.float64)
+                        det_align_sub = engine.get_det_grid(rid, param, delta_h)[det_ri, det_ci].astype(np.float64)
                         aligned_det = True
 
             if eps_supported:
@@ -1440,11 +1440,11 @@ def compute_region_compare(
                 if delta_h > 0 and delta_h <= r_max and eps_ok_align:
                     if model_norm in ("icon-d2", "icon-ruc") and raw_p:
                         if engine.is_raw_eps_cached(rid, raw_p, delta_h, files_set=fs_r):
-                            eps_align_sub = engine.get_eps_grid(rid, raw_p, delta_h)[:, eps_r, eps_c].astype(np.float64)
+                            eps_align_sub = engine.get_eps_grid(rid, raw_p, delta_h)[:, eps_ri, eps_ci].astype(np.float64)
                             aligned_eps = True
                     else:
                         if _is_eps_cached(rid, param, delta_h, files_set=fs_r):
-                            eps_align_sub = _get_eps(rid, param, delta_h)[:, eps_r, eps_c].astype(np.float64)
+                            eps_align_sub = _get_eps(rid, param, delta_h)[:, eps_ri, eps_ci].astype(np.float64)
                             aligned_eps = True
 
         run_preps.append(
@@ -1505,14 +1505,14 @@ def compute_region_compare(
                     c_det += 1
                     if det_align_sub is not None:
                         if model_norm in ("icon-d2", "icon-ruc") and raw_p:
-                            raw_sub = engine.get_det_grid(rid, raw_p, rh)[det_r, det_c].astype(np.float64)
+                            raw_sub = engine.get_det_grid(rid, raw_p, rh)[det_ri, det_ci].astype(np.float64)
                             diff_sub = (raw_sub - det_align_sub) if param == "dh_snow" else np.maximum(0.0, raw_sub - det_align_sub)
                         else:
-                            raw_sub = engine.get_det_grid(rid, param, rh)[det_r, det_c].astype(np.float64)
+                            raw_sub = engine.get_det_grid(rid, param, rh)[det_ri, det_ci].astype(np.float64)
                             diff_sub = np.maximum(0.0, raw_sub - det_align_sub)
                         dv = _weighted_mean_masked_1d(diff_sub, det_w_sub, digits=digits)
                     else:
-                        d_sub = _get_det(rid, param, rh)[det_r, det_c].astype(np.float64)
+                        d_sub = _get_det(rid, param, rh)[det_ri, det_ci].astype(np.float64)
                         dv = _weighted_mean_masked_1d(d_sub, det_w_sub, digits=digits)
 
                 if eps_supported and eps_step_ok and _is_eps_cached(rid, param, rh, files_set=fs_r):
@@ -1520,13 +1520,13 @@ def compute_region_compare(
                     if use_member_eps:
                         if eps_align_sub is not None:
                             if model_norm in ("icon-d2", "icon-ruc") and raw_p:
-                                raw_eps_sub = engine.get_eps_grid(rid, raw_p, rh)[:, eps_r, eps_c].astype(np.float64)
+                                raw_eps_sub = engine.get_eps_grid(rid, raw_p, rh)[:, eps_ri, eps_ci].astype(np.float64)
                                 sub_2d = (raw_eps_sub - eps_align_sub) if param == "dh_snow" else np.maximum(0.0, raw_eps_sub - eps_align_sub)
                             else:
-                                raw_eps_sub = _get_eps(rid, param, rh)[:, eps_r, eps_c].astype(np.float64)
+                                raw_eps_sub = _get_eps(rid, param, rh)[:, eps_ri, eps_ci].astype(np.float64)
                                 sub_2d = np.maximum(0.0, raw_eps_sub - eps_align_sub)
                         else:
-                            sub_2d = _get_eps(rid, param, rh)[:, eps_r, eps_c].astype(np.float64)
+                            sub_2d = _get_eps(rid, param, rh)[:, eps_ri, eps_ci].astype(np.float64)
                         mv, p10v, p50v, p90v, spv, prv = _eps_member_area_stats_sub(
                             sub_2d, eps_w_sub, digits=digits, threshold=thr, op=op_norm, include_prob=include_prob
                         )
@@ -1536,10 +1536,10 @@ def compute_region_compare(
                             if has_gust_fast
                             else engine._get_eps_summary(rid, param, rh)
                         )
-                        mv = _weighted_mean_masked_1d(s_mean[eps_r, eps_c].astype(np.float64), eps_w_sub, digits=digits)
-                        p10v = _weighted_mean_masked_1d(s_p10[eps_r, eps_c].astype(np.float64), eps_w_sub, digits=digits)
-                        p50v = _weighted_mean_masked_1d(s_p50[eps_r, eps_c].astype(np.float64), eps_w_sub, digits=digits)
-                        p90v = _weighted_mean_masked_1d(s_p90[eps_r, eps_c].astype(np.float64), eps_w_sub, digits=digits)
+                        mv = _weighted_mean_masked_1d(s_mean[eps_ri, eps_ci].astype(np.float64), eps_w_sub, digits=digits)
+                        p10v = _weighted_mean_masked_1d(s_p10[eps_ri, eps_ci].astype(np.float64), eps_w_sub, digits=digits)
+                        p50v = _weighted_mean_masked_1d(s_p50[eps_ri, eps_ci].astype(np.float64), eps_w_sub, digits=digits)
+                        p90v = _weighted_mean_masked_1d(s_p90[eps_ri, eps_ci].astype(np.float64), eps_w_sub, digits=digits)
                         if p10v is not None and p90v is not None:
                             spv = round(float(p90v - p10v), digits)
 
