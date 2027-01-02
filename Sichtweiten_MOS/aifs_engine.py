@@ -74,7 +74,7 @@ PROTECTED_CACHE_FILES = base_mod.PROTECTED_CACHE_FILES
 AIFS_MAX_HOUR = 180
 AIFS_HOURS = list(range(0, AIFS_MAX_HOUR + 1, 6))  # 31 Schritte (0, 6, ..., 180h)
 AIFS_EPS_MEMBERS = 50
-AIFS_MAX_AVAILABLE_RUNS = 4
+AIFS_MAX_AVAILABLE_RUNS = 6
 AIFS_DOWNLOAD_WORKERS = 16
 AIFS_USER_AGENT = "WetterPortal-AIFS/1.0"
 
@@ -1576,7 +1576,7 @@ class AifsEngine:
             cursor = now_utc.replace(hour=latest_cycle_h, minute=0, second=0, microsecond=0)
             candidates = [
                 (cursor - dt.timedelta(hours=6 * i)).strftime("%Y-%m-%dT%H:00")
-                for i in range(12)
+                for i in range(14)
             ]
 
             def _check_complete(rid: str) -> bool:
@@ -1601,19 +1601,28 @@ class AifsEngine:
             except Exception:
                 pass
 
-            # Fallback auf lokal gecachte Läufe
-            if len(found) < limit and self.cache_dir.exists():
+            # Fallback auf lokal gecachte Läufe (>=5 Dateien immer mit einmischen)
+            if self.cache_dir.exists():
                 cached_runs = sorted(
-                    [p.name for p in self.cache_dir.iterdir() if p.is_dir() and p.name.startswith("20")],
+                    [p for p in self.cache_dir.iterdir() if p.is_dir() and p.name.startswith("20")],
+                    key=lambda p: p.name,
                     reverse=True,
                 )
-                for slug in cached_runs:
+                for p in cached_runs:
+                    slug = p.name
                     if len(slug) == 13 and "T" in slug:
+                        try:
+                            has_data = sum(1 for _ in p.iterdir()) >= 5
+                        except OSError:
+                            has_data = False
+                        if not has_data:
+                            continue
                         rid_c = f"{slug[:4]}-{slug[4:6]}-{slug[6:8]}T{slug[9:11]}:{slug[11:13]}"
                         if rid_c not in found:
                             found.append(rid_c)
-                            if len(found) >= limit:
-                                break
+                if found:
+                    found.sort(reverse=True)
+                    found = found[:limit]
 
             if not found:
                 if self._available_runs:
@@ -2809,7 +2818,7 @@ class AifsEngine:
         all_runs: List[str] = [run_id]
         for r in ref_run_ids:
             rs = str(r or "").strip()
-            if rs and rs not in all_runs and len(all_runs) < 4:
+            if rs and rs not in all_runs and len(all_runs) < 5:
                 all_runs.append(rs)
 
         thr = cfg["default_threshold"] if threshold is None else float(threshold)
@@ -2889,7 +2898,7 @@ class AifsEngine:
         fx0, fy0, fx1, fy1, is_full = eu_mod.eu_parse_bbox_fractions(bbox)
         rw, rh = eu_mod.eu_compute_output_size(fx0, fy0, fx1, fy1, out_w=out_w)
         bbox_key = "full" if is_full else (round(fx0, 4), round(fy0, 4), round(fx1, 4), round(fy1, 4))
-        runs_key = tuple(dict.fromkeys([run_id] + [str(r).strip() for r in ref_run_ids if str(r or "").strip()][:3]))
+        runs_key = tuple(dict.fromkeys([run_id] + [str(r).strip() for r in ref_run_ids if str(r or "").strip()][:4]))
         okey = (
             "mean", runs_key, param, int(hour), mode,
             None if threshold is None else round(float(threshold), 3),
@@ -2969,7 +2978,7 @@ class AifsEngine:
         fx0, fy0, fx1, fy1, is_full = eu_mod.eu_parse_bbox_fractions(bbox)
         rw, rh = eu_mod.eu_compute_output_size(fx0, fy0, fx1, fy1, out_w=out_w)
         bbox_key = "full" if is_full else (round(fx0, 4), round(fy0, 4), round(fx1, 4), round(fy1, 4))
-        runs_key = tuple(dict.fromkeys([run_id] + [str(r).strip() for r in ref_run_ids if str(r or "").strip()][:3]))
+        runs_key = tuple(dict.fromkeys([run_id] + [str(r).strip() for r in ref_run_ids if str(r or "").strip()][:4]))
         ckey = ("mean", runs_key, param, int(hour), mode, bbox_key, rw, rh, round(sc, 2))
         with self._mem_lock:
             hit = self._contour_png_cache.get(ckey)
@@ -3156,7 +3165,7 @@ class AifsEngine:
         fx0, fy0, fx1, fy1, is_full = eu_mod.eu_parse_bbox_fractions(bbox)
         rw, rh = eu_mod.eu_compute_output_size(fx0, fy0, fx1, fy1, out_w=out_w)
         bbox_key = "full" if is_full else (round(fx0, 4), round(fy0, 4), round(fx1, 4), round(fy1, 4))
-        runs_key = tuple(dict.fromkeys([run_id] + [str(r).strip() for r in merge_run_ids if str(r or "").strip()][:3]))
+        runs_key = tuple(dict.fromkeys([run_id] + [str(r).strip() for r in merge_run_ids if str(r or "").strip()][:4]))
         okey = (
             "merge", runs_key, param, int(hour), mode,
             None if threshold is None else round(float(threshold), 3),
@@ -3221,7 +3230,7 @@ class AifsEngine:
         fx0, fy0, fx1, fy1, is_full = eu_mod.eu_parse_bbox_fractions(bbox)
         rw, rh = eu_mod.eu_compute_output_size(fx0, fy0, fx1, fy1, out_w=out_w)
         bbox_key = "full" if is_full else (round(fx0, 4), round(fy0, 4), round(fx1, 4), round(fy1, 4))
-        runs_key = tuple(dict.fromkeys([run_id] + [str(r).strip() for r in merge_run_ids if str(r or "").strip()][:3]))
+        runs_key = tuple(dict.fromkeys([run_id] + [str(r).strip() for r in merge_run_ids if str(r or "").strip()][:4]))
         ckey = ("merge", runs_key, param, int(hour), mode, bbox_key, rw, rh, round(sc, 2))
         with self._mem_lock:
             hit = self._contour_png_cache.get(ckey)
@@ -3504,7 +3513,7 @@ class AifsEngine:
         all_runs: List[str] = [run_id]
         for cr in compare_runs:
             crs = str(cr or "").strip()
-            if crs and crs not in all_runs and len(all_runs) < 4:
+            if crs and crs not in all_runs and len(all_runs) < 5:
                 all_runs.append(crs)
 
         ts_hours = base_mod.utc00_hours_for_run(run_id, AIFS_MAX_HOUR) if param in base_mod.PARAMS_24H else AIFS_HOURS

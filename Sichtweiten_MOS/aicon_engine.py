@@ -65,7 +65,7 @@ SHARED_CACHE_LOCK = base_mod.SHARED_CACHE_LOCK
 PROTECTED_CACHE_FILES = base_mod.PROTECTED_CACHE_FILES
 DEFAULT_DOWNLOAD_WORKERS = base_mod.DEFAULT_DOWNLOAD_WORKERS
 
-AICON_MAX_AVAILABLE_RUNS = 4
+AICON_MAX_AVAILABLE_RUNS = 6
 AICON_STEP_H = 3
 AICON_ONLY_PARAMS = ("wind10m",)
 
@@ -876,7 +876,7 @@ class AiconEngine:
             max_h_map: Dict[str, int] = dict(self._run_max_hours)
             try:
                 runs = self._list_runs_online()
-                candidates = runs[: min(8, len(runs))]
+                candidates = runs[: min(12, len(runs))]
 
                 def _check_run(r: str) -> Tuple[str, int]:
                     r_enc = urllib.parse.quote(r, safe="")
@@ -906,19 +906,28 @@ class AiconEngine:
             except Exception:
                 pass
 
-            if len(found) < limit and self.cache_dir.exists():
+            if self.cache_dir.exists():
                 cached_runs = sorted(
-                    [p.name for p in self.cache_dir.iterdir() if p.is_dir() and p.name.startswith("20")],
+                    [p for p in self.cache_dir.iterdir() if p.is_dir() and p.name.startswith("20")],
+                    key=lambda p: p.name,
                     reverse=True,
                 )
-                for slug in cached_runs:
+                for p in cached_runs:
+                    slug = p.name
                     if len(slug) == 13 and "T" in slug:
+                        try:
+                            has_data = sum(1 for _ in p.iterdir()) >= 5
+                        except OSError:
+                            has_data = False
+                        if not has_data:
+                            continue
                         rid_c = f"{slug[:4]}-{slug[4:6]}-{slug[6:8]}T{slug[9:11]}:{slug[11:13]}"
                         if rid_c not in found:
                             found.append(rid_c)
                             max_h_map.setdefault(rid_c, self._expected_max_hour(rid_c))
-                            if len(found) >= limit:
-                                break
+                if found:
+                    found.sort(reverse=True)
+                    found = found[:limit]
 
             if not found:
                 if self._available_runs:
@@ -1645,7 +1654,7 @@ class AiconEngine:
         all_runs: List[str] = [run_id]
         for r in ref_run_ids:
             rs = str(r or "").strip()
-            if rs and rs not in all_runs and len(all_runs) < 4:
+            if rs and rs not in all_runs and len(all_runs) < 5:
                 all_runs.append(rs)
 
         valid_entries: List[Tuple[str, int, dt.datetime]] = []
@@ -1712,7 +1721,7 @@ class AiconEngine:
         fx0, fy0, fx1, fy1, is_full = eu_mod.eu_parse_bbox_fractions(bbox)
         rw, rh = eu_mod.eu_compute_output_size(fx0, fy0, fx1, fy1, out_w=out_w)
         bbox_key = "full" if is_full else (round(fx0, 4), round(fy0, 4), round(fx1, 4), round(fy1, 4))
-        runs_key = tuple(dict.fromkeys([run_id] + [str(r).strip() for r in ref_run_ids if str(r or "").strip()][:3]))
+        runs_key = tuple(dict.fromkeys([run_id] + [str(r).strip() for r in ref_run_ids if str(r or "").strip()][:4]))
         okey = (
             run_id, "mean", runs_key, param, int(hour),
             round(float(vmin), 3) if vmin is not None else None,
@@ -1768,7 +1777,7 @@ class AiconEngine:
         fx0, fy0, fx1, fy1, is_full = eu_mod.eu_parse_bbox_fractions(bbox)
         rw, rh = eu_mod.eu_compute_output_size(fx0, fy0, fx1, fy1, out_w=out_w)
         bbox_key = "full" if is_full else (round(fx0, 4), round(fy0, 4), round(fx1, 4), round(fy1, 4))
-        runs_key = tuple(dict.fromkeys([run_id] + [str(r).strip() for r in ref_run_ids if str(r or "").strip()][:3]))
+        runs_key = tuple(dict.fromkeys([run_id] + [str(r).strip() for r in ref_run_ids if str(r or "").strip()][:4]))
         ckey = ("mean", runs_key, param, int(hour), bbox_key, rw, rh, round(sc, 2))
         with self._mem_lock:
             hit = self._contour_png_cache.get(ckey)
@@ -1862,7 +1871,7 @@ class AiconEngine:
         fx0, fy0, fx1, fy1, is_full = eu_mod.eu_parse_bbox_fractions(bbox)
         rw, rh = eu_mod.eu_compute_output_size(fx0, fy0, fx1, fy1, out_w=out_w)
         bbox_key = "full" if is_full else (round(fx0, 4), round(fy0, 4), round(fx1, 4), round(fy1, 4))
-        runs_key = tuple(dict.fromkeys([run_id] + [str(r).strip() for r in merge_run_ids if str(r or "").strip()][:3]))
+        runs_key = tuple(dict.fromkeys([run_id] + [str(r).strip() for r in merge_run_ids if str(r or "").strip()][:4]))
         okey = (
             run_id, "merge", runs_key, param, int(hour),
             round(float(vmin), 3) if vmin is not None else None,
@@ -1918,7 +1927,7 @@ class AiconEngine:
         fx0, fy0, fx1, fy1, is_full = eu_mod.eu_parse_bbox_fractions(bbox)
         rw, rh = eu_mod.eu_compute_output_size(fx0, fy0, fx1, fy1, out_w=out_w)
         bbox_key = "full" if is_full else (round(fx0, 4), round(fy0, 4), round(fx1, 4), round(fy1, 4))
-        runs_key = tuple(dict.fromkeys([run_id] + [str(r).strip() for r in merge_run_ids if str(r or "").strip()][:3]))
+        runs_key = tuple(dict.fromkeys([run_id] + [str(r).strip() for r in merge_run_ids if str(r or "").strip()][:4]))
         ckey = ("merge", runs_key, param, int(hour), bbox_key, rw, rh, round(sc, 2))
         with self._mem_lock:
             hit = self._contour_png_cache.get(ckey)
@@ -2230,7 +2239,7 @@ class AiconEngine:
         all_runs: List[str] = [run_id]
         for cr in compare_runs:
             crs = str(cr or "").strip()
-            if crs and crs not in all_runs and len(all_runs) < 4:
+            if crs and crs not in all_runs and len(all_runs) < 5:
                 all_runs.append(crs)
 
         ts_hours = base_mod.utc00_hours_for_run(run_id, max_h) if param in base_mod.PARAMS_24H else list(range(0, max_h + 1, AICON_STEP_H))

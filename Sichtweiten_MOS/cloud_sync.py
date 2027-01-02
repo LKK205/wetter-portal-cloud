@@ -22,7 +22,7 @@ import threading
 import time
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
-ALL_MODELS = ("icon_eu", "aicon", "icon_d2", "aifs")
+ALL_MODELS = ("icon_eu", "aicon", "icon_d2", "aifs", "ifs")
 DEFAULT_CONFIG: Dict[str, Any] = {
     "remote": "gdrive:ForecastCache",
     "auto_sync_on_start": False,

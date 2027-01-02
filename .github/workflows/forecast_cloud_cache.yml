@@ -5,15 +5,15 @@ on:
     # DWD-Hauptläufe (ICON-EU 120h EPS / AICON 180h / ICON-D2 03Z,09Z,15Z,21Z): Haupt-Trigger + Backup (+36 Min)
     - cron: "47 4,10,16,22 * * *"
     - cron: "23 5,11,17,23 * * *"
-    # ECMWF AIFS (00Z,06Z,12Z,18Z) + ICON-D2 Zwischenläufe (00Z,06Z,12Z,18Z): Haupt-Trigger + Backup (+44 Min)
+    # ECMWF AIFS & IFS (00Z,06Z,12Z,18Z) + ICON-D2 Zwischenläufe (00Z,06Z,12Z,18Z): Haupt-Trigger + Backup
     - cron: "27 1,7,13,19 * * *"
-    - cron: "11 2,8,14,20 * * *"
+    - cron: "25 2,8,14,20 * * *"
   workflow_dispatch:
     inputs:
       models:
-        description: "Modelle (Komma-getrennt: icon_eu,aicon,icon_d2,aifs)"
+        description: "Modelle (Komma-getrennt: icon_eu,aicon,icon_d2,aifs,ifs)"
         required: false
-        default: "icon_eu,aicon,icon_d2,aifs"
+        default: "icon_eu,aicon,icon_d2,aifs,ifs"
       cycles:
         description: "UTC-Läufe (Standard: 00,06,12,18)"
         required: false
@@ -31,7 +31,7 @@ concurrency:
 jobs:
   preload-to-gdrive:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 55
 
     steps:
       - name: Repository auschecken
@@ -71,7 +71,7 @@ jobs:
       - name: Cloud-Preload starten (00Z/06Z/12Z/18Z -> Google Drive)
         env:
           RCLONE_REMOTE: ${{ vars.RCLONE_REMOTE || 'gdrive:ForecastCache' }}
-          INPUT_MODELS: ${{ github.event.inputs.models || 'icon_eu,aicon,icon_d2,aifs' }}
+          INPUT_MODELS: ${{ github.event.inputs.models || 'icon_eu,aicon,icon_d2,aifs,ifs' }}
           INPUT_CYCLES: ${{ github.event.inputs.cycles || '00,06,12,18' }}
           INPUT_FORCE: ${{ github.event.inputs.force || 'false' }}
         run: |
@@ -90,6 +90,8 @@ jobs:
             --d2-eps-step 3 \
             --eu-horizon 120h \
             --aifs-horizon 180h \
-            --keep-runs 5 \
+            --ifs-horizon 240h \
+            --ifs-gust-horizon 180h \
+            --keep-runs 6 \
             --max-drive-gb 24.0 \
             $EXTRA_ARGS

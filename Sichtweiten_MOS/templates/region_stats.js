@@ -112,6 +112,61 @@
         position: absolute; border: 2px dashed #0284c7; background: rgba(14, 165, 233, 0.18);
         pointer-events: none; z-index: 6; display: none;
       }
+
+      .reg-cmp-metric-bar {
+        display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 0 6px 0;
+      }
+      .reg-cmp-metric-btn {
+        border: 1px solid var(--border); background: var(--card); color: var(--muted);
+        border-radius: 999px; padding: 2px 8px; font-size: 0.71rem; font-weight: 700;
+        cursor: pointer; transition: background 0.12s, color 0.12s, border-color 0.12s;
+      }
+      .reg-cmp-metric-btn:hover { border-color: #60a5fa; color: var(--text); }
+      .reg-cmp-metric-btn.active {
+        background: #0284c7; border-color: #0284c7; color: #fff;
+      }
+      .reg-cmp-metric-btn.is-eps.active {
+        background: #7c3aed; border-color: #7c3aed; color: #fff;
+      }
+      html.dark-mode .reg-cmp-metric-btn {
+        background: #162235; border-color: #2c405c; color: #94a3b8;
+      }
+      html.dark-mode .reg-cmp-metric-btn:hover { border-color: #3b82f6; color: #e2e8f0; }
+      html.dark-mode .reg-cmp-metric-btn.active {
+        background: #0284c7; border-color: #38bdf8; color: #fff;
+      }
+      html.dark-mode .reg-cmp-metric-btn.is-eps.active {
+        background: #7c3aed; border-color: #a78bfa; color: #fff;
+      }
+
+      .reg-cmp-table { font-size: 0.71rem; }
+      .reg-cmp-table th, .reg-cmp-table td { padding: 3.5px 4px; }
+      .reg-cmp-table th { font-size: 0.67rem; white-space: nowrap; }
+      .reg-cmp-table td.run-col { white-space: nowrap; }
+      .reg-cmp-table .eps-sep { border-left: 1px dashed var(--border); }
+      html.dark-mode .reg-cmp-table .eps-sep { border-left-color: #2c405c; }
+
+      .reg-cmp-note {
+        margin-top: 6px; font-size: 0.7rem; color: var(--muted); line-height: 1.35;
+      }
+      .reg-cmp-note.warn {
+        color: #b45309; background: rgba(245, 158, 11, 0.10);
+        border: 1px solid rgba(245, 158, 11, 0.28); border-radius: 6px;
+        padding: 4px 7px;
+      }
+      html.dark-mode .reg-cmp-note.warn {
+        color: #fde68a; background: rgba(217, 119, 6, 0.16);
+        border-color: rgba(245, 158, 11, 0.35);
+      }
+
+      .reg-cmp-callout {
+        display: flex; align-items: center; justify-content: space-between; gap: 8px;
+        padding: 7px 10px; border-radius: 8px; margin-bottom: 10px;
+        background: #f0f6ff; border: 1px solid #bfdbfe; font-size: 0.75rem; color: var(--text);
+      }
+      html.dark-mode .reg-cmp-callout {
+        background: #111f33; border-color: #25436e; color: #dbe7f5;
+      }
     `;
     document.head.appendChild(st);
   }
@@ -119,7 +174,7 @@
   let _regionsCache = null;
   async function loadRegionsCatalog() {
     if (_regionsCache) return _regionsCache;
-    const resp = await fetch("/api/portal/regions", { cache: "no-store" });
+    const resp = await fetch("/api/portal/regions");
     if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
     const j = await resp.json();
     _regionsCache = Array.isArray(j.regions) ? j.regions : [];
@@ -258,9 +313,25 @@
       drawStartX: 0,
       drawStartY: 0,
       lastData: null,
+      lastTsKey: "",
+      compareMetric: "auto",
+      compareChartStyle: "abs",
+      lastSeenMode: "",
+      lastCompareData: null,
+      lastCmpKey: "",
+      cmpAbort: null,
+      cmpReqId: 0,
+      cacheVersion: 0,
       reqId: 0,
       abort: null,
     };
+
+    window.addEventListener("portal-cache-updated", ev => {
+      rState.cacheVersion += 1;
+      if (!ev?.detail?.running && rState.activeTab === "region") {
+        refresh(false);
+      }
+    });
 
     // Tabs oben im rechten Detail-Panel einfügen
     const tabBar = document.createElement("div");
@@ -423,6 +494,28 @@
           lines.push(`EPS-Mittel Gebietsmittel: ${fmtVal(d.eps_area.mean, d.unit, dec)} (EPS P10–P90: ${fmtVal(d.eps_area.p10, d.unit, dec)} – ${fmtVal(d.eps_area.p90, d.unit, dec)})`);
         }
       }
+      if (rState.lastCompareData && Array.isArray(rState.lastCompareData.runs) && rState.lastCompareData.runs.length >= 2) {
+        const cmp = rState.lastCompareData;
+        const tl = cmp.timeline || [];
+        const actIdx = tl.findIndex(t => t.hour === cmp.hour);
+        const ctx = opts.getQueryContext() || {};
+        const refRunId = ctx.comparePrimaryRef || ctx.refRun || ctx.compareRuns?.[0] || "";
+        const refRun = cmp.runs.find(r => !r.is_base && r.run_id === refRunId) || cmp.runs[1];
+        if (actIdx >= 0 && refRun) {
+          const bDet = cmp.runs[0]?.det?.[actIdx];
+          const rDet = refRun?.det?.[actIdx];
+          if (bDet !== null && bDet !== undefined && rDet !== null && rDet !== undefined) {
+            lines.push(`Lauf-Vergleich Hauptlauf (${cmp.runs[0].label} − ${refRun.label}): ${fmtSigned(Number(bDet) - Number(rDet), cmp.unit, dec)}`);
+          }
+          if (cmp.eps_supported) {
+            const bEps = cmp.runs[0]?.eps_mean?.[actIdx];
+            const rEps = refRun?.eps_mean?.[actIdx];
+            if (bEps !== null && bEps !== undefined && rEps !== null && rEps !== undefined) {
+              lines.push(`Lauf-Vergleich EPS-Mittel (${cmp.runs[0].label} − ${refRun.label}): ${fmtSigned(Number(bEps) - Number(rEps), cmp.unit, dec)}`);
+            }
+          }
+        }
+      }
       const txt = lines.join("\n");
       if (navigator.clipboard && navigator.clipboard.writeText) {
         navigator.clipboard.writeText(txt).then(() => {
@@ -456,8 +549,358 @@
       URL.revokeObjectURL(url);
     }
 
+    const VALID_CMP_METRICS = ["det", "eps_mean", "eps_p50", "eps_p10", "eps_p90", "eps_spread", "eps_prob"];
+    const MEMBER_EPS_METRICS = ["eps_p50", "eps_p10", "eps_p90", "eps_spread", "eps_prob"];
+
+    function resolveCompareMetric(cmpData, ctxMode) {
+      if (!cmpData?.eps_supported) return "det";
+      if (rState.compareMetric !== "auto" && VALID_CMP_METRICS.includes(rState.compareMetric)) {
+        return rState.compareMetric;
+      }
+      return VALID_CMP_METRICS.includes(ctxMode) ? ctxMode : "det";
+    }
+
+    function needsProbForCompare(ctx, metricOverride) {
+      if (opts.apiPrefix !== "/api/icon-d2" && opts.apiPrefix !== "/api/icon-ruc") return true;
+      const m = metricOverride && metricOverride !== "auto"
+        ? metricOverride
+        : (rState.compareMetric !== "auto" ? rState.compareMetric : ctx?.mode);
+      return MEMBER_EPS_METRICS.includes(m);
+    }
+
+    function buildCmpCacheKey(ctx, needProb) {
+      return [
+        ctx.run,
+        (ctx.compareRuns || []).join(","),
+        ctx.param,
+        ctx.mode === "aicon" ? "aicon" : "",
+        (opts.apiPrefix === "/api/icon-eu" && ctx.hour > 120) ? "gt120" : "",
+        rState.selectedRegion || "DE-ST",
+        rState.customBbox ? JSON.stringify(rState.customBbox) : "",
+        needProb ? (ctx.threshold ?? 0) : "",
+        needProb ? (ctx.op || "ge") : "",
+        needProb ? 1 : 0,
+        ctx.gustFast ? 1 : 0,
+        rState.cacheVersion,
+        ctx.cacheVersion ?? 0,
+      ].join("|");
+    }
+
+    function buildCmpQueryParams(ctx, needProb) {
+      const cqs = new URLSearchParams({
+        run: ctx.run,
+        compare_runs: (ctx.compareRuns || []).join(","),
+        param: ctx.param,
+        hour: String(ctx.hour),
+        mode: ctx.mode,
+        region: rState.selectedRegion || "DE-ST",
+        threshold: String(ctx.threshold ?? 0),
+        op: ctx.op || "ge",
+        prob: needProb ? "1" : "0",
+      });
+      if (ctx.gustFast) cqs.set("gust_fast", "1");
+      if (rState.selectedRegion === "CUSTOM_BBOX" && rState.customBbox) {
+        cqs.set("lat_min", rState.customBbox.lat_min.toFixed(5));
+        cqs.set("lat_max", rState.customBbox.lat_max.toFixed(5));
+        cqs.set("lon_min", rState.customBbox.lon_min.toFixed(5));
+        cqs.set("lon_max", rState.customBbox.lon_max.toFixed(5));
+      }
+      return cqs;
+    }
+
+    function getMeanSeriesLocal(cmpData, key) {
+      const tlLen = Array.isArray(cmpData?.timeline) ? cmpData.timeline.length : 0;
+      if (cmpData?.mean_run && Array.isArray(cmpData.mean_run[key])) {
+        return {
+          vals: cmpData.mean_run[key],
+          counts: key === "det" ? (cmpData.mean_run.counts_det || []) : (cmpData.mean_run.counts_eps || []),
+        };
+      }
+      const runs = Array.isArray(cmpData?.runs) ? cmpData.runs : [];
+      const vals = [];
+      const counts = [];
+      for (let i = 0; i < tlLen; i++) {
+        let s = 0, c = 0;
+        for (const r of runs) {
+          const v = r[key]?.[i];
+          if (v !== null && v !== undefined && Number.isFinite(Number(v))) {
+            s += Number(v);
+            c += 1;
+          }
+        }
+        vals.push(c > 0 ? s / c : null);
+        counts.push(c);
+      }
+      return { vals, counts };
+    }
+
+    function buildCompareMetricButtonsHtml(cmpData, effMetric) {
+      if (!cmpData?.eps_supported) return "";
+      const items = [
+        ["det", "Hauptlauf", false],
+        ["eps_mean", "EPS ⌀", true],
+        ["eps_p50", "EPS Med", true],
+        ["eps_spread", "Spread", true],
+        ["eps_prob", "EPS P(%)", true],
+      ];
+      if (effMetric === "eps_p10") items.splice(2, 0, ["eps_p10", "P10", true]);
+      if (effMetric === "eps_p90") items.splice(3, 0, ["eps_p90", "P90", true]);
+      return `<div class="reg-cmp-metric-bar" role="group" aria-label="Metrik Laufvergleich">` +
+        items.map(([k, lbl, isEps]) =>
+          `<button type="button" class="reg-cmp-metric-btn${isEps ? " is-eps" : ""}${effMetric === k ? " active" : ""}" data-reg-rc-metric="${k}">${escHtml(lbl)}</button>`
+        ).join("") +
+        `</div>`;
+    }
+
+    function buildCompareLegendHtml(cmpData, chartStyle) {
+      const colors = window.RunCompare?.RUN_COLORS || ["#0284c7", "#ea580c", "#16a34a", "#9333ea", "#db2777"];
+      const runs = Array.isArray(cmpData?.runs) ? cmpData.runs : [];
+      if (!runs.length) return "";
+      if (chartStyle === "diff") {
+        return runs.slice(1).map((r, i) => {
+          const col = colors[(i + 1) % colors.length];
+          return `<span class="compare-legend-item"><span class="compare-run-swatch" style="background:${col}"></span>${escHtml(runs[0].label)} − ${escHtml(r.label)}</span>`;
+        }).join("");
+      }
+      return runs.map((r, i) => {
+        const col = colors[i % colors.length];
+        const tag = r.is_base ? " (Akt.)" : ` (-${r.delta_h}h)`;
+        return `<span class="compare-legend-item"><span class="compare-run-swatch" style="background:${col}"></span>${escHtml(r.label)}${tag}</span>`;
+      }).join("") + `<span class="compare-legend-item"><span class="compare-mean-dash"></span><strong>⌀ Lauf-Mittel</strong></span>`;
+    }
+
+    function buildCompareAlignNoteHtml(cmpData) {
+      if (!cmpData?.aligned_param || !Array.isArray(cmpData?.runs)) return "";
+      const older = cmpData.runs.filter(r => !r.is_base);
+      if (!older.length) return "";
+      const missingDet = older.filter(r => r.aligned_det === false).map(r => r.label);
+      const missingEps = cmpData.eps_supported ? older.filter(r => r.aligned_eps === false).map(r => r.label) : [];
+      const warnings = [];
+      if (missingDet.length) warnings.push(`Det nicht abgeglichen: ${missingDet.join(", ")}`);
+      if (missingEps.length) warnings.push(`EPS nicht abgeglichen: ${missingEps.join(", ")}`);
+      const anyAligned = older.some(r => r.aligned_det === true || r.aligned_eps === true);
+      if (warnings.length) {
+        return `<div class="reg-cmp-note warn">⚠️ Startzeit-Abgleich fehlt (Startschritt nicht im Cache) – ${escHtml(warnings.join(" · "))}</div>`;
+      }
+      if (anyAligned) {
+        return `<div class="reg-cmp-note">Akkumulierte Werte ab Laufstart ${escHtml(cmpData.run_short || cmpData.runs[0]?.label || "")} abgeglichen.</div>`;
+      }
+      return "";
+    }
+
+    function buildRegionCompareBoxHtml(cmpData, ctx) {
+      if (!window.RunCompare || !cmpData || !Array.isArray(cmpData.runs) || cmpData.runs.length < 2) return "";
+      const effMetric = resolveCompareMetric(cmpData, ctx.mode);
+      const mInfo = window.RunCompare.metricInfo(cmpData, effMetric);
+      const isDiff = rState.compareChartStyle === "diff";
+      const colors = window.RunCompare.RUN_COLORS || ["#0284c7", "#ea580c", "#16a34a", "#9333ea", "#db2777"];
+      const tl = cmpData.timeline || [];
+      const actIdx = tl.findIndex(t => t.hour === cmpData.hour);
+      const baseRun = cmpData.runs[0];
+      const dec = Number.isFinite(Number(cmpData.decimals)) ? Number(cmpData.decimals) : 1;
+      const fmtDeltaCell = (baseV, runV, unit, dDigits) => {
+        if (baseV === null || baseV === undefined || runV === null || runV === undefined) {
+          return `<td class="num" style="color:var(--muted);">–</td>`;
+        }
+        const dv = Number(baseV) - Number(runV);
+        const cls = dv > 1e-6 ? "compare-delta-pos" : (dv < -1e-6 ? "compare-delta-neg" : "");
+        return `<td class="num ${cls}">${escHtml(fmtSigned(dv, unit, dDigits))}</td>`;
+      };
+
+      let tableHtml = "";
+      if (cmpData.eps_supported) {
+        const epsColKey = (effMetric === "det" || effMetric === "eps_mean") ? "eps_mean" : effMetric;
+        const epsInfo = window.RunCompare.metricInfo(cmpData, epsColKey);
+        const epsColTitles = {
+          eps_mean: "EPS ⌀",
+          eps_p50: "EPS Med",
+          eps_p10: "EPS P10",
+          eps_p90: "EPS P90",
+          eps_spread: "Spread",
+          eps_prob: "EPS P",
+        };
+        const epsHeadLbl = epsColTitles[epsColKey] || "EPS";
+        const baseDet = actIdx >= 0 ? baseRun.det?.[actIdx] : null;
+        const baseEps = actIdx >= 0 ? baseRun[epsColKey]?.[actIdx] : null;
+        const meanDetS = getMeanSeriesLocal(cmpData, "det");
+        const meanEpsS = getMeanSeriesLocal(cmpData, epsColKey);
+        const meanDet = actIdx >= 0 ? meanDetS.vals[actIdx] : null;
+        const meanEps = actIdx >= 0 ? meanEpsS.vals[actIdx] : null;
+        const meanDetCnt = actIdx >= 0 ? (meanDetS.counts[actIdx] ?? 0) : 0;
+        const meanEpsCnt = actIdx >= 0 ? (meanEpsS.counts[actIdx] ?? 0) : 0;
+
+        const rows = cmpData.runs.map((r, i) => {
+          const col = colors[i % colors.length];
+          const dv = actIdx >= 0 ? r.det?.[actIdx] : null;
+          const ev = actIdx >= 0 ? r[epsColKey]?.[actIdx] : null;
+          const cacheTip = `Im Cache: Det ${r.cached_det ?? 0} Std. · EPS ${r.cached_eps ?? 0} Std.`;
+          const tag = r.is_base ? ` <strong>(Akt.)</strong>` : ` <small style="color:var(--muted);">(-${r.delta_h}h)</small>`;
+          const dDetCell = r.is_base
+            ? `<td class="num" style="color:var(--muted);">Basis</td>`
+            : fmtDeltaCell(baseDet, dv, "", dec);
+          const dEpsCell = r.is_base
+            ? `<td class="num" style="color:var(--muted);">Basis</td>`
+            : fmtDeltaCell(baseEps, ev, epsColKey === "eps_prob" ? "%" : "", epsInfo.dec);
+          return `<tr title="${escHtml(cacheTip)}">
+            <td class="run-col"><span class="compare-run-swatch" style="background:${col};margin-right:4px;"></span>${escHtml(r.label)}${tag}</td>
+            <td class="num"><strong>${escHtml(fmtVal(dv, "", dec))}</strong></td>
+            ${dDetCell}
+            <td class="num eps-sep"><strong>${escHtml(fmtVal(ev, epsColKey === "eps_prob" ? "%" : "", epsInfo.dec))}</strong></td>
+            ${dEpsCell}
+          </tr>`;
+        }).join("");
+        const meanRow = `<tr class="compare-mean-row">
+          <td class="run-col">⌀ Mittel <small style="font-weight:500;color:var(--muted);">(${meanDetCnt}/${meanEpsCnt})</small></td>
+          <td class="num">${escHtml(fmtVal(meanDet, "", dec))}</td>
+          ${fmtDeltaCell(baseDet, meanDet, "", dec)}
+          <td class="num eps-sep">${escHtml(fmtVal(meanEps, epsColKey === "eps_prob" ? "%" : "", epsInfo.dec))}</td>
+          ${fmtDeltaCell(baseEps, meanEps, epsColKey === "eps_prob" ? "%" : "", epsInfo.dec)}
+        </tr>`;
+        tableHtml = `
+          <table class="compare-table reg-cmp-table">
+            <thead>
+              <tr>
+                <th>Lauf (+${cmpData.hour}h)</th>
+                <th class="num">Det${cmpData.unit ? ` (${escHtml(cmpData.unit)})` : ""}</th>
+                <th class="num">Δ Det</th>
+                <th class="num eps-sep">${escHtml(epsHeadLbl)}${epsInfo.unit ? ` (${escHtml(epsInfo.unit)})` : ""}</th>
+                <th class="num">Δ EPS</th>
+              </tr>
+            </thead>
+            <tbody>${rows}${meanRow}</tbody>
+          </table>
+        `;
+      } else {
+        const baseDet = actIdx >= 0 ? baseRun.det?.[actIdx] : null;
+        const meanDetS = getMeanSeriesLocal(cmpData, "det");
+        const meanDet = actIdx >= 0 ? meanDetS.vals[actIdx] : null;
+        const meanDetCnt = actIdx >= 0 ? (meanDetS.counts[actIdx] ?? 0) : 0;
+        const rows = cmpData.runs.map((r, i) => {
+          const col = colors[i % colors.length];
+          const dv = actIdx >= 0 ? r.det?.[actIdx] : null;
+          const tag = r.is_base ? ` <strong>(Akt.)</strong>` : ` <small style="color:var(--muted);">(-${r.delta_h}h)</small>`;
+          const dDetCell = r.is_base
+            ? `<td class="num" style="color:var(--muted);">Basis</td>`
+            : fmtDeltaCell(baseDet, dv, cmpData.unit, dec);
+          return `<tr title="Im Cache: ${r.cached_det ?? 0} Std.">
+            <td class="run-col"><span class="compare-run-swatch" style="background:${col};margin-right:4px;"></span>${escHtml(r.label)}${tag}</td>
+            <td class="num"><strong>${escHtml(fmtVal(dv, cmpData.unit, dec))}</strong></td>
+            ${dDetCell}
+          </tr>`;
+        }).join("");
+        const meanRow = `<tr class="compare-mean-row">
+          <td class="run-col">⌀ Mittel <small style="font-weight:500;color:var(--muted);">(${meanDetCnt}/${cmpData.runs.length})</small></td>
+          <td class="num">${escHtml(fmtVal(meanDet, cmpData.unit, dec))}</td>
+          ${fmtDeltaCell(baseDet, meanDet, cmpData.unit, dec)}
+        </tr>`;
+        tableHtml = `
+          <table class="compare-table reg-cmp-table">
+            <thead><tr><th>Lauf (+${cmpData.hour}h)</th><th class="num">Gebietsmittel</th><th class="num">Δ Akt − Lauf</th></tr></thead>
+            <tbody>${rows}${meanRow}</tbody>
+          </table>
+        `;
+      }
+
+      return `
+        <div class="chart-box" id="regCompareChartBox">
+          <div class="chart-title">
+            <span>Lauf-Vergleich Gebietsmittel (${escHtml(mInfo.label)})</span>
+            <span class="chart-title-tools">
+              <span class="compare-seg" role="group" aria-label="Darstellung Gebietsmittel-Laufvergleich">
+                <button type="button" data-reg-rc-style="abs" class="${!isDiff ? "active" : ""}">Läufe</button>
+                <button type="button" data-reg-rc-style="diff" class="${isDiff ? "active" : ""}">Δ Diff</button>
+              </span>
+              <button type="button" id="regBtnExpandCmp" class="chart-tool-btn" title="Gebietsmittel-Laufvergleich in Großansicht öffnen">⛶</button>
+            </span>
+          </div>
+          ${buildCompareMetricButtonsHtml(cmpData, effMetric)}
+          <div class="compare-legend-strip">${buildCompareLegendHtml(cmpData, rState.compareChartStyle)}</div>
+          ${window.RunCompare.buildLineChartSvg(cmpData, effMetric, rState.compareChartStyle, { large: false })}
+          ${tableHtml}
+          ${buildCompareAlignNoteHtml(cmpData)}
+        </div>
+      `;
+    }
+
+    function openCompareModal(ctx) {
+      const cmp = rState.lastCompareData;
+      if (!cmp || !window.RunCompare || typeof opts.onOpenLargeChart !== "function") return;
+      const effMetric = resolveCompareMetric(cmp, ctx.mode);
+      const mInfo = window.RunCompare.metricInfo(cmp, effMetric);
+      const isDiff = rState.compareChartStyle === "diff";
+      const controlsHtml = `
+        <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:8px;">
+          ${buildCompareMetricButtonsHtml(cmp, effMetric) || `<span></span>`}
+          <span class="compare-seg" role="group" aria-label="Darstellung Großansicht">
+            <button type="button" data-reg-rc-style="abs" class="${!isDiff ? "active" : ""}">Läufe</button>
+            <button type="button" data-reg-rc-style="diff" class="${isDiff ? "active" : ""}">Δ Diff</button>
+          </span>
+        </div>
+        <div class="compare-legend-strip" style="font-size:0.84rem;margin-bottom:8px;">${buildCompareLegendHtml(cmp, rState.compareChartStyle)}</div>
+        ${window.RunCompare.buildLineChartSvg(cmp, effMetric, rState.compareChartStyle, { large: true })}
+        ${buildCompareAlignNoteHtml(cmp)}
+      `;
+      opts.onOpenLargeChart(
+        `Gebietsmittel Lauf-Vergleich (${isDiff ? "Differenz Δ" : "Absolut"}) – ${cmp.region?.name || ""}`,
+        `${cmp.model_label} · ${cmp.label} · ${mInfo.label} · ${cmp.runs.map(r => r.label).join(" vs. ")}`,
+        controlsHtml
+      );
+      const modalBody = document.getElementById("chartModalBody");
+      if (modalBody) {
+        bindCompareHandlers(modalBody, true);
+      }
+    }
+
+    function bindCompareHandlers(rootEl, inModal) {
+      rootEl.querySelectorAll("[data-reg-rc-style]").forEach(btn => {
+        btn.addEventListener("click", () => {
+          rState.compareChartStyle = btn.dataset.regRcStyle === "diff" ? "diff" : "abs";
+          const ctx = opts.getQueryContext() || {};
+          if (rState.lastData) renderData(rState.lastData);
+          if (inModal) openCompareModal(ctx);
+        });
+      });
+      rootEl.querySelectorAll("[data-reg-rc-metric]").forEach(btn => {
+        btn.addEventListener("click", async () => {
+          const nextM = btn.dataset.regRcMetric;
+          if (!VALID_CMP_METRICS.includes(nextM)) return;
+          rState.compareMetric = nextM;
+          const ctx = opts.getQueryContext() || {};
+          const needProb = needsProbForCompare(ctx, nextM);
+          if (rState.lastCompareData && needProb && !rState.lastCompareData.exact_eps && ctx.compareActive && ctx.compareRuns?.length) {
+            await fetchCompareOnly(ctx);
+          } else if (rState.lastData) {
+            renderData(rState.lastData);
+          }
+          if (inModal) openCompareModal(ctx);
+        });
+      });
+    }
+
+    async function fetchCompareOnly(ctx) {
+      if (!ctx || !ctx.run || !ctx.compareActive || !ctx.compareRuns?.length) return;
+      if (rState.cmpAbort) { try { rState.cmpAbort.abort(); } catch (_e) {} }
+      rState.cmpAbort = new AbortController();
+      const signal = rState.cmpAbort.signal;
+      const cmpReqId = ++rState.cmpReqId;
+      const needProb = needsProbForCompare(ctx);
+      const cmpKey = buildCmpCacheKey(ctx, needProb);
+      const cqs = buildCmpQueryParams(ctx, needProb);
+      try {
+        const resp = await fetch(`${opts.apiPrefix}/region-compare?${cqs.toString()}`, { cache: "no-store", signal });
+        if (cmpReqId !== rState.cmpReqId || signal.aborted) return;
+        const j = await resp.json();
+        if (resp.ok && j.ok) {
+          rState.lastCompareData = j;
+          rState.lastCmpKey = cmpKey;
+          if (rState.lastData) renderData(rState.lastData);
+        }
+      } catch (_e) {}
+    }
+
     function renderData(d) {
       rState.lastData = d;
+      const ctx = opts.getQueryContext() || {};
       const dec = Number.isFinite(Number(d.decimals)) ? Number(d.decimals) : 1;
       const a = d.active_stats || {};
       const isDiff = d.active_kind === "diff";
@@ -478,6 +921,22 @@
       if (typeof opts.onRegionHighlight === "function") {
         opts.onRegionHighlight(rState.activeTab === "region" ? (d.region?.rings || []) : []);
       }
+
+      const hasCompareBox = Boolean(
+        ctx.compareActive &&
+        Array.isArray(ctx.compareRuns) && ctx.compareRuns.length &&
+        window.RunCompare &&
+        rState.lastCompareData &&
+        Array.isArray(rState.lastCompareData.runs) && rState.lastCompareData.runs.length >= 2
+      );
+      const isMeanCmp = ctx.compareMapMode === "mean";
+      const refRunId = ctx.comparePrimaryRef || ctx.refRun || (ctx.compareRuns && ctx.compareRuns[0]) || "";
+      const badgeFor = mKey => {
+        if (!hasCompareBox) return "";
+        return isMeanCmp
+          ? window.RunCompare.getActiveMeanBadgeHtml(rState.lastCompareData, mKey)
+          : window.RunCompare.getActiveDeltaBadgeHtml(rState.lastCompareData, mKey, refRunId);
+      };
 
       const modeLabels = {
         det: "Hauptlauf",
@@ -516,7 +975,7 @@
       cardsHtml += `
         <div class="reg-stat">
           <div class="lbl">Hauptlauf (+${d.hour}h)</div>
-          <div class="val">${detS && detS.mean !== null ? escHtml(fmtVal(detS.mean, d.unit, dec)) : "–"}</div>
+          <div class="val">${detS && detS.mean !== null ? escHtml(fmtVal(detS.mean, d.unit, dec)) : "–"}${badgeFor("det")}</div>
           <div class="sub">${detS && detS.min !== null ? `Min ${escHtml(fmtVal(detS.min, d.unit, dec))} · Max ${escHtml(fmtVal(detS.max, d.unit, dec))}` : "Nicht im Cache"}</div>
         </div>
       `;
@@ -525,7 +984,7 @@
           cardsHtml += `
             <div class="reg-stat">
               <div class="lbl">EPS-Mittel (${epsA.members_count} M.)</div>
-              <div class="val">${escHtml(fmtVal(epsA.mean, d.unit, dec))}</div>
+              <div class="val">${escHtml(fmtVal(epsA.mean, d.unit, dec))}${badgeFor("eps_mean")}</div>
               <div class="sub">P10–P90 Gebietsmittel: ${escHtml(fmtVal(epsA.p10, "", dec))}–${escHtml(fmtVal(epsA.p90, d.unit, dec))} (Med. ${escHtml(fmtVal(epsA.p50, d.unit, dec))})</div>
             </div>
           `;
@@ -556,16 +1015,29 @@
         cardsHtml += `
           <div class="reg-stat">
             <div class="lbl">EPS P(Gebietsmittel ${escHtml(thrLabel)})</div>
-            <div class="val">${String(epsA.prob).replace(".", ",")} %</div>
+            <div class="val">${String(epsA.prob).replace(".", ",")} %${badgeFor("eps_prob")}</div>
             <div class="sub">Min ${escHtml(fmtVal(epsA.min, d.unit, dec))} · Max ${escHtml(fmtVal(epsA.max, d.unit, dec))}</div>
           </div>
         `;
       }
       cardsHtml += `</div>`;
 
-      // Lauf-Mittel Einzel-Lauf-Aufschlüsselung
+      // Gebietsmittel-Laufvergleich (Hauptläufe & Ensembles) oder kompakter Aktivierungs-Hinweis
+      let compareHtml = "";
+      if (hasCompareBox) {
+        compareHtml = buildRegionCompareBoxHtml(rState.lastCompareData, ctx);
+      } else if (!ctx.compareActive && ctx.hasOtherRuns && typeof opts.onToggleCompare === "function") {
+        compareHtml = `
+          <div class="reg-cmp-callout">
+            <span>Lauf-Vergleich für Hauptlauf &amp; Ensemble im Gebietsmittel</span>
+            <button type="button" id="regBtnEnableCompare" class="reg-action-btn">⇄ Lauf-Vergleich</button>
+          </div>
+        `;
+      }
+
+      // Lauf-Mittel Einzel-Lauf-Aufschlüsselung (nur wenn keine Vergleichskarte die Tabelle bereits zeigt)
       let perRunHtml = "";
-      if (isMean && Array.isArray(d.per_run_area) && d.per_run_area.length) {
+      if (isMean && !hasCompareBox && Array.isArray(d.per_run_area) && d.per_run_area.length) {
         const rows = d.per_run_area.map(r => `
           <tr>
             <td>${escHtml(r.label)} <small style="color:var(--muted);">(+${r.lead_h}h)</small></td>
@@ -609,11 +1081,20 @@
 
       const body = regionPane.querySelector("#regResultBody");
       if (body) {
-        body.innerHTML = heroHtml + cardsHtml + perRunHtml + tsHtml;
+        body.innerHTML = heroHtml + cardsHtml + compareHtml + perRunHtml + tsHtml;
         const loadEpsBtn = body.querySelector("#regBtnLoadEps");
         if (loadEpsBtn && typeof opts.onRequestLoadEps === "function") {
           loadEpsBtn.addEventListener("click", () => opts.onRequestLoadEps());
         }
+        const cmpEnableBtn = body.querySelector("#regBtnEnableCompare");
+        if (cmpEnableBtn && typeof opts.onToggleCompare === "function") {
+          cmpEnableBtn.addEventListener("click", () => opts.onToggleCompare());
+        }
+        const expCmpBtn = body.querySelector("#regBtnExpandCmp");
+        if (expCmpBtn) {
+          expCmpBtn.addEventListener("click", () => openCompareModal(opts.getQueryContext() || {}));
+        }
+        bindCompareHandlers(body, false);
         const expBtn = body.querySelector("#regBtnExpandTs");
         if (expBtn && typeof opts.onOpenLargeChart === "function") {
           expBtn.addEventListener("click", () => {
@@ -643,6 +1124,11 @@
       }
       const ctx = opts.getQueryContext();
       if (!ctx || !ctx.run) return;
+      if (ctx.mode !== rState.lastSeenMode) {
+        rState.lastSeenMode = ctx.mode;
+        rState.compareMetric = "auto";
+      }
+
       if (rState.abort) { try { rState.abort.abort(); } catch (_e) {} }
       rState.abort = new AbortController();
       const signal = rState.abort.signal;
@@ -673,13 +1159,61 @@
         qs.set("lon_max", rState.customBbox.lon_max.toFixed(5));
       }
 
+      const tsKey = [
+        ctx.run, ctx.param, ctx.mode, rState.selectedRegion || "DE-ST",
+        ctx.gustFast ? 1 : 0, (ctx.mergeRuns || []).join(","), (ctx.meanRuns || []).join(","),
+        ctx.refRun || "", rState.customBbox ? JSON.stringify(rState.customBbox) : "",
+        ctx.threshold ?? 0, ctx.op || "ge", rState.cacheVersion, ctx.cacheVersion ?? 0,
+      ].join("|");
+      const canSkipTs = Boolean(
+        rState.lastData &&
+        Array.isArray(rState.lastData.timeseries) &&
+        rState.lastData.timeseries.length > 0 &&
+        tsKey === rState.lastTsKey
+      );
+      if (canSkipTs) qs.set("skip_ts", "1");
+
+      // Gebietsmittel-Laufvergleich parallel anfordern (oder bei Zeit-Scrub direkt wiederverwenden)
+      let cmpPromise = null;
+      if (ctx.compareActive && Array.isArray(ctx.compareRuns) && ctx.compareRuns.length) {
+        const needProb = needsProbForCompare(ctx);
+        const cmpKey = buildCmpCacheKey(ctx, needProb);
+        if (rState.lastCompareData && cmpKey === rState.lastCmpKey) {
+          rState.lastCompareData = { ...rState.lastCompareData, hour: ctx.hour };
+        } else {
+          if (rState.cmpAbort) { try { rState.cmpAbort.abort(); } catch (_e) {} }
+          rState.cmpAbort = new AbortController();
+          const cSignal = rState.cmpAbort.signal;
+          const cmpReqId = ++rState.cmpReqId;
+          const cqs = buildCmpQueryParams(ctx, needProb);
+          cmpPromise = fetch(`${opts.apiPrefix}/region-compare?${cqs.toString()}`, { cache: "no-store", signal: cSignal })
+            .then(async cResp => {
+              const cj = await cResp.json();
+              if (cResp.ok && cj.ok && cmpReqId === rState.cmpReqId && !cSignal.aborted) {
+                rState.lastCompareData = cj;
+                rState.lastCmpKey = cmpKey;
+              }
+            })
+            .catch(() => {});
+        }
+      } else {
+        if (rState.cmpAbort) { try { rState.cmpAbort.abort(); } catch (_e) {} }
+        rState.lastCompareData = null;
+        rState.lastCmpKey = "";
+      }
+
       try {
-        const resp = await fetch(`${opts.apiPrefix}/region-stats?${qs.toString()}`, { cache: "no-store", signal });
+        const statsPromise = fetch(`${opts.apiPrefix}/region-stats?${qs.toString()}`, { cache: "no-store", signal })
+          .then(async resp => ({ resp, j: await resp.json() }));
+        const [{ resp, j }] = await Promise.all([statsPromise, cmpPromise || Promise.resolve()]);
         if (reqId !== rState.reqId || signal.aborted) return;
-        const j = await resp.json();
         if (!resp.ok || !j.ok) {
           throw new Error(j.error || `HTTP ${resp.status}`);
         }
+        if (j.ts_skipped && canSkipTs && rState.lastData) {
+          j.timeseries = rState.lastData.timeseries;
+        }
+        rState.lastTsKey = tsKey;
         renderData(j);
       } catch (err) {
         if (err && err.name === "AbortError") return;

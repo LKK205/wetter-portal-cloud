@@ -792,6 +792,68 @@ class MosmixRequestHandler(http.server.BaseHTTPRequestHandler):
         print(f"[HTTP] {self.address_string()} - {fmt % args}", flush=True)
 
 
+class _ZeroWakeupHTTPServer(http.server.ThreadingHTTPServer):
+    allow_reuse_address = True
+    daemon_threads = True
+
+    def __init__(self, server_address: Any, RequestHandlerClass: Any) -> None:
+        import selectors as _selectors
+        self._selectors = _selectors
+        super().__init__(server_address, RequestHandlerClass)
+        r_fd, w_fd = os.pipe()
+        os.set_blocking(r_fd, False)
+        os.set_blocking(w_fd, False)
+        self._wake_r = r_fd
+        self._wake_w = w_fd
+        self._shutting_down = False
+        self._stopped_evt = threading.Event()
+        self._stopped_evt.set()
+
+    def serve_forever(self, poll_interval: float = 0.5) -> None:
+        self._shutting_down = False
+        self._stopped_evt.clear()
+        sel = self._selectors.DefaultSelector()
+        try:
+            sel.register(self, self._selectors.EVENT_READ, data="accept")
+            sel.register(self._wake_r, self._selectors.EVENT_READ, data="wake")
+            while not self._shutting_down:
+                events = sel.select(timeout=None)
+                for key, _mask in events:
+                    if key.data == "wake":
+                        try:
+                            os.read(self._wake_r, 4096)
+                        except OSError:
+                            pass
+                        if self._shutting_down:
+                            return
+                    else:
+                        self._handle_request_noblock()
+                self.service_actions()
+        finally:
+            sel.close()
+            self._shutting_down = False
+            self._stopped_evt.set()
+
+    def shutdown(self) -> None:
+        self._shutting_down = True
+        try:
+            os.write(self._wake_w, b"\x00")
+        except OSError:
+            pass
+        self._stopped_evt.wait(timeout=5.0)
+
+    def server_close(self) -> None:
+        for attr in ("_wake_r", "_wake_w"):
+            fd = getattr(self, attr, None)
+            if fd is not None and fd >= 0:
+                setattr(self, attr, -1)
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+        super().server_close()
+
+
 def run_server(
     script_dir: pathlib.Path,
     output_dir: pathlib.Path,
@@ -808,7 +870,7 @@ def run_server(
 
     state = ServerState(script_dir=script_dir, output_dir=output_dir, hours=hours, workers=workers)
     handler = functools.partial(MosmixRequestHandler, server_state=state)
-    httpd = http.server.ThreadingHTTPServer(("127.0.0.1", port), handler)
+    httpd = _ZeroWakeupHTTPServer(("127.0.0.1", port), handler)
     url = f"http://127.0.0.1:{port}/"
     print(f"\nLokaler Server gestartet: {url}", flush=True)
     print("Auf der Website kannst du jetzt direkt auf 'Neueste Daten laden' klicken.", flush=True)
@@ -1386,10 +1448,12 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       Wetter-Prognose
     </div>
     <div class="nav-links">
-      <a href="/mosmix" class="active">MOSMIX Sichtweiten <span class="nav-tag">72h</span></a>
-      <a href="/icon-d2" id="navIconD2">ICON-D2 Deutschland <span class="nav-tag">48h</span></a>
-      <a href="/icon-eu" id="navIconEu">ICON-EU Europa <span class="nav-tag">120h</span></a>
-      <a href="/aifs" id="navAifs">AIFS Europa <span class="nav-tag">180h</span></a>
+      <a href="/mosmix" class="active">MOSMIX <span class="nav-tag">72h</span></a>
+      <a href="/icon-d2" id="navIconD2">ICON-D2 <span class="nav-tag">48h</span></a>
+      <a href="/icon-ruc" id="navIconRuc">ICON-RUC <span class="nav-tag">27h</span></a>
+      <a href="/icon-eu" id="navIconEu">ICON-EU <span class="nav-tag">120h</span></a>
+      <a href="/aifs" id="navAifs">AIFS <span class="nav-tag">180h</span></a>
+      <a href="/ifs" id="navIfs">IFS <span class="nav-tag">240h</span></a>
     </div>
   </div>
 </nav>
@@ -2250,12 +2314,29 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     btnExtrem.classList.remove("active");
     state.playing = true;
     document.getElementById("btnPlay").textContent = "⏸ Pause";
-    state.playTimer = setInterval(() => {
-      state.hourIdx = (state.hourIdx + 1) % DATA.meta.hours;
-      slider.value = String(state.hourIdx);
-      renderMapAndStats();
-      renderDetail();
-    }, 450);
+    if (!document.hidden) {
+      state.playTimer = setInterval(() => {
+        state.hourIdx = (state.hourIdx + 1) % DATA.meta.hours;
+        slider.value = String(state.hourIdx);
+        renderMapAndStats();
+        renderDetail();
+      }, 450);
+    }
+  });
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) {
+      if (state.playTimer) {
+        clearInterval(state.playTimer);
+        state.playTimer = null;
+      }
+    } else if (state.playing && !state.playTimer) {
+      state.playTimer = setInterval(() => {
+        state.hourIdx = (state.hourIdx + 1) % DATA.meta.hours;
+        slider.value = String(state.hourIdx);
+        renderMapAndStats();
+        renderDetail();
+      }, 450);
+    }
   });
 
   btnExtrem.addEventListener("click", () => {

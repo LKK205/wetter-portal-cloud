@@ -42,9 +42,10 @@ import aicon_engine
 import aifs_engine
 import icon_d2_engine
 import icon_eu_engine
+import ifs_engine
 
 # Im Cloud-Runner lokales Limit hochsetzen (Aufräumen erfolgt direkt nach Upload pro Modell)
-for _m in (icon_d2_engine, icon_eu_engine, aifs_engine, aicon_engine):
+for _m in (icon_d2_engine, icon_eu_engine, aifs_engine, aicon_engine, ifs_engine):
     if hasattr(_m, "MAX_CACHE_BYTES"):
         setattr(_m, "MAX_CACHE_BYTES", 24 * 1024 * 1024 * 1024)
     if hasattr(_m, "SOFT_CACHE_BYTES"):
@@ -52,7 +53,7 @@ for _m in (icon_d2_engine, icon_eu_engine, aifs_engine, aicon_engine):
     if hasattr(_m, "MAX_CACHE_MB"):
         setattr(_m, "MAX_CACHE_MB", 24576)
 
-ALL_MODELS = ("icon_eu", "aicon", "icon_d2", "aifs")
+ALL_MODELS = ("icon_eu", "aicon", "icon_d2", "aifs", "ifs")
 MANIFEST_VERSION = 1
 _SLUG_TAR_RE = re.compile(r"^([a-z0-9_]+)/(\d{8}T\d{4})\.(tar\.zst|tar)$")
 
@@ -656,8 +657,10 @@ def run_cloud_preload(
     d2_eps_step_h: int = 3,
     eu_horizon: str = "120h",
     aifs_horizon: str = "180h",
+    ifs_horizon: str = "240h",
+    ifs_gust_horizon: str = "180h",
     gust_fast: bool = True,
-    keep_runs_per_model: int = 5,
+    keep_runs_per_model: int = 6,
     max_drive_gb: float = 24.0,
     backfill_depth: int = 1,
     d2_backfill_depth: int = 2,
@@ -671,6 +674,7 @@ def run_cloud_preload(
     eu_eng = icon_eu_engine.IconEuEngine(base_dir)
     aifs_eng = aifs_engine.AifsEngine(base_dir, eu_engine=eu_eng)
     aicon_eng = aicon_engine.AiconEngine(base_dir, eu_engine=eu_eng)
+    ifs_eng = ifs_engine.IfsEngine(base_dir, eu_engine=eu_eng)
 
     manifest = load_remote_manifest(rclone_remote) if not dry_run else {
         "version": MANIFEST_VERSION,
@@ -769,6 +773,31 @@ def run_cloud_preload(
                 raise RuntimeError(res.get("error", "Start fehlgeschlagen"))
             _wait_engine_preload("AICON", aicon_eng)
             local_dir = aicon_eng._run_dir(run_id)
+        elif model == "ifs":
+            det_params = [k for k, v in ifs_engine.IFS_PARAM_CONFIG.items() if not v.get("derived_from")]
+            eps_params = [
+                k for k, v in ifs_engine.IFS_PARAM_CONFIG.items()
+                if not v.get("derived_from") and v.get("eps_supported", True)
+            ]
+            print(
+                f"[IFS] Lade Lauf {run_id}Z (Det {det_step_h}h, EPS {eps_step_h}h/{ifs_horizon}, Böen ≤{ifs_gust_horizon}, gust_fast={gust_fast})…",
+                flush=True,
+            )
+            res = ifs_eng.start_preload_job(
+                run_id=run_id,
+                scope="custom",
+                custom_det=det_params,
+                custom_eps=eps_params,
+                det_step_h=det_step_h,
+                eps_step_h=eps_step_h,
+                eps_horizon=ifs_horizon,
+                gust_horizon=ifs_gust_horizon,
+                gust_fast=gust_fast,
+            )
+            if not res.get("ok"):
+                raise RuntimeError(res.get("error", "Start fehlgeschlagen"))
+            _wait_engine_preload("IFS", ifs_eng)
+            local_dir = ifs_eng._run_dir(run_id)
         else:
             raise ValueError(f"Unbekanntes Modell: {model}")
 
@@ -895,6 +924,12 @@ def run_cloud_preload(
                 depth = backfill_depth
                 label = "AICON"
                 empty_msg = "Kein vollständiger DWD-AICON-Lauf gefunden."
+            elif model == "ifs":
+                avail = ifs_eng.list_complete_runs(force=True, limit=6)
+                allowed_cycles = cycles
+                depth = backfill_depth
+                label = "IFS"
+                empty_msg = "Kein vollständiger ECMWF-IFS-Lauf gefunden."
             else:
                 raise ValueError(f"Unbekanntes Modell: {model}")
 
@@ -949,7 +984,7 @@ def run_cloud_preload(
 
     # DWD-Strang (seriell gegen DWD-Throttling) und ECMWF-Strang (parallel!)
     dwd_models = [m for m in models if m in ("icon_d2", "icon_eu", "aicon")]
-    ecmwf_models = [m for m in models if m == "aifs"]
+    ecmwf_models = [m for m in models if m in ("aifs", "ifs")]
 
     def _run_seq(mlist: Sequence[str]) -> None:
         for m in mlist:
@@ -995,8 +1030,8 @@ def run_cloud_preload(
 def main() -> int:
     parser = argparse.ArgumentParser(description="Cloud-Preload-Worker für Google Drive (via rclone).")
     parser.add_argument("--rclone-remote", default=os.environ.get("RCLONE_REMOTE", "gdrive:ForecastCache"))
-    parser.add_argument("--models", default="icon_eu,aicon,icon_d2,aifs", help="Komma-getrennte Modellliste.")
-    parser.add_argument("--cycles", default="00,06,12,18", help="Erlaubte UTC-Laufstunden für EU/AIFS/AICON (Standard: 00,06,12,18).")
+    parser.add_argument("--models", default="icon_eu,aicon,icon_d2,aifs,ifs", help="Komma-getrennte Modellliste.")
+    parser.add_argument("--cycles", default="00,06,12,18", help="Erlaubte UTC-Laufstunden für EU/AIFS/AICON/IFS (Standard: 00,06,12,18).")
     parser.add_argument("--d2-cycles", default="00,03,06,09,12,15,18,21", help="Erlaubte UTC-Laufstunden für ICON-D2 (Standard: alle 3h).")
     parser.add_argument("--det-step", type=int, default=3)
     parser.add_argument("--eps-step", type=int, default=6)
@@ -1004,8 +1039,10 @@ def main() -> int:
     parser.add_argument("--d2-eps-step", type=int, default=3, help="ICON-D2 EPS-Schrittweite (Standard: 3h).")
     parser.add_argument("--eu-horizon", default="120h")
     parser.add_argument("--aifs-horizon", default="180h")
+    parser.add_argument("--ifs-horizon", default="240h")
+    parser.add_argument("--ifs-gust-horizon", default="180h")
     parser.add_argument("--exact-gust", action="store_true", help="Exakte 1h-Böen statt 2h-Schnellmodus laden.")
-    parser.add_argument("--keep-runs", type=int, default=5, help="Anzahl Läufe pro Modell auf Google Drive.")
+    parser.add_argument("--keep-runs", type=int, default=6, help="Anzahl Läufe pro Modell auf Google Drive.")
     parser.add_argument("--max-drive-gb", type=float, default=24.0, help="Maximaler Speicher auf Google Drive in GB.")
     parser.add_argument("--backfill-depth", type=int, default=1, help="Anzahl älterer Vorgänger-Läufe für EU/AIFS/AICON zum Nachladen (Standard: 1).")
     parser.add_argument("--d2-backfill-depth", type=int, default=2, help="Anzahl älterer Vorgänger-Läufe für ICON-D2 zum Nachladen (Standard: 2).")
@@ -1037,6 +1074,8 @@ def main() -> int:
         d2_eps_step_h=args.d2_eps_step,
         eu_horizon=args.eu_horizon,
         aifs_horizon=args.aifs_horizon,
+        ifs_horizon=args.ifs_horizon,
+        ifs_gust_horizon=args.ifs_gust_horizon,
         gust_fast=not args.exact_gust,
         keep_runs_per_model=args.keep_runs,
         max_drive_gb=args.max_drive_gb,

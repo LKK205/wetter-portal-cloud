@@ -1,5 +1,5 @@
 (() => {
-  const RUN_COLORS = ["#0284c7", "#ea580c", "#16a34a", "#9333ea"];
+  const RUN_COLORS = ["#0284c7", "#ea580c", "#16a34a", "#9333ea", "#db2777"];
   const MEAN_COLOR = "#0f172a";
 
   function escHtml(s) {
@@ -156,7 +156,7 @@
       /* Multi-Diff Großformat Modal */
       .mdiff-backdrop {
         position: fixed; inset: 0; z-index: 9500;
-        background: rgba(15, 23, 42, 0.76); backdrop-filter: blur(3px);
+        background: rgba(15, 23, 42, 0.80);
         display: none; align-items: center; justify-content: center; padding: 14px;
       }
       .mdiff-backdrop.open { display: flex; }
@@ -237,8 +237,9 @@
       .mdiff-grid.cols-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
       .mdiff-grid.cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
       .mdiff-grid.cols-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .mdiff-grid.cols-5 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
       @media (max-width: 1020px) {
-        .mdiff-grid.cols-2, .mdiff-grid.cols-3, .mdiff-grid.cols-4 { grid-template-columns: 1fr; }
+        .mdiff-grid.cols-2, .mdiff-grid.cols-3, .mdiff-grid.cols-4, .mdiff-grid.cols-5 { grid-template-columns: 1fr; }
       }
       .mdiff-panel {
         border: 1px solid var(--border, #d8e1eb); border-radius: 10px;
@@ -258,7 +259,11 @@
       .mdiff-stage.dragging { cursor: grabbing; }
       .mdiff-raster-wrap {
         position: absolute; inset: 0; width: 100%; height: 100%;
-        transform-origin: 0 0; will-change: transform; pointer-events: none;
+        transform-origin: 0 0; pointer-events: none;
+      }
+      .mdiff-stage.zoomed .mdiff-raster-wrap,
+      .mdiff-stage.dragging .mdiff-raster-wrap {
+        will-change: transform;
       }
       .mdiff-zoomed-wrap {
         position: absolute; inset: 0; width: 100%; height: 100%;
@@ -436,7 +441,7 @@
           color: RUN_COLORS[rIdx % RUN_COLORS.length],
           label: `${baseRun.label} − ${r.label}`,
           shortLabel: `− ${r.label}`,
-          dash: rIdx === 1 ? "" : (rIdx === 2 ? "6,3" : "2,3"),
+          dash: rIdx === 1 ? "" : (rIdx === 2 ? "6,3" : (rIdx === 3 ? "2,3" : "8,3,2,3")),
           width: large ? 2.6 : 2.1,
           pts,
         });
@@ -456,7 +461,7 @@
           color: RUN_COLORS[rIdx % RUN_COLORS.length],
           label: r.is_base ? `${r.label} (Akt.)` : `${r.label} (-${r.delta_h}h)`,
           shortLabel: r.label,
-          dash: rIdx === 0 ? "" : (rIdx === 1 ? "" : (rIdx === 2 ? "6,3" : "2,3")),
+          dash: rIdx === 0 ? "" : (rIdx === 1 ? "" : (rIdx === 2 ? "6,3" : (rIdx === 3 ? "2,3" : "8,3,2,3"))),
           width: rIdx === 0 ? (large ? 2.8 : 2.2) : (large ? 2.0 : 1.65),
           isBase: rIdx === 0,
           pts,
@@ -826,7 +831,7 @@
 
   function _getMdiffPanels(cfg) {
     const viewType = cfg?.viewType === "normal" ? "normal" : "diff";
-    const refRuns = (cfg?.refRuns || []).slice(0, 3);
+    const refRuns = (cfg?.refRuns || []).slice(0, 4);
     if (viewType === "normal") {
       const basePanel = {
         run_id: cfg.baseRunId || "",
@@ -884,7 +889,7 @@
           lon_max: vb.lon_max.toFixed(5),
           w: String(outW),
         });
-        const rResp = await fetch(`${cfg.apiPrefix}/base-relief.png?${rqs.toString()}`, { cache: "no-store", signal });
+        const rResp = await fetch(`${cfg.apiPrefix}/base-relief.png?${rqs.toString()}`, { signal });
         if (signal.aborted || reqId !== _mdiffZoomReqId) return;
         if (rResp.ok) {
           const rBlob = await rResp.blob();
@@ -919,7 +924,7 @@
         lqs.set("lon_max", vb.lon_max.toFixed(5));
         lqs.set("w", String(outW));
 
-        const promises = [fetch(`${cfg.apiPrefix}/layer.png?${lqs.toString()}`, { cache: "no-store", signal })];
+        const promises = [fetch(`${cfg.apiPrefix}/layer.png?${lqs.toString()}`, { signal })];
         if (showContours) {
           const cqs = new URLSearchParams(baseCP);
           cqs.delete("ref_run");
@@ -937,7 +942,7 @@
           cqs.set("lon_min", vb.lon_min.toFixed(5));
           cqs.set("lon_max", vb.lon_max.toFixed(5));
           cqs.set("w", String(outW));
-          promises.push(fetch(`${cfg.apiPrefix}/contours.png?${cqs.toString()}`, { cache: "no-store", signal }));
+          promises.push(fetch(`${cfg.apiPrefix}/contours.png?${cqs.toString()}`, { signal }));
         }
         const resps = await Promise.all(promises);
         if (signal.aborted || reqId !== _mdiffZoomReqId || !resps[0].ok) return;
@@ -1038,17 +1043,26 @@
       });
     });
 
+    let _mdiffMoveRaf = 0;
+    let _mdiffWheelRaf = 0;
+    let _mdiffPendingWheel = null;
     window.addEventListener("pointermove", ev => {
       if (!_mdiffDrag.active || !_mdiffOpen) return;
       const dx = ev.clientX - _mdiffDrag.startX;
       const dy = ev.clientY - _mdiffDrag.startY;
       _mdiffZoom.fx0 = _mdiffDrag.startFx0 - dx / (_mdiffDrag.stageW * _mdiffZoom.zoom);
       _mdiffZoom.fy0 = _mdiffDrag.startFy0 - dy / (_mdiffDrag.stageH * _mdiffZoom.zoom);
-      _applyMdiffSyncZoom(false, false);
+      if (!_mdiffMoveRaf) {
+        _mdiffMoveRaf = requestAnimationFrame(() => {
+          _mdiffMoveRaf = 0;
+          if (_mdiffOpen) _applyMdiffSyncZoom(false, false);
+        });
+      }
     });
     window.addEventListener("pointerup", () => {
       if (!_mdiffDrag.active) return;
       _mdiffDrag.active = false;
+      if (_mdiffMoveRaf) { cancelAnimationFrame(_mdiffMoveRaf); _mdiffMoveRaf = 0; }
       if (_mdiffEl) _mdiffEl.querySelectorAll(".mdiff-stage").forEach(s => s.classList.remove("dragging"));
       if (_mdiffOpen && _mdiffZoom.zoom > 1.001) {
         _applyMdiffSyncZoom(true, true);
@@ -1142,14 +1156,25 @@
   }
 
   function _bindMdiffStageEvents(stage) {
+    let _stWheelRaf = 0;
+    let _stWheelAcc = 1;
+    let _stWheelRelX = 0.5;
+    let _stWheelRelY = 0.5;
     stage.addEventListener("wheel", ev => {
       ev.preventDefault();
       const r = stage.getBoundingClientRect();
       if (r.width <= 0 || r.height <= 0) return;
-      const relX = Math.max(0, Math.min(1, (ev.clientX - r.left) / r.width));
-      const relY = Math.max(0, Math.min(1, (ev.clientY - r.top) / r.height));
-      const factor = ev.deltaY < 0 ? 1.24 : (1 / 1.24);
-      _zoomMdiffAt(_mdiffZoom.zoom * factor, relX, relY);
+      _stWheelRelX = Math.max(0, Math.min(1, (ev.clientX - r.left) / r.width));
+      _stWheelRelY = Math.max(0, Math.min(1, (ev.clientY - r.top) / r.height));
+      _stWheelAcc *= ev.deltaY < 0 ? 1.24 : (1 / 1.24);
+      if (!_stWheelRaf) {
+        _stWheelRaf = requestAnimationFrame(() => {
+          const factor = _stWheelAcc;
+          _stWheelAcc = 1;
+          _stWheelRaf = 0;
+          _zoomMdiffAt(_mdiffZoom.zoom * factor, _stWheelRelX, _stWheelRelY);
+        });
+      }
     }, { passive: false });
 
     stage.addEventListener("dblclick", ev => {
@@ -1230,7 +1255,7 @@
       : `${cfg.modeLabel} · Basis: ${cfg.baseRunLabel} minus ${panels.map(r => r.label).join(" / ")}`;
     el.querySelector("#mdiffTimeBadge").textContent = cfg.timeText || `+${cfg.hour}h`;
     const grid = el.querySelector("#mdiffGrid");
-    const colCls = panels.length === 1 ? "cols-1" : (panels.length === 3 ? "cols-3" : (panels.length >= 4 ? "cols-4" : "cols-2"));
+    const colCls = panels.length === 1 ? "cols-1" : (panels.length === 2 ? "cols-2" : (panels.length === 3 ? "cols-3" : (panels.length === 4 ? "cols-4" : "cols-5")));
     grid.className = `mdiff-grid ${colCls}`;
     el.querySelector("#mdiffFoot").style.display = "none";
 
@@ -1308,7 +1333,7 @@
           lqs.set("ref_run", p.run_id);
         }
         lqs.set("w", String(outW));
-        const resp = await fetch(`${cfg.apiPrefix}/layer.png?${lqs.toString()}`, { cache: "no-store", signal });
+        const resp = await fetch(`${cfg.apiPrefix}/layer.png?${lqs.toString()}`, { signal });
         if (signal.aborted) return;
         if (!resp.ok) {
           let errTxt = `HTTP ${resp.status}`;
@@ -1342,7 +1367,7 @@
             cqs.set("ref_run", p.run_id);
           }
           cqs.set("w", String(outW));
-          const cResp = await fetch(`${cfg.apiPrefix}/contours.png?${cqs.toString()}`, { cache: "no-store", signal });
+          const cResp = await fetch(`${cfg.apiPrefix}/contours.png?${cqs.toString()}`, { signal });
           if (!signal.aborted && cResp.ok) {
             const cBlob = await cResp.blob();
             if (!signal.aborted) {

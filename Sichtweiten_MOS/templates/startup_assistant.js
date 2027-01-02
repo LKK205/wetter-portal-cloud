@@ -3,16 +3,20 @@
 
   const SEEN_KEY = "portal_startup_seen_id";
   const THEME_KEY = "portal_theme";
-  const DEFAULT_CLOUD_MODEL_ORDER = ["icon_eu", "aicon", "icon_d2", "aifs"];
+  const DEFAULT_CLOUD_MODEL_ORDER = ["icon_eu", "aicon", "icon_d2", "aifs", "ifs"];
   const CLOUD_MODEL_LABELS = {
     icon_eu: "ICON-EU",
     aicon: "AICON (ICON-AI)",
     icon_d2: "ICON-D2",
     aifs: "AIFS",
+    ifs: "IFS",
   };
   let info = null;
   let pollTimer = null;
   let cloudPollTimer = null;
+  let ghPollTimer = null;
+  let _ghPollingWant = false;
+  let _ghTrackedRunId = null;
   let modalEl = null;
   let navBtnEl = null;
   let navPillEl = null;
@@ -124,8 +128,7 @@
         position: fixed;
         inset: 0;
         z-index: 9999;
-        background: rgba(15, 23, 42, 0.62);
-        backdrop-filter: blur(4px);
+        background: rgba(15, 23, 42, 0.70);
         display: flex;
         align-items: center;
         justify-content: center;
@@ -328,6 +331,7 @@
         font-size: 0.82rem;
       }
       .psa-status.show { display: block; }
+      .psa-status a { color: inherit; font-weight: 700; text-decoration: underline; }
       .psa-status.ok { border-color: #bbf7d0; background: #f0fdf4; color: #166534; }
       .psa-status.err { border-color: #fecaca; background: #fef2f2; color: #991b1b; }
       .psa-cloud-box {
@@ -888,14 +892,15 @@
     }).join("");
   }
 
-  function buildDeleteListHtml(d2Inv, euInv, aifsInv, aiconInv, cacheCfg) {
+  function buildDeleteListHtml(d2Inv, euInv, aifsInv, aiconInv, cacheCfg, rucInv, ifsInv = {}) {
+    rucInv = rucInv || {};
     const autoEnabled = cacheCfg ? Boolean(cacheCfg.auto_prune_enabled) : true;
-    const autoMaxRuns = Number(cacheCfg?.auto_prune_max_runs || 5);
+    const autoMaxRuns = Number(cacheCfg?.auto_prune_max_runs || 6);
     const maxRunOptions = [2, 3, 4, 5, 6, 8, 10];
     if (!maxRunOptions.includes(autoMaxRuns)) maxRunOptions.push(autoMaxRuns);
     maxRunOptions.sort((a, b) => a - b);
     const optHtml = maxRunOptions.map((n) =>
-      `<option value="${n}" ${n === autoMaxRuns ? "selected" : ""}>${n}${n === 5 ? " (Standard)" : ""}</option>`
+      `<option value="${n}" ${n === autoMaxRuns ? "selected" : ""}>${n}${n === 6 ? " (Standard)" : ""}</option>`
     ).join("");
     return `
       <div class="psa-row psa-auto-prune-row">
@@ -921,6 +926,18 @@
       </div>
 
       <div class="psa-row">
+        <label><input type="checkbox" id="psaRucOld" ${rucInv.old_runs_count > 0 ? "" : "disabled"} /> ICON-D2-RUC: Alte Modellläufe löschen</label>
+        <small>${rucInv.old_runs_count || 0} alte Läufe · ${fmtMb(rucInv.old_runs_mb)}</small>
+      </div>
+      <div class="psa-sub">
+        <label><input type="checkbox" id="psaRucAll" ${rucInv.total_runs_mb > 0 ? "" : "disabled"} /> Auch aktuellen Lauf löschen (${fmtMb(rucInv.current_run_mb)})</label>
+        <details style="width:100%;">
+          <summary style="cursor:pointer;color:#475569;">Einzelne ICON-D2-RUC-Läufe auswählen (${(rucInv.runs || []).length})</summary>
+          <div style="display:flex;flex-wrap:wrap;gap:6px 14px;margin-top:6px;">${buildRunChecks("ruc", rucInv)}</div>
+        </details>
+      </div>
+
+      <div class="psa-row">
         <label><input type="checkbox" id="psaEuOld" ${euInv.old_runs_count > 0 ? "" : "disabled"} /> ICON-EU: Alte Modellläufe löschen</label>
         <small>${euInv.old_runs_count || 0} alte Läufe · ${fmtMb(euInv.old_runs_mb)}</small>
       </div>
@@ -941,6 +958,18 @@
         <details style="width:100%;">
           <summary style="cursor:pointer;color:#475569;">Einzelne AIFS-Läufe auswählen (${(aifsInv.runs || []).length})</summary>
           <div style="display:flex;flex-wrap:wrap;gap:6px 14px;margin-top:6px;">${buildRunChecks("aifs", aifsInv)}</div>
+        </details>
+      </div>
+
+      <div class="psa-row">
+        <label><input type="checkbox" id="psaIfsOld" ${(ifsInv.old_runs_count || 0) > 0 ? "" : "disabled"} /> ECMWF IFS: Alte Modellläufe löschen</label>
+        <small>${ifsInv.old_runs_count || 0} alte Läufe · ${fmtMb(ifsInv.old_runs_mb)}</small>
+      </div>
+      <div class="psa-sub">
+        <label><input type="checkbox" id="psaIfsAll" ${(ifsInv.total_runs_mb || 0) > 0 ? "" : "disabled"} /> Auch aktuellen Lauf löschen (${fmtMb(ifsInv.current_run_mb)})</label>
+        <details style="width:100%;">
+          <summary style="cursor:pointer;color:#475569;">Einzelne IFS-Läufe auswählen (${(ifsInv.runs || []).length})</summary>
+          <div style="display:flex;flex-wrap:wrap;gap:6px 14px;margin-top:6px;">${buildRunChecks("ifs", ifsInv)}</div>
         </details>
       </div>
 
@@ -1004,8 +1033,10 @@
     if (!modalEl || !info) return;
     userEditedRuns.clear();
     const d2Inv = info.icon_d2?.inventory || {};
+    const rucInv = info.icon_ruc?.inventory || {};
     const euInv = info.icon_eu?.inventory || {};
     const aifsInv = info.aifs?.inventory || {};
+    const ifsInv = info.ifs?.inventory || {};
     const aiconInv = info.aicon?.inventory || {};
     const mos = info.mosmix || {};
     const cs = info.cloud_sync || {};
@@ -1043,16 +1074,18 @@
             </div>
             <div id="psaCloudManifest">${buildCloudManifestHtml(cs)}</div>
             <div id="psaCloudStatus" class="psa-status" style="margin:6px 0;"></div>
+            <div id="psaGithubStatus" class="psa-status" style="margin:6px 0;"></div>
             <div class="psa-prio-wrap">
               <div class="psa-prio-head">
                 <span>Ladereihenfolge (zuerst in Cache):</span>
-                <button type="button" class="psa-chip" id="psaCloudOrderReset" title="Auf Standard zurücksetzen (ICON-EU → AICON → ICON-D2 → AIFS)">Standard</button>
+                <button type="button" class="psa-chip" id="psaCloudOrderReset" title="Auf Standard zurücksetzen (ICON-EU → AICON → ICON-D2 → AIFS → IFS)">Standard</button>
               </div>
               <div class="psa-prio-list" id="psaCloudPriority">${buildCloudPriorityHtml(csCfg)}</div>
             </div>
             <div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin-top:8px;">
               <button type="button" class="psa-btn psa-btn-primary" id="psaCloudSyncBtn" ${csReady ? "" : "disabled"}>☁️ Jetzt aus Cloud synchronisieren</button>
               <button type="button" class="psa-btn psa-btn-danger" id="psaCloudCancelBtn" style="display:none;">Sync stoppen</button>
+              <button type="button" class="psa-btn" id="psaGithubTriggerBtn" ${cs.gh_installed === false ? "disabled" : ""} title="Startet den Cloud-Download-Workflow auf GitHub Actions (lädt neue DWD/ECMWF-Läufe auf Google Drive)">🚀 Auf GitHub starten</button>
               <label class="psa-ctrl-field" style="flex-direction:row;align-items:center;gap:5px;">
                 <span>Läufe/Modell:</span>
                 <select id="psaCloudMaxRuns" class="psa-select">
@@ -1060,7 +1093,8 @@
                   <option value="2" ${Number(csCfg.max_runs_per_model) === 2 ? "selected" : ""}>2 (Standard)</option>
                   <option value="3" ${Number(csCfg.max_runs_per_model) === 3 ? "selected" : ""}>3</option>
                   <option value="4" ${Number(csCfg.max_runs_per_model) === 4 ? "selected" : ""}>4 (alle 24h)</option>
-                  <option value="5" ${Number(csCfg.max_runs_per_model) >= 5 ? "selected" : ""}>5 (max.)</option>
+                  <option value="5" ${Number(csCfg.max_runs_per_model) === 5 ? "selected" : ""}>5</option>
+                  <option value="6" ${Number(csCfg.max_runs_per_model) >= 6 ? "selected" : ""}>6 (max.)</option>
                 </select>
               </label>
               <label class="psa-extra-opt">
@@ -1092,14 +1126,14 @@
               <button type="button" class="psa-chip" id="psaDelAll">Alles löschen</button>
             </div>
             <div class="psa-list" id="psaDeleteList">
-              ${buildDeleteListHtml(d2Inv, euInv, aifsInv, aiconInv, cacheCfg)}
+              ${buildDeleteListHtml(d2Inv, euInv, aifsInv, aiconInv, cacheCfg, rucInv, ifsInv)}
             </div>
           </section>
 
           <section class="psa-section">
             <div class="psa-sec-head">
               <span class="psa-sec-title">2. Daten vorladen (gesamte Website)</span>
-              <span class="psa-badge">MOSMIX · Radar · ICON-D2 · ICON-EU · AIFS · AICON</span>
+              <span class="psa-badge">MOSMIX · Radar · ICON-D2 · ICON-RUC · ICON-EU · AIFS · IFS · AICON</span>
             </div>
             <div class="psa-presets">
               <button type="button" class="psa-chip" id="psaPreNone">Nichts abrufen</button>
@@ -1173,6 +1207,63 @@
                     </span>
                   </div>
                   <div class="psa-param-grid">${buildParamGrid("d2", info.icon_d2?.params)}</div>
+                </div>
+              </div>
+
+              <div class="psa-model-card">
+                <div class="psa-model-head">
+                  <span>ICON-D2-RUC Deutschland (0–27h)</span>
+                  <small style="font-weight:400;color:#64748b;">Stündliche Läufe · Hauptlauf &amp; 20 EPS-Member (nur lokal, kein Cloud-Sync)</small>
+                </div>
+                <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 10px;padding:4px 0;">
+                  <div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;">
+                    <span style="font-size:0.74rem;font-weight:600;color:#475569;">Läufe:</span>
+                    <span id="psaRucAvailRuns" style="display:inline-flex;flex-wrap:wrap;align-items:center;gap:6px 12px;">${buildAvailableRunChecks("ruc", info.icon_ruc?.available_runs)}</span>
+                  </div>
+                  <span style="display:inline-flex;gap:5px;">
+                    <button type="button" class="psa-chip" data-run-sel="ruc-latest">Nur aktuell</button>
+                    <button type="button" class="psa-chip" data-run-sel="ruc-all">Alle</button>
+                  </span>
+                </div>
+                <div class="psa-res-grid">
+                  <label class="psa-ctrl-field">Hauptlauf (Det)
+                    <select id="psaRucDetStep" class="psa-select">
+                      <option value="0">Aus</option>
+                      <option value="1">1h (28 Schritte)</option>
+                      <option value="3">3h (10 Schritte)</option>
+                    </select>
+                  </label>
+                  <label class="psa-ctrl-field">Ensemble (EPS)
+                    <select id="psaRucEpsStep" class="psa-select">
+                      <option value="0">Aus</option>
+                      <option value="3">3h (10 Schritte)</option>
+                      <option value="6">6h (5 Schritte)</option>
+                      <option value="1">1h (28 Schritte)</option>
+                    </select>
+                  </label>
+                  <label class="psa-ctrl-field">Parameter
+                    <select id="psaRucParamMode" class="psa-select">
+                      <option value="all">Alle Parameter</option>
+                      <option value="custom">Einzelne auswählen…</option>
+                    </select>
+                  </label>
+                </div>
+                <label class="psa-extra-opt" id="psaRucHeavyWrap" style="display:none;">
+                  <input type="checkbox" id="psaRucIncludeHeavy" /> inkl. 6h-Böen-EPS &amp; Sonne-EPS (größerer Download)
+                </label>
+                <label class="psa-extra-opt" id="psaRucGustFastWrap" style="display:none;" title="Lädt für 6h-Windböen im Ensemble nur jede 2. Stunde (3 statt 6 Dateien/Member → 2× schneller). Bereits exakt geladene Schritte bleiben exakt.">
+                  <input type="checkbox" id="psaRucGustFast" /> 6h-Böen-EPS im 2h-Schnellmodus (3 statt 6 Std. → 2× schneller)
+                </label>
+                <div id="psaRucCustomBox" class="psa-custom-box">
+                  <div class="psa-custom-tools">
+                    <strong>ICON-D2-RUC Einzelauswahl:</strong>
+                    <span style="display:flex;gap:6px;">
+                      <button type="button" class="psa-chip" data-sel="ruc-all-det">Alle Det</button>
+                      <button type="button" class="psa-chip" data-sel="ruc-all-eps">Alle EPS</button>
+                      <button type="button" class="psa-chip" data-sel="ruc-none">Keine</button>
+                    </span>
+                  </div>
+                  <div class="psa-param-grid">${buildParamGrid("ruc", info.icon_ruc?.params)}</div>
                 </div>
               </div>
 
@@ -1303,6 +1394,64 @@
 
               <div class="psa-model-card">
                 <div class="psa-model-head">
+                  <span>ECMWF IFS Europa (00Z/12Z: 0–240h · 06Z/18Z: 0–144h)</span>
+                  <small style="font-weight:400;color:#64748b;">Hybrid: Det 0,1° &amp; 50 EPS-Member 0,25° (Böen ≤180h)</small>
+                </div>
+                <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 10px;padding:4px 0;">
+                  <div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;">
+                    <span style="font-size:0.74rem;font-weight:600;color:#475569;">Läufe:</span>
+                    <span id="psaIfsAvailRuns" style="display:inline-flex;flex-wrap:wrap;align-items:center;gap:6px 12px;">${buildAvailableRunChecks("ifs", info.ifs?.available_runs)}</span>
+                  </div>
+                  <span style="display:inline-flex;gap:5px;">
+                    <button type="button" class="psa-chip" data-run-sel="ifs-latest">Nur aktuell</button>
+                    <button type="button" class="psa-chip" data-run-sel="ifs-all">Alle</button>
+                  </span>
+                </div>
+                <div class="psa-res-grid">
+                  <label class="psa-ctrl-field">Hauptlauf (Det 0,1°)
+                    <select id="psaIfsDetStep" class="psa-select">
+                      <option value="0">Aus</option>
+                      <option value="3">3h/6h (Standard)</option>
+                      <option value="6">6h</option>
+                      <option value="12">12h</option>
+                    </select>
+                  </label>
+                  <label class="psa-ctrl-field">Ensemble (EPS 50, 0,25°)
+                    <select id="psaIfsEpsStep" class="psa-select">
+                      <option value="0">Aus</option>
+                      <option value="12">12h</option>
+                      <option value="6">6h</option>
+                    </select>
+                  </label>
+                  <label class="psa-ctrl-field">EPS-Horizont
+                    <select id="psaIfsHorizon" class="psa-select">
+                      <option value="240h" selected>0–240h (komplett)</option>
+                      <option value="180h">0–180h</option>
+                      <option value="120h">0–120h (5 Tage)</option>
+                    </select>
+                  </label>
+                  <label class="psa-ctrl-field">Parameter
+                    <select id="psaIfsParamMode" class="psa-select">
+                      <option value="all">Alle Parameter</option>
+                      <option value="custom">Einzelne auswählen…</option>
+                    </select>
+                  </label>
+                </div>
+                <div id="psaIfsCustomBox" class="psa-custom-box">
+                  <div class="psa-custom-tools">
+                    <strong>ECMWF IFS Einzelauswahl:</strong>
+                    <span style="display:flex;flex-wrap:wrap;align-items:center;gap:6px;">
+                      <button type="button" class="psa-chip" data-sel="ifs-all-det">Alle Det</button>
+                      <button type="button" class="psa-chip" data-sel="ifs-all-eps">Alle EPS</button>
+                      <button type="button" class="psa-chip" data-sel="ifs-none">Keine</button>
+                    </span>
+                  </div>
+                  <div class="psa-param-grid">${buildParamGrid("ifs", info.ifs?.params)}</div>
+                </div>
+              </div>
+
+              <div class="psa-model-card">
+                <div class="psa-model-head">
                   <span>DWD AICON Europa (00Z/12Z: 0–180h · 06Z/18Z: 0–120h)</span>
                   <small style="font-weight:400;color:#64748b;">Deterministischer KI-Hauptlauf (3h, kein EPS)</small>
                 </div>
@@ -1381,33 +1530,45 @@
   function setDeletePreset(mode) {
     const d2Old = modalEl.querySelector("#psaD2Old");
     const d2All = modalEl.querySelector("#psaD2All");
+    const rucOld = modalEl.querySelector("#psaRucOld");
+    const rucAll = modalEl.querySelector("#psaRucAll");
     const euOld = modalEl.querySelector("#psaEuOld");
     const euAll = modalEl.querySelector("#psaEuAll");
     const aifsOld = modalEl.querySelector("#psaAifsOld");
     const aifsAll = modalEl.querySelector("#psaAifsAll");
+    const ifsOld = modalEl.querySelector("#psaIfsOld");
+    const ifsAll = modalEl.querySelector("#psaIfsAll");
     const aiconOld = modalEl.querySelector("#psaAiconOld");
     const aiconAll = modalEl.querySelector("#psaAiconAll");
     const rad = modalEl.querySelector("#psaD2Radar");
     modalEl.querySelectorAll("input[data-run-model]").forEach((cb) => { cb.checked = false; });
     if (mode === "none") {
-      [d2Old, d2All, euOld, euAll, aifsOld, aifsAll, aiconOld, aiconAll, rad].forEach((c) => { if (c) c.checked = false; });
+      [d2Old, d2All, rucOld, rucAll, euOld, euAll, aifsOld, aifsAll, ifsOld, ifsAll, aiconOld, aiconAll, rad].forEach((c) => { if (c) c.checked = false; });
     } else if (mode === "old") {
       if (d2Old && !d2Old.disabled) d2Old.checked = true;
+      if (rucOld && !rucOld.disabled) rucOld.checked = true;
       if (euOld && !euOld.disabled) euOld.checked = true;
       if (aifsOld && !aifsOld.disabled) aifsOld.checked = true;
+      if (ifsOld && !ifsOld.disabled) ifsOld.checked = true;
       if (aiconOld && !aiconOld.disabled) aiconOld.checked = true;
       if (d2All) d2All.checked = false;
+      if (rucAll) rucAll.checked = false;
       if (euAll) euAll.checked = false;
       if (aifsAll) aifsAll.checked = false;
+      if (ifsAll) ifsAll.checked = false;
       if (aiconAll) aiconAll.checked = false;
       if (rad) rad.checked = false;
     } else if (mode === "all") {
       if (d2Old && !d2Old.disabled) d2Old.checked = true;
       if (d2All && !d2All.disabled) d2All.checked = true;
+      if (rucOld && !rucOld.disabled) rucOld.checked = true;
+      if (rucAll && !rucAll.disabled) rucAll.checked = true;
       if (euOld && !euOld.disabled) euOld.checked = true;
       if (euAll && !euAll.disabled) euAll.checked = true;
       if (aifsOld && !aifsOld.disabled) aifsOld.checked = true;
       if (aifsAll && !aifsAll.disabled) aifsAll.checked = true;
+      if (ifsOld && !ifsOld.disabled) ifsOld.checked = true;
+      if (ifsAll && !ifsAll.disabled) ifsAll.checked = true;
       if (aiconOld && !aiconOld.disabled) aiconOld.checked = true;
       if (aiconAll && !aiconAll.disabled) aiconAll.checked = true;
       if (rad && !rad.disabled) rad.checked = true;
@@ -1421,6 +1582,10 @@
     const d2Eps = modalEl.querySelector("#psaD2EpsStep");
     const d2Mode = modalEl.querySelector("#psaD2ParamMode");
     const d2Heavy = modalEl.querySelector("#psaD2IncludeHeavy");
+    const rucDet = modalEl.querySelector("#psaRucDetStep");
+    const rucEps = modalEl.querySelector("#psaRucEpsStep");
+    const rucMode = modalEl.querySelector("#psaRucParamMode");
+    const rucHeavy = modalEl.querySelector("#psaRucIncludeHeavy");
     const euDet = modalEl.querySelector("#psaEuDetStep");
     const euEps = modalEl.querySelector("#psaEuEpsStep");
     const euHor = modalEl.querySelector("#psaEuHorizon");
@@ -1431,25 +1596,35 @@
     const aifsHor = modalEl.querySelector("#psaAifsHorizon");
     const aifsMode = modalEl.querySelector("#psaAifsParamMode");
     const aifsHeavy = modalEl.querySelector("#psaAifsIncludeHeavy");
+    const ifsDet = modalEl.querySelector("#psaIfsDetStep");
+    const ifsEps = modalEl.querySelector("#psaIfsEpsStep");
+    const ifsHor = modalEl.querySelector("#psaIfsHorizon");
+    const ifsMode = modalEl.querySelector("#psaIfsParamMode");
     const aiconDet = modalEl.querySelector("#psaAiconDetStep");
     const aiconMode = modalEl.querySelector("#psaAiconParamMode");
     if (mode === "none") {
       mos.checked = false; rad.checked = false;
       d2Det.value = "0"; d2Eps.value = "0"; d2Mode.value = "all"; d2Heavy.checked = false;
+      if (rucDet) { rucDet.value = "0"; rucEps.value = "0"; rucMode.value = "all"; rucHeavy.checked = false; }
       euDet.value = "0"; euEps.value = "0"; euMode.value = "all"; euHeavy.checked = false;
       if (aifsDet) { aifsDet.value = "0"; aifsEps.value = "0"; aifsMode.value = "all"; aifsHeavy.checked = false; }
+      if (ifsDet) { ifsDet.value = "0"; ifsEps.value = "0"; ifsMode.value = "all"; }
       if (aiconDet) { aiconDet.value = "0"; aiconMode.value = "surface"; }
     } else if (mode === "quick") {
       mos.checked = true; rad.checked = true;
       d2Det.value = "3"; d2Eps.value = "0"; d2Mode.value = "all"; d2Heavy.checked = false;
+      if (rucDet) { rucDet.value = "1"; rucEps.value = "0"; rucMode.value = "all"; rucHeavy.checked = false; }
       euDet.value = "3"; euEps.value = "0"; euMode.value = "all"; euHeavy.checked = false;
       if (aifsDet) { aifsDet.value = "6"; aifsEps.value = "0"; aifsMode.value = "all"; aifsHeavy.checked = false; }
+      if (ifsDet) { ifsDet.value = "6"; ifsEps.value = "0"; ifsMode.value = "all"; }
       if (aiconDet) { aiconDet.value = "3"; aiconMode.value = "surface"; }
     } else if (mode === "all") {
       mos.checked = true; rad.checked = true;
       d2Det.value = "1"; d2Eps.value = "3"; d2Mode.value = "all"; d2Heavy.checked = true;
+      if (rucDet) { rucDet.value = "1"; rucEps.value = "3"; rucMode.value = "all"; rucHeavy.checked = true; }
       euDet.value = "3"; euEps.value = "6"; euHor.value = "120h"; euMode.value = "all"; euHeavy.checked = true;
       if (aifsDet) { aifsDet.value = "6"; aifsEps.value = "6"; aifsHor.value = "180h"; aifsMode.value = "all"; aifsHeavy.checked = true; }
+      if (ifsDet) { ifsDet.value = "3"; ifsEps.value = "6"; if (ifsHor) ifsHor.value = "240h"; ifsMode.value = "all"; }
       if (aiconDet) { aiconDet.value = "6"; aiconMode.value = "all"; }
     }
     syncCustomBoxes();
@@ -1458,24 +1633,35 @@
   function syncCustomBoxes() {
     const d2Mode = modalEl.querySelector("#psaD2ParamMode").value;
     const d2Eps = Number(modalEl.querySelector("#psaD2EpsStep").value || 0);
+    const rucMode = modalEl.querySelector("#psaRucParamMode")?.value || "all";
+    const rucEps = Number(modalEl.querySelector("#psaRucEpsStep")?.value || 0);
     const euMode = modalEl.querySelector("#psaEuParamMode").value;
     const euEps = Number(modalEl.querySelector("#psaEuEpsStep").value || 0);
     const aifsMode = modalEl.querySelector("#psaAifsParamMode")?.value || "all";
     const aifsEps = Number(modalEl.querySelector("#psaAifsEpsStep")?.value || 0);
     const aiconMode = modalEl.querySelector("#psaAiconParamMode")?.value || "surface";
     modalEl.querySelector("#psaD2CustomBox").classList.toggle("show", d2Mode === "custom");
+    const rucCustom = modalEl.querySelector("#psaRucCustomBox");
+    if (rucCustom) rucCustom.classList.toggle("show", rucMode === "custom");
     modalEl.querySelector("#psaEuCustomBox").classList.toggle("show", euMode === "custom");
     const aifsCustom = modalEl.querySelector("#psaAifsCustomBox");
     if (aifsCustom) aifsCustom.classList.toggle("show", aifsMode === "custom");
+    const ifsMode = modalEl.querySelector("#psaIfsParamMode")?.value || "all";
+    const ifsCustom = modalEl.querySelector("#psaIfsCustomBox");
+    if (ifsCustom) ifsCustom.classList.toggle("show", ifsMode === "custom");
     const aiconCustom = modalEl.querySelector("#psaAiconCustomBox");
     if (aiconCustom) aiconCustom.classList.toggle("show", aiconMode === "custom");
     modalEl.querySelector("#psaD2HeavyWrap").style.display = (d2Mode === "all" && d2Eps > 0) ? "inline-flex" : "none";
+    const rucHeavyWrap = modalEl.querySelector("#psaRucHeavyWrap");
+    if (rucHeavyWrap) rucHeavyWrap.style.display = (rucMode === "all" && rucEps > 0) ? "inline-flex" : "none";
     modalEl.querySelector("#psaEuHeavyWrap").style.display = (euMode === "all" && euEps > 0) ? "inline-flex" : "none";
     const aifsHeavyWrap = modalEl.querySelector("#psaAifsHeavyWrap");
     if (aifsHeavyWrap) aifsHeavyWrap.style.display = (aifsMode === "all" && aifsEps > 0) ? "inline-flex" : "none";
     const d2GustFastWrap = modalEl.querySelector("#psaD2GustFastWrap");
+    const rucGustFastWrap = modalEl.querySelector("#psaRucGustFastWrap");
     const euGustFastWrap = modalEl.querySelector("#psaEuGustFastWrap");
     if (d2GustFastWrap) d2GustFastWrap.style.display = d2Eps > 0 ? "inline-flex" : "none";
+    if (rucGustFastWrap) rucGustFastWrap.style.display = rucEps > 0 ? "inline-flex" : "none";
     if (euGustFastWrap) euGustFastWrap.style.display = euEps > 0 ? "inline-flex" : "none";
   }
 
@@ -1612,15 +1798,21 @@
     const aifsAll = modalEl?.querySelector("#psaAifsAll");
     const aifsOld = modalEl?.querySelector("#psaAifsOld");
     if (aifsAll) aifsAll.addEventListener("change", () => { if (aifsAll.checked && aifsOld && !aifsOld.disabled) aifsOld.checked = true; });
+    const ifsOld = modalEl.querySelector("#psaIfsOld");
+    const ifsAll = modalEl.querySelector("#psaIfsAll");
+    if (ifsAll) ifsAll.addEventListener("change", () => { if (ifsAll.checked && ifsOld && !ifsOld.disabled) ifsOld.checked = true; });
     const aiconAll = modalEl?.querySelector("#psaAiconAll");
     const aiconOld = modalEl?.querySelector("#psaAiconOld");
     if (aiconAll) aiconAll.addEventListener("change", () => { if (aiconAll.checked && aiconOld && !aiconOld.disabled) aiconOld.checked = true; });
+    const rucAll = modalEl?.querySelector("#psaRucAll");
+    const rucOld = modalEl?.querySelector("#psaRucOld");
+    if (rucAll) rucAll.addEventListener("change", () => { if (rucAll.checked && rucOld && !rucOld.disabled) rucOld.checked = true; });
   }
 
   async function saveCacheAutoPruneConfig() {
     if (!modalEl) return;
     const autoEnabled = Boolean(modalEl.querySelector("#psaAutoPruneEnabled")?.checked);
-    const autoMaxRuns = Number(modalEl.querySelector("#psaAutoPruneMaxRuns")?.value || 5);
+    const autoMaxRuns = Number(modalEl.querySelector("#psaAutoPruneMaxRuns")?.value || 6);
     try {
       const resp = await fetch("/api/portal/cache/config", {
         method: "POST",
@@ -1640,7 +1832,9 @@
           info.icon_eu?.inventory || {},
           info.aifs?.inventory || {},
           info.aicon?.inventory || {},
-          res.cache_config || info.cache_config
+          res.cache_config || info.cache_config,
+          info.icon_ruc?.inventory || {},
+          info.ifs?.inventory || {}
         );
         bindDeleteListEvents();
       }
@@ -1671,16 +1865,20 @@
   function bindModalEvents() {
     const savedGustFast = localStorage.getItem("icon_gust_fast_mode") === "1";
     const d2Gf = modalEl.querySelector("#psaD2GustFast");
+    const rucGf = modalEl.querySelector("#psaRucGustFast");
     const euGf = modalEl.querySelector("#psaEuGustFast");
     if (d2Gf) d2Gf.checked = savedGustFast;
+    if (rucGf) rucGf.checked = savedGustFast;
     if (euGf) euGf.checked = savedGustFast;
     const syncGustFastPref = (val) => {
       if (d2Gf) d2Gf.checked = val;
+      if (rucGf) rucGf.checked = val;
       if (euGf) euGf.checked = val;
       try { localStorage.setItem("icon_gust_fast_mode", val ? "1" : "0"); } catch (_e) {}
       window.dispatchEvent(new CustomEvent("portal-gust-fast-changed", { detail: { gustFast: Boolean(val) } }));
     };
     if (d2Gf) d2Gf.addEventListener("change", () => syncGustFastPref(d2Gf.checked));
+    if (rucGf) rucGf.addEventListener("change", () => syncGustFastPref(rucGf.checked));
     if (euGf) euGf.addEventListener("change", () => syncGustFastPref(euGf.checked));
     modalEl.querySelector("#psaCloseTop").addEventListener("click", closeModal);
     modalEl.querySelector("#psaSkipBtn").addEventListener("click", closeModal);
@@ -1692,10 +1890,14 @@
     modalEl.querySelector("#psaPreAll").addEventListener("click", () => setPreloadPreset("all"));
     modalEl.querySelector("#psaD2ParamMode").addEventListener("change", syncCustomBoxes);
     modalEl.querySelector("#psaD2EpsStep").addEventListener("change", syncCustomBoxes);
+    modalEl.querySelector("#psaRucParamMode")?.addEventListener("change", syncCustomBoxes);
+    modalEl.querySelector("#psaRucEpsStep")?.addEventListener("change", syncCustomBoxes);
     modalEl.querySelector("#psaEuParamMode").addEventListener("change", syncCustomBoxes);
     modalEl.querySelector("#psaEuEpsStep").addEventListener("change", syncCustomBoxes);
     modalEl.querySelector("#psaAifsParamMode")?.addEventListener("change", syncCustomBoxes);
     modalEl.querySelector("#psaAifsEpsStep")?.addEventListener("change", syncCustomBoxes);
+    modalEl.querySelector("#psaIfsParamMode")?.addEventListener("change", syncCustomBoxes);
+    modalEl.querySelector("#psaIfsEpsStep")?.addEventListener("change", syncCustomBoxes);
     modalEl.querySelector("#psaAiconParamMode")?.addEventListener("change", syncCustomBoxes);
     modalEl.querySelector("#psaReloadPage").addEventListener("click", () => window.location.reload());
     modalEl.querySelector("#psaRunBtn").addEventListener("click", executeSelection);
@@ -1703,6 +1905,7 @@
 
     const cloudSyncBtn = modalEl.querySelector("#psaCloudSyncBtn");
     const cloudCancelBtn = modalEl.querySelector("#psaCloudCancelBtn");
+    const githubTriggerBtn = modalEl.querySelector("#psaGithubTriggerBtn");
     const cloudRefreshBtn = modalEl.querySelector("#psaCloudRefreshBtn");
     const cloudSaveCfgBtn = modalEl.querySelector("#psaCloudSaveCfg");
     const cloudAutoStart = modalEl.querySelector("#psaCloudAutoStart");
@@ -1710,6 +1913,7 @@
     const cloudOrderReset = modalEl.querySelector("#psaCloudOrderReset");
     if (cloudSyncBtn) cloudSyncBtn.addEventListener("click", startCloudSync);
     if (cloudCancelBtn) cloudCancelBtn.addEventListener("click", cancelCloudSync);
+    if (githubTriggerBtn) githubTriggerBtn.addEventListener("click", triggerGithubWorkflow);
     if (cloudRefreshBtn) cloudRefreshBtn.addEventListener("click", () => refreshCloudManifest(true));
     if (cloudSaveCfgBtn) cloudSaveCfgBtn.addEventListener("click", () => saveCloudConfig(true));
     if (cloudAutoStart) cloudAutoStart.addEventListener("change", () => saveCloudConfig(false));
@@ -1737,7 +1941,7 @@
     modalEl.querySelectorAll("button[data-run-sel]").forEach((btn) => {
       btn.addEventListener("click", () => {
         const s = btn.dataset.runSel;
-        const prefix = s.startsWith("d2-") ? "d2" : (s.startsWith("aifs-") ? "aifs" : (s.startsWith("aicon-") ? "aicon" : "eu"));
+        const prefix = s.startsWith("d2-") ? "d2" : (s.startsWith("ruc-") ? "ruc" : (s.startsWith("aifs-") ? "aifs" : (s.startsWith("ifs-") ? "ifs" : (s.startsWith("aicon-") ? "aicon" : "eu"))));
         userEditedRuns.add(prefix);
         const all = s.endsWith("-all");
         modalEl.querySelectorAll(`input[data-pre-run="${prefix}"]`).forEach((cb, i) => {
@@ -1752,12 +1956,18 @@
         if (s === "d2-all-det") setCustomChecks("d2", "det", true);
         else if (s === "d2-all-eps") setCustomChecks("d2", "eps", true);
         else if (s === "d2-none") { setCustomChecks("d2", "det", false); setCustomChecks("d2", "eps", false); }
+        else if (s === "ruc-all-det") setCustomChecks("ruc", "det", true);
+        else if (s === "ruc-all-eps") setCustomChecks("ruc", "eps", true);
+        else if (s === "ruc-none") { setCustomChecks("ruc", "det", false); setCustomChecks("ruc", "eps", false); }
         else if (s === "eu-all-det") setCustomChecks("eu", "det", true);
         else if (s === "eu-all-eps") setCustomChecks("eu", "eps", true);
         else if (s === "eu-none") { setCustomChecks("eu", "det", false); setCustomChecks("eu", "eps", false); }
         else if (s === "aifs-all-det") setCustomChecks("aifs", "det", true);
         else if (s === "aifs-all-eps") setCustomChecks("aifs", "eps", true);
         else if (s === "aifs-none") { setCustomChecks("aifs", "det", false); setCustomChecks("aifs", "eps", false); }
+        else if (s === "ifs-all-det") setCustomChecks("ifs", "det", true);
+        else if (s === "ifs-all-eps") setCustomChecks("ifs", "eps", true);
+        else if (s === "ifs-none") { setCustomChecks("ifs", "det", false); setCustomChecks("ifs", "eps", false); }
         else if (s === "aicon-all-det") setCustomChecks("aicon", "det", true);
         else if (s === "aicon-none") { setCustomChecks("aicon", "det", false); }
       });
@@ -1778,6 +1988,161 @@
     if (!el) return;
     el.className = `psa-status show ${cls}`.trim();
     el.innerHTML = html;
+  }
+
+  function showGithubStatusMessage(html, cls = "") {
+    const el = modalEl?.querySelector("#psaGithubStatus");
+    if (!el) return;
+    el.className = `psa-status show ${cls}`.trim();
+    el.innerHTML = html;
+  }
+
+  function hideGithubStatusMessage() {
+    const el = modalEl?.querySelector("#psaGithubStatus");
+    if (!el) return;
+    el.className = "psa-status";
+    el.innerHTML = "";
+  }
+
+  function updateGithubStatusUI(gh, { fromTrigger = false } = {}) {
+    if (!modalEl || !gh) return;
+    const btn = modalEl.querySelector("#psaGithubTriggerBtn");
+    if (btn) {
+      btn.disabled = Boolean(gh.running) || (info?.cloud_sync?.gh_installed === false) || (gh.gh_installed === false);
+    }
+    const run = gh.latest_run || null;
+    const linkHtml = (run && run.url)
+      ? ` · <a href="${esc(run.url)}" target="_blank" rel="noopener">GitHub-Lauf öffnen</a>`
+      : "";
+    if (gh.running) {
+      const statusLabel = run?.status === "in_progress"
+        ? "lädt Daten nach Google Drive…"
+        : "in Warteschlange…";
+      showGithubStatusMessage(
+        `⏳ <strong>GitHub Actions:</strong> ${esc(statusLabel)} <small>(ca. 8–10 Min · Cloud-Übersicht aktualisiert sich automatisch)</small>${linkHtml}`,
+        ""
+      );
+      return;
+    }
+    if (gh.error) {
+      if (fromTrigger) {
+        showGithubStatusMessage(`❌ <strong>GitHub-Start fehlgeschlagen:</strong> ${esc(gh.error)}`, "err");
+      }
+      return;
+    }
+    if (run && (fromTrigger || (_ghTrackedRunId && run.id === _ghTrackedRunId))) {
+      if (run.conclusion === "success") {
+        showGithubStatusMessage(
+          `✅ <strong>GitHub-Lauf fertig</strong> — Cloud-Übersicht wird aktualisiert…${linkHtml}`,
+          "ok"
+        );
+        refreshCloudManifest(true);
+      } else {
+        showGithubStatusMessage(
+          `⚠️ <strong>GitHub-Lauf beendet</strong> (${esc(run.conclusion || run.status || "unbekannt")})${linkHtml}`,
+          "err"
+        );
+      }
+    }
+  }
+
+  function _runGithubPollTick() {
+    if (ghPollTimer || !_ghPollingWant || document.hidden) return;
+    ghPollTimer = setInterval(async () => {
+      if (document.hidden) {
+        clearInterval(ghPollTimer);
+        ghPollTimer = null;
+        return;
+      }
+      try {
+        const qs = _ghTrackedRunId
+          ? `?refresh=1&run_id=${encodeURIComponent(_ghTrackedRunId)}`
+          : "?refresh=1";
+        const resp = await fetch(`/api/portal/cloud-sync/github-status${qs}`, { cache: "no-store" });
+        if (!resp.ok) return;
+        const res = await resp.json();
+        const isTrackedMatch = !_ghTrackedRunId || !res.latest_run || res.latest_run.id === _ghTrackedRunId || res.latest_run.status === "completed";
+        if (res.running) {
+          updateGithubStatusUI(res, { fromTrigger: true });
+        } else if (isTrackedMatch) {
+          _ghPollingWant = false;
+          clearInterval(ghPollTimer);
+          ghPollTimer = null;
+          updateGithubStatusUI(res, { fromTrigger: true });
+          _ghTrackedRunId = null;
+        }
+      } catch (_e) {}
+    }, 15000);
+  }
+
+  function startGithubPolling(runId = null) {
+    if (runId) _ghTrackedRunId = String(runId);
+    _ghPollingWant = true;
+    _runGithubPollTick();
+  }
+
+  async function checkGithubStatusInBackground(seq) {
+    if (!info || info.cloud_sync?.gh_installed === false) return;
+    try {
+      const resp = await fetch("/api/portal/cloud-sync/github-status", { cache: "no-store" });
+      if (!resp.ok) return;
+      const res = await resp.json();
+      if (!isOpen || seq !== modalOpenSeq) return;
+      if (res.running) {
+        updateGithubStatusUI(res, { fromTrigger: false });
+        startGithubPolling(res.latest_run?.id || null);
+      } else if (res.gh_installed === false) {
+        if (info.cloud_sync) info.cloud_sync.gh_installed = false;
+        const btn = modalEl?.querySelector("#psaGithubTriggerBtn");
+        if (btn) btn.disabled = true;
+      }
+    } catch (_e) {}
+  }
+
+  async function triggerGithubWorkflow() {
+    if (!modalEl) return;
+    const btn = modalEl.querySelector("#psaGithubTriggerBtn");
+    if (btn) btn.disabled = true;
+    showGithubStatusMessage("⏳ Starte Workflow auf GitHub Actions…", "");
+    try {
+      const resp = await fetch("/api/portal/cloud-sync/github-trigger", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      });
+      const res = await resp.json();
+      if (res.already_running) {
+        const run = res.gh_status?.latest_run || null;
+        const linkHtml = (run && run.url)
+          ? ` · <a href="${esc(run.url)}" target="_blank" rel="noopener">GitHub-Lauf öffnen</a>`
+          : "";
+        _ghTrackedRunId = run?.id || null;
+        if (res.gh_status) {
+          updateGithubStatusUI(res.gh_status, { fromTrigger: true });
+        }
+        showGithubStatusMessage(
+          `ℹ️ <strong>Auf GitHub läuft bereits ein Download-Lauf…</strong>${linkHtml}`,
+          ""
+        );
+        startGithubPolling(_ghTrackedRunId);
+        return;
+      }
+      if (!resp.ok || !res.ok) {
+        throw new Error(res.error || `HTTP ${resp.status}`);
+      }
+      const gh = res.gh_status || {
+        gh_installed: true,
+        available: true,
+        running: true,
+        latest_run: { id: res.triggered_run_id || "", status: "queued", conclusion: "", url: "" },
+      };
+      _ghTrackedRunId = res.triggered_run_id || gh.latest_run?.id || null;
+      updateGithubStatusUI({ ...gh, running: true }, { fromTrigger: true });
+      startGithubPolling(_ghTrackedRunId);
+    } catch (err) {
+      showGithubStatusMessage(`❌ <strong>GitHub-Start fehlgeschlagen:</strong> ${esc(err.message || String(err))}`, "err");
+      if (btn && info?.cloud_sync?.gh_installed !== false) btn.disabled = false;
+    }
   }
 
   function updateCloudStatusUI(st) {
@@ -1825,9 +2190,34 @@
     }
   }
 
-  function startCloudPolling() {
-    if (cloudPollTimer) return;
+  let _cloudPollingWant = false;
+  let _preloadPollingWant = false;
+  let _lastEmitKey = "";
+  let _lastEmitMs = 0;
+
+  function _emitCacheUpdatedThrottled(detail, progKey) {
+    const now = Date.now();
+    if (!detail.running) {
+      _lastEmitKey = "";
+      _lastEmitMs = now;
+      emitCacheUpdated(detail);
+      return;
+    }
+    if (progKey !== _lastEmitKey && (now - _lastEmitMs) >= 4000) {
+      _lastEmitKey = progKey;
+      _lastEmitMs = now;
+      emitCacheUpdated(detail);
+    }
+  }
+
+  function _runCloudPollTick() {
+    if (cloudPollTimer || !_cloudPollingWant || document.hidden) return;
     cloudPollTimer = setInterval(async () => {
+      if (document.hidden) {
+        clearInterval(cloudPollTimer);
+        cloudPollTimer = null;
+        return;
+      }
       try {
         const resp = await fetch("/api/portal/cloud-sync/status", { cache: "no-store" });
         if (!resp.ok) return;
@@ -1835,21 +2225,30 @@
         const st = data.status;
         if (info && info.cloud_sync) info.cloud_sync.status = st;
         updateCloudStatusUI(st);
-        emitCacheUpdated({ running: Boolean(st.running), finished: !st.running, cloudSync: true, status: st });
+        const pk = `${st.stage_idx || 0}|${st.files_done || 0}|${st.done || 0}|${st.cache_mb || 0}|${st.running ? 1 : 0}`;
+        _emitCacheUpdatedThrottled({ running: Boolean(st.running), finished: !st.running, cloudSync: true, status: st }, `c:${pk}`);
         if (!st.running) {
+          _cloudPollingWant = false;
           clearInterval(cloudPollTimer);
           cloudPollTimer = null;
         }
       } catch (_e) {}
-    }, 1000);
+    }, 2000);
+  }
+
+  function startCloudPolling() {
+    _cloudPollingWant = true;
+    _runCloudPollTick();
   }
 
   function updateAvailableRunsDOM(prefix, availRuns) {
     if (!modalEl) return;
     const idMap = {
       d2: "#psaD2AvailRuns",
+      ruc: "#psaRucAvailRuns",
       eu: "#psaEuAvailRuns",
       aifs: "#psaAifsAvailRuns",
+      ifs: "#psaIfsAvailRuns",
       aicon: "#psaAiconAvailRuns",
     };
     const sel = idMap[prefix];
@@ -1917,15 +2316,19 @@
       if (!res || !res.ok) return;
       if (info) {
         if (info.icon_d2 && Array.isArray(res.icon_d2)) info.icon_d2.available_runs = res.icon_d2;
+        if (info.icon_ruc && Array.isArray(res.icon_ruc)) info.icon_ruc.available_runs = res.icon_ruc;
         if (info.icon_eu && Array.isArray(res.icon_eu)) info.icon_eu.available_runs = res.icon_eu;
         if (info.aifs && Array.isArray(res.aifs)) info.aifs.available_runs = res.aifs;
+        if (info.ifs && Array.isArray(res.ifs)) info.ifs.available_runs = res.ifs;
         if (info.aicon && Array.isArray(res.aicon)) info.aicon.available_runs = res.aicon;
         info.runs_stale = false;
       }
       if (!isOpen || seq !== modalOpenSeq) return;
       updateAvailableRunsDOM("d2", res.icon_d2);
+      updateAvailableRunsDOM("ruc", res.icon_ruc);
       updateAvailableRunsDOM("eu", res.icon_eu);
       updateAvailableRunsDOM("aifs", res.aifs);
+      updateAvailableRunsDOM("ifs", res.ifs);
       updateAvailableRunsDOM("aicon", res.aicon);
     } catch (_e) {}
   }
@@ -2052,22 +2455,46 @@
     window.dispatchEvent(new CustomEvent("portal-cache-updated", { detail }));
   }
 
-  function startPolling() {
-    if (pollTimer) return;
+  function _runPreloadPollTick() {
+    if (pollTimer || !_preloadPollingWant || document.hidden) return;
     pollTimer = setInterval(async () => {
+      if (document.hidden) {
+        clearInterval(pollTimer);
+        pollTimer = null;
+        return;
+      }
       try {
         const resp = await fetch("/api/portal/preload-status", { cache: "no-store" });
         if (!resp.ok) return;
         const st = await resp.json();
         updateStatusUI(st);
-        emitCacheUpdated({ running: Boolean(st.running), finished: !st.running, status: st });
+        const pk = `${st.stage_idx || 0}|${st.sub_done || 0}|${st.cache_mb || 0}|${st.running ? 1 : 0}`;
+        _emitCacheUpdatedThrottled({ running: Boolean(st.running), finished: !st.running, status: st }, `p:${pk}`);
         if (!st.running) {
+          _preloadPollingWant = false;
           clearInterval(pollTimer);
           pollTimer = null;
         }
       } catch (_e) {}
-    }, 1000);
+    }, 2000);
   }
+
+  function startPolling() {
+    _preloadPollingWant = true;
+    _runPreloadPollTick();
+  }
+
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) {
+      if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+      if (cloudPollTimer) { clearInterval(cloudPollTimer); cloudPollTimer = null; }
+      if (ghPollTimer) { clearInterval(ghPollTimer); ghPollTimer = null; }
+    } else {
+      if (_preloadPollingWant && !pollTimer) _runPreloadPollTick();
+      if (_cloudPollingWant && !cloudPollTimer) _runCloudPollTick();
+      if (_ghPollingWant && !ghPollTimer) _runGithubPollTick();
+    }
+  });
 
   async function cancelPreload() {
     try {
@@ -2077,25 +2504,33 @@
 
   async function executeSelection() {
     const d2Runs = [...modalEl.querySelectorAll("input[data-run-model='d2']:checked")].map((c) => c.value);
+    const rucRuns = [...modalEl.querySelectorAll("input[data-run-model='ruc']:checked")].map((c) => c.value);
     const euRuns = [...modalEl.querySelectorAll("input[data-run-model='eu']:checked")].map((c) => c.value);
     const aifsRuns = [...modalEl.querySelectorAll("input[data-run-model='aifs']:checked")].map((c) => c.value);
+    const ifsRuns = [...modalEl.querySelectorAll("input[data-run-model='ifs']:checked")].map((c) => c.value);
     const aiconRuns = [...modalEl.querySelectorAll("input[data-run-model='aicon']:checked")].map((c) => c.value);
     const clearPayload = {
       d2_old: Boolean(modalEl.querySelector("#psaD2Old")?.checked),
       d2_all: Boolean(modalEl.querySelector("#psaD2All")?.checked),
       d2_runs: d2Runs,
       d2_radar: Boolean(modalEl.querySelector("#psaD2Radar")?.checked),
+      ruc_old: Boolean(modalEl.querySelector("#psaRucOld")?.checked),
+      ruc_all: Boolean(modalEl.querySelector("#psaRucAll")?.checked),
+      ruc_runs: rucRuns,
       eu_old: Boolean(modalEl.querySelector("#psaEuOld")?.checked),
       eu_all: Boolean(modalEl.querySelector("#psaEuAll")?.checked),
       eu_runs: euRuns,
       aifs_old: Boolean(modalEl.querySelector("#psaAifsOld")?.checked),
       aifs_all: Boolean(modalEl.querySelector("#psaAifsAll")?.checked),
       aifs_runs: aifsRuns,
+      ifs_old: Boolean(modalEl.querySelector("#psaIfsOld")?.checked),
+      ifs_all: Boolean(modalEl.querySelector("#psaIfsAll")?.checked),
+      ifs_runs: ifsRuns,
       aicon_old: Boolean(modalEl.querySelector("#psaAiconOld")?.checked),
       aicon_all: Boolean(modalEl.querySelector("#psaAiconAll")?.checked),
       aicon_runs: aiconRuns,
     };
-    const wantsClear = clearPayload.d2_old || clearPayload.d2_all || clearPayload.d2_runs.length > 0 || clearPayload.d2_radar || clearPayload.eu_old || clearPayload.eu_all || clearPayload.eu_runs.length > 0 || clearPayload.aifs_old || clearPayload.aifs_all || clearPayload.aifs_runs.length > 0 || clearPayload.aicon_old || clearPayload.aicon_all || clearPayload.aicon_runs.length > 0;
+    const wantsClear = clearPayload.d2_old || clearPayload.d2_all || clearPayload.d2_runs.length > 0 || clearPayload.d2_radar || clearPayload.ruc_old || clearPayload.ruc_all || clearPayload.ruc_runs.length > 0 || clearPayload.eu_old || clearPayload.eu_all || clearPayload.eu_runs.length > 0 || clearPayload.aifs_old || clearPayload.aifs_all || clearPayload.aifs_runs.length > 0 || clearPayload.aicon_old || clearPayload.aicon_all || clearPayload.aicon_runs.length > 0 || clearPayload.ifs_old || clearPayload.ifs_all || clearPayload.ifs_runs.length > 0;
 
     const d2DetStep = Number(modalEl.querySelector("#psaD2DetStep").value || 0);
     const d2EpsStep = Number(modalEl.querySelector("#psaD2EpsStep").value || 0);
@@ -2112,6 +2547,23 @@
       ? (d2ParamMode === "all"
           ? d2AllParams.filter((p) => p.eps_supported && (d2IncludeHeavy || !d2HeavyIds.has(p.id))).map((p) => p.id)
           : [...modalEl.querySelectorAll("input[data-p-model='d2'][data-p-kind='eps']:checked")].map((c) => c.value))
+      : [];
+
+    const rucDetStep = Number(modalEl.querySelector("#psaRucDetStep")?.value || 0);
+    const rucEpsStep = Number(modalEl.querySelector("#psaRucEpsStep")?.value || 0);
+    const rucParamMode = modalEl.querySelector("#psaRucParamMode")?.value || "all";
+    const rucIncludeHeavy = Boolean(modalEl.querySelector("#psaRucIncludeHeavy")?.checked);
+    const rucAllParams = info.icon_ruc?.params || [];
+    const rucHeavyIds = new Set(["gust6h", "sun1h", "sun6h", "sun12h"]);
+    const rucDetList = rucDetStep > 0
+      ? (rucParamMode === "all"
+          ? rucAllParams.map((p) => p.id)
+          : [...modalEl.querySelectorAll("input[data-p-model='ruc'][data-p-kind='det']:checked")].map((c) => c.value))
+      : [];
+    const rucEpsList = rucEpsStep > 0
+      ? (rucParamMode === "all"
+          ? rucAllParams.filter((p) => p.eps_supported && (rucIncludeHeavy || !rucHeavyIds.has(p.id))).map((p) => p.id)
+          : [...modalEl.querySelectorAll("input[data-p-model='ruc'][data-p-kind='eps']:checked")].map((c) => c.value))
       : [];
 
     const euDetStep = Number(modalEl.querySelector("#psaEuDetStep").value || 0);
@@ -2138,7 +2590,7 @@
     const aifsParamMode = modalEl.querySelector("#psaAifsParamMode")?.value || "all";
     const aifsIncludeHeavy = Boolean(modalEl.querySelector("#psaAifsIncludeHeavy")?.checked);
     const aifsAllParams = info.aifs?.params || [];
-    const aifsHeavyIds = new Set(["gust", "wind10m", "sun24h"]);
+    const aifsHeavyIds = new Set(["wind10m", "sun24h"]);
     const aifsDetList = aifsDetStep > 0
       ? (aifsParamMode === "all"
           ? aifsAllParams.map((p) => p.id)
@@ -2163,15 +2615,35 @@
       : [];
 
     const d2Wants = d2DetStep > 0 || d2EpsStep > 0;
+    const rucWants = rucDetStep > 0 || rucEpsStep > 0;
     const euWants = euDetStep > 0 || euEpsStep > 0;
+    const ifsDetStep = Number(modalEl.querySelector("#psaIfsDetStep")?.value || 0);
+    const ifsEpsStep = Number(modalEl.querySelector("#psaIfsEpsStep")?.value || 0);
+    const ifsHorizon = modalEl.querySelector("#psaIfsHorizon")?.value || "240h";
+    const ifsParamMode = modalEl.querySelector("#psaIfsParamMode")?.value || "all";
+    const ifsAllParams = info.ifs?.params || [];
+    const ifsDetList = ifsDetStep > 0
+      ? (ifsParamMode === "all"
+          ? ifsAllParams.map((p) => p.id)
+          : [...modalEl.querySelectorAll("input[data-p-model='ifs'][data-p-kind='det']:checked")].map((c) => c.value))
+      : [];
+    const ifsEpsList = ifsEpsStep > 0
+      ? (ifsParamMode === "all"
+          ? ifsAllParams.filter((p) => p.eps_supported).map((p) => p.id)
+          : [...modalEl.querySelectorAll("input[data-p-model='ifs'][data-p-kind='eps']:checked")].map((c) => c.value))
+      : [];
     const aifsWants = aifsDetStep > 0 || aifsEpsStep > 0;
+    const ifsWants = ifsDetStep > 0 || ifsEpsStep > 0;
     const aiconWants = aiconDetStep > 0;
     const d2RunIds = [...modalEl.querySelectorAll("input[data-pre-run='d2']:checked")].map((c) => c.value);
+    const rucRunIds = [...modalEl.querySelectorAll("input[data-pre-run='ruc']:checked")].map((c) => c.value);
     const euRunIds = [...modalEl.querySelectorAll("input[data-pre-run='eu']:checked")].map((c) => c.value);
     const aifsRunIds = [...modalEl.querySelectorAll("input[data-pre-run='aifs']:checked")].map((c) => c.value);
+    const ifsRunIds = [...modalEl.querySelectorAll("input[data-pre-run='ifs']:checked")].map((c) => c.value);
     const aiconRunIds = [...modalEl.querySelectorAll("input[data-pre-run='aicon']:checked")].map((c) => c.value);
 
     const d2GustFast = Boolean(modalEl.querySelector("#psaD2GustFast")?.checked);
+    const rucGustFast = Boolean(modalEl.querySelector("#psaRucGustFast")?.checked);
     const euGustFast = Boolean(modalEl.querySelector("#psaEuGustFast")?.checked);
 
     const preloadPayload = {
@@ -2186,6 +2658,16 @@
         gust_fast: d2GustFast,
         custom_det: d2DetList,
         custom_eps: d2EpsList,
+      } : { enabled: false },
+      icon_ruc: (rucWants && (rucDetList.length > 0 || rucEpsList.length > 0)) ? {
+        enabled: true,
+        scope: "custom",
+        run_ids: rucRunIds,
+        det_step_h: rucDetStep || 1,
+        eps_step_h: rucEpsStep || 3,
+        gust_fast: rucGustFast,
+        custom_det: rucDetList,
+        custom_eps: rucEpsList,
       } : { enabled: false },
       icon_eu: (euWants && (euDetList.length > 0 || euEpsList.length > 0)) ? {
         enabled: true,
@@ -2208,6 +2690,18 @@
         custom_det: aifsDetList,
         custom_eps: aifsEpsList,
       } : { enabled: false },
+      ifs: (ifsWants && (ifsDetList.length > 0 || ifsEpsList.length > 0)) ? {
+        enabled: true,
+        scope: "custom",
+        run_ids: ifsRunIds,
+        det_step_h: ifsDetStep || 3,
+        eps_step_h: ifsEpsStep || 6,
+        eps_horizon: ifsHorizon,
+        gust_horizon: "180h",
+        gust_fast: true,
+        custom_det: ifsDetList,
+        custom_eps: ifsEpsList,
+      } : { enabled: false },
       aicon: (aiconWants && aiconDetList.length > 0) ? {
         enabled: true,
         scope: "custom",
@@ -2216,14 +2710,22 @@
         custom_det: aiconDetList,
       } : { enabled: false },
     };
-    const wantsPreload = preloadPayload.mosmix || preloadPayload.radar || preloadPayload.icon_d2.enabled || preloadPayload.icon_eu.enabled || preloadPayload.aifs.enabled || preloadPayload.aicon.enabled;
+    const wantsPreload = preloadPayload.mosmix || preloadPayload.radar || preloadPayload.icon_d2.enabled || preloadPayload.icon_ruc.enabled || preloadPayload.icon_eu.enabled || preloadPayload.aifs.enabled || preloadPayload.ifs.enabled || preloadPayload.aicon.enabled;
 
     if (d2Wants && !d2RunIds.length) {
       showStatusMessage("⚠️ Bitte mindestens einen ICON-D2-Modelllauf auswählen.", "err");
       return;
     }
+    if (rucWants && !rucRunIds.length) {
+      showStatusMessage("⚠️ Bitte mindestens einen ICON-D2-RUC-Modelllauf auswählen.", "err");
+      return;
+    }
     if (euWants && !euRunIds.length) {
       showStatusMessage("⚠️ Bitte mindestens einen ICON-EU-Modelllauf auswählen.", "err");
+      return;
+    }
+    if (ifsWants && !ifsRunIds.length) {
+      showStatusMessage("⚠️ Bitte mindestens einen ECMWF-IFS-Modelllauf auswählen.", "err");
       return;
     }
     if (aifsWants && !aifsRunIds.length) {
@@ -2238,8 +2740,16 @@
       showStatusMessage("⚠️ Bitte mindestens einen ICON-D2-Parameter auswählen.", "err");
       return;
     }
+    if (rucWants && rucParamMode === "custom" && !rucDetList.length && !rucEpsList.length) {
+      showStatusMessage("⚠️ Bitte mindestens einen ICON-D2-RUC-Parameter auswählen.", "err");
+      return;
+    }
     if (euWants && euParamMode === "custom" && !euDetList.length && !euEpsList.length) {
       showStatusMessage("⚠️ Bitte mindestens einen ICON-EU-Parameter auswählen.", "err");
+      return;
+    }
+    if (ifsWants && ifsParamMode === "custom" && !ifsDetList.length && !ifsEpsList.length) {
+      showStatusMessage("⚠️ Bitte mindestens einen ECMWF-IFS-Parameter auswählen.", "err");
       return;
     }
     if (aifsWants && aifsParamMode === "custom" && !aifsDetList.length && !aifsEpsList.length) {
@@ -2327,6 +2837,9 @@
     isOpen = true;
     if (info.cloud_sync?.configured && info.cloud_sync?.manifest_stale) {
       refreshCloudManifest(false, seq);
+    }
+    if (info.cloud_sync?.gh_installed !== false) {
+      checkGithubStatusInBackground(seq);
     }
     if (info.runs_stale) {
       refreshOnlineRunsInBackground(seq);

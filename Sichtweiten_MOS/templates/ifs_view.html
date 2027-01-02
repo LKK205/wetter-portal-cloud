@@ -1,0 +1,3352 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>ECMWF IFS Europa – Wetter-Prognose (240h, Hauptlauf 0,1° &amp; 50 Member)</title>
+<style>
+  :root {
+    --bg: #f4f6f9;
+    --panel: #ffffff;
+    --border: #d9e0e8;
+    --text: #1c2733;
+    --muted: #5c6b7a;
+    --accent: #0f62fe;
+    --accent-soft: #e8f0fe;
+    --shadow: 0 2px 10px rgba(15, 30, 50, 0.08);
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    line-height: 1.4;
+  }
+  .top-nav { background: #091e32; border-bottom: 1px solid rgba(255,255,255,0.12); color: #fff; }
+  .top-nav-inner { max-width: 1520px; margin: 0 auto; padding: 0 20px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; min-height: 44px; }
+  .nav-brand {
+    display: inline-flex; align-items: center; gap: 7px;
+    font-weight: 700; font-size: 0.92rem; letter-spacing: -0.01em; color: #fff; margin-right: 8px; white-space: nowrap;
+  }
+  .nav-brand svg { width: 17px; height: 17px; color: #60a5fa; flex-shrink: 0; }
+  .nav-links { display: flex; flex-wrap: wrap; gap: 2px; }
+  .nav-links a {
+    display: inline-flex; align-items: center; gap: 6px;
+    color: rgba(255,255,255,0.76);
+    text-decoration: none;
+    font-size: 0.83rem;
+    font-weight: 550;
+    padding: 11px 12px;
+    border-bottom: 2px solid transparent;
+    transition: color 0.15s, border-color 0.15s, background 0.15s;
+    white-space: nowrap;
+  }
+  .nav-links a:hover { color: #fff; background: rgba(255,255,255,0.06); }
+  .nav-links a.active { color: #fff; border-bottom-color: #60a5fa; background: rgba(255,255,255,0.07); }
+  .nav-tag {
+    font-size: 0.69rem; font-weight: 600; padding: 1px 5px; border-radius: 4px;
+    background: rgba(255,255,255,0.12); color: rgba(255,255,255,0.82); font-variant-numeric: tabular-nums;
+  }
+  .nav-links a.active .nav-tag { background: rgba(96,165,250,0.24); color: #dbeafe; }
+  header { background: linear-gradient(120deg, #0d2b45 0%, #1c3f6e 55%, #2b3a67 100%); color: #fff; padding: 13px 20px; box-shadow: var(--shadow); }
+  .header-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; max-width: 1520px; margin: 0 auto; }
+  header h1 { margin: 0; font-size: 1.18rem; font-weight: 650; letter-spacing: -0.01em; }
+  .subtitle { margin-top: 2px; font-size: 0.81rem; color: rgba(255,255,255,0.82); }
+  .header-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .preload-select {
+    font: inherit; font-size: 0.81rem; padding: 6px 8px; border-radius: 9px;
+    border: 1px solid rgba(255,255,255,0.35); background: rgba(255,255,255,0.14); color: #fff; cursor: pointer;
+  }
+  .preload-select option { color: #1c2733; background: #fff; }
+  .hdr-btn {
+    display: inline-flex; align-items: center; gap: 6px;
+    background: rgba(255,255,255,0.95); color: #0d2b45; border: 1px solid rgba(255,255,255,0.65);
+    border-radius: 8px; padding: 6px 12px; font-size: 0.81rem; font-weight: 600; cursor: pointer;
+  }
+  .hdr-btn svg { width: 14px; height: 14px; flex-shrink: 0; }
+  .hdr-btn:hover:not(:disabled) { background: #e8f1fb; }
+  .hdr-btn:disabled { opacity: 0.68; cursor: wait; }
+  .hdr-btn.secondary { background: rgba(255,255,255,0.18); color: #fff; border-color: rgba(255,255,255,0.35); }
+  .hdr-btn.secondary:hover:not(:disabled) { background: rgba(255,255,255,0.28); }
+  .progress-bar-wrap {
+    display: none; max-width: 1520px; margin: 12px auto 0; padding: 10px 14px; border-radius: 10px;
+    background: #eef4fc; border: 1px solid #bfdbfe; color: #163a63; font-size: 0.82rem; flex-direction: column; gap: 6px;
+  }
+  .progress-bar-wrap.show { display: flex; }
+  .progress-top { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; }
+  .progress-track { width: 100%; height: 8px; border-radius: 999px; background: #dbeafe; overflow: hidden; }
+  .progress-fill { height: 100%; width: 0%; background: linear-gradient(90deg, #2563eb, #0ea5e9); border-radius: 999px; transition: width 0.25s; }
+  .banner {
+    display: none; max-width: 1520px; margin: 12px auto 0; padding: 9px 14px; border-radius: 10px;
+    font-size: 0.83rem; border: 1px solid var(--border); background: #eef4fc; color: #163a63;
+  }
+  .banner.show { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .banner.ok { background: #e9f7ee; border-color: #a9dfc0; color: #165a34; }
+  .banner.warn { background: #fff7e6; border-color: #ffd591; color: #7a4600; }
+  .banner.err { background: #fdecec; border-color: #f5b7b1; color: #7f1d1d; }
+  .banner-close { border: none; background: transparent; color: inherit; font-size: 1rem; cursor: pointer; padding: 0 4px; }
+  .container { max-width: 1520px; margin: 14px auto; padding: 0 16px 28px; display: flex; flex-direction: column; gap: 14px; }
+  .controls {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 12px 16px;
+    box-shadow: var(--shadow); display: flex; flex-direction: column; gap: 10px;
+  }
+  .ctrl-line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; justify-content: space-between; }
+  .ctrl-divider { height: 1px; background: var(--border); opacity: 0.75; }
+  /* Hierarchisches Parameter-Menü (Hauptthema + Unterpunkte + Cache-Status) */
+  .topic-tabs {
+    display: inline-flex; flex-wrap: wrap; align-items: center; gap: 3px; padding: 3px;
+    background: #eef2f7; border: 1px solid var(--border); border-radius: 9px;
+  }
+  .topic-tab {
+    display: inline-flex; align-items: center; gap: 6px; padding: 5px 11px; border-radius: 6px;
+    border: 1px solid transparent; background: transparent; color: var(--muted); font-size: 0.82rem; font-weight: 550;
+    transition: background 0.14s, color 0.14s, border-color 0.14s, box-shadow 0.14s;
+  }
+  .topic-tab:hover:not(:disabled) { background: rgba(255,255,255,0.72); color: var(--text); }
+  .topic-tab.open {
+    background: #ffffff; color: var(--text); font-weight: 650;
+    border-color: rgba(15, 30, 50, 0.09); box-shadow: 0 1px 2px rgba(15, 30, 50, 0.08);
+  }
+  .topic-tab.has-active-param.open { color: var(--accent); }
+  .topic-tab.has-active-param:not(.open) { color: var(--text); box-shadow: inset 0 -2px 0 var(--accent); }
+  .param-sub-bar {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px;
+    padding: 7px 10px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 9px;
+  }
+  .param-sub-list { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+  .param-sub-btn {
+    display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border-radius: 7px;
+    border: 1px solid var(--border); background: #ffffff; color: var(--text); font-size: 0.81rem; font-weight: 500;
+  }
+  .param-sub-btn:hover:not(:disabled) { background: #f1f5f9; border-color: #c2cdd9; }
+  .param-sub-btn.active { background: var(--accent); color: #ffffff; border-color: var(--accent); font-weight: 600; }
+  .param-sub-btn.active:hover:not(:disabled) { background: #0353e9; }
+  .param-det-tag {
+    font-size: 0.67rem; font-weight: 600; letter-spacing: 0.01em; padding: 1px 5px; border-radius: 4px;
+    background: #eef2f7; color: #64748b;
+  }
+  .param-sub-btn.active .param-det-tag { background: rgba(255,255,255,0.22); color: #ffffff; }
+  .c-dot {
+    display: inline-block; width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0;
+    transition: background 0.15s, box-shadow 0.15s, opacity 0.15s;
+  }
+  .c-dot.full { background: #16a34a; }
+  .c-dot.partial { background: #eab308; }
+  .c-dot.none { background: #dc2626; opacity: 0.72; }
+  .c-dot.unknown { background: #94a3b8; opacity: 0.45; }
+  .param-sub-btn.active .c-dot { opacity: 1; box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.78); }
+  .param-sub-btn.active .c-dot.full { background: #4ade80; }
+  .param-sub-btn.active .c-dot.partial { background: #fde047; }
+  .param-sub-btn.active .c-dot.none { background: #fca5a5; }
+  .cache-legend {
+    display: inline-flex; align-items: center; gap: 10px; font-size: 0.72rem; color: var(--muted); white-space: nowrap;
+  }
+  .cache-legend-item { display: inline-flex; align-items: center; gap: 4px; }
+  html.dark-mode .time-badge { background: #172b47; color: #eef5ff; border-color: #2d4d7a; }
+  .btn-group { display: inline-flex; flex-wrap: wrap; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; background: #fff; }
+  button {
+    font: inherit; cursor: pointer; border: 1px solid var(--border); background: #fff; color: var(--text);
+    border-radius: 8px; padding: 5px 10px; font-size: 0.82rem; transition: background 0.14s, color 0.14s;
+  }
+  button:hover:not(:disabled) { background: #f0f4f8; }
+  button:disabled { opacity: 0.42; cursor: not-allowed; }
+  .btn-group button { border: none; border-right: 1px solid var(--border); border-radius: 0; }
+  .btn-group button:last-child { border-right: none; }
+  button.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+  button.active:hover:not(:disabled) { background: #0353e9; }
+  .prob-bar {
+    display: none; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 10px;
+    background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; font-size: 0.81rem;
+  }
+  .prob-bar.show { display: flex; }
+  .preset-btn { padding: 3px 8px; font-size: 0.78rem; border-radius: 999px; }
+  .preset-btn.active { background: #7c3aed; color: #fff; border-color: #7c3aed; }
+  .prob-bar input[type="number"], .prob-bar select {
+    font: inherit; font-size: 0.8rem; padding: 3px 6px; border: 1px solid var(--border); border-radius: 6px; background: #fff;
+  }
+  .prob-bar input[type="number"] { width: 70px; font-variant-numeric: tabular-nums; }
+  .slider-wrap { flex: 1 1 420px; display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .slider-wrap button, .slider-wrap .btn-group { flex-shrink: 0; white-space: nowrap; }
+  .slider-wrap input[type="range"] { flex: 1 1 140px; min-width: 90px; accent-color: var(--accent); cursor: pointer; }
+  .time-badge {
+    font-variant-numeric: tabular-nums; font-weight: 600; font-size: 0.85rem; background: var(--accent-soft);
+    color: #0b41a1; border: 1px solid rgba(15, 98, 254, 0.18); padding: 5px 11px; border-radius: 8px; min-width: 205px;
+    white-space: nowrap; flex-shrink: 0; text-align: center;
+  }
+  .cache-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 5px; vertical-align: middle; }
+  .layer-menu-wrap { position: relative; flex-shrink: 0; }
+  .layer-menu-btn {
+    display: inline-flex; align-items: center; gap: 6px; padding: 5px 11px; font-size: 0.82rem; font-weight: 550; white-space: nowrap;
+  }
+  .layer-menu-btn svg { width: 14px; height: 14px; flex-shrink: 0; }
+  .layer-menu-btn .chev { width: 12px; height: 12px; transition: transform 0.15s; opacity: 0.75; }
+  .layer-menu-wrap.open .layer-menu-btn .chev { transform: rotate(180deg); }
+  .layer-count-pill {
+    font-size: 0.71rem; font-weight: 650; padding: 1px 6px; border-radius: 999px;
+    background: var(--accent-soft); color: #0b41a1; font-variant-numeric: tabular-nums;
+  }
+  .layer-popover {
+    display: none; position: absolute; right: 0; top: calc(100% + 6px); z-index: 80; width: 275px;
+    background: var(--panel); border: 1px solid var(--border); border-radius: 11px; padding: 10px 12px;
+    box-shadow: 0 12px 32px rgba(15, 23, 42, 0.18); flex-direction: column; gap: 10px;
+  }
+  .layer-menu-wrap.open .layer-popover { display: flex; }
+  .layer-pop-section { display: flex; flex-direction: column; gap: 5px; }
+  .layer-pop-title {
+    font-size: 0.7rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em;
+    color: var(--muted); padding-bottom: 2px; border-bottom: 1px solid var(--border);
+  }
+  .layer-pop-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 10px; font-size: 0.81rem; }
+  .layer-pop-grid label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; user-select: none; font-size: 0.81rem; }
+  .layer-size-row {
+    display: grid; grid-template-columns: 92px minmax(0, 1fr) 36px; align-items: center; gap: 6px;
+    font-size: 0.77rem; color: var(--text);
+  }
+  .layer-size-row input[type="range"] { width: 100%; accent-color: var(--accent); cursor: pointer; margin: 0; }
+  .layer-size-val { font-variant-numeric: tabular-nums; font-weight: 600; color: var(--muted); text-align: right; font-size: 0.74rem; }
+  .layer-size-reset-btn {
+    margin-left: auto; font-size: 0.68rem; font-weight: 600; padding: 1px 6px; border-radius: 5px;
+    border: 1px solid var(--border); background: #f8fafc; color: var(--muted); cursor: pointer;
+  }
+  .layer-size-reset-btn:hover { background: #e2e8f0; color: var(--text); }
+  .opacity-wrap {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    color: var(--muted); font-size: 0.79rem; padding-top: 6px; border-top: 1px solid var(--border);
+  }
+  .opacity-wrap input[type="range"] { flex: 1; accent-color: var(--accent); cursor: pointer; }
+  .opacity-wrap #opacityVal { font-variant-numeric: tabular-nums; font-weight: 600; color: var(--text); min-width: 34px; text-align: right; }
+  .main-grid { display: grid; grid-template-columns: minmax(0, 1.48fr) minmax(350px, 1fr); gap: 14px; align-items: start; }
+  @media (max-width: 1080px) { .main-grid { grid-template-columns: 1fr; } }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; box-shadow: var(--shadow); overflow: hidden; display: flex; flex-direction: column; }
+  .map-stage-wrap { padding: 12px; display: flex; justify-content: center; background: #dbe8f3; }
+  .map-stage {
+    position: relative; width: 100%; max-width: 780px; aspect-ratio: 1.072; border-radius: 8px; overflow: hidden;
+    border: 1px solid #9ab0c7; background: #cce2f2; box-shadow: 0 2px 10px rgba(15, 30, 50, 0.14);
+    cursor: crosshair; touch-action: none;
+  }
+  .map-stage.zoomed { cursor: grab; }
+  .map-stage.dragging { cursor: grabbing; }
+  .map-raster-wrap { position: absolute; inset: 0; transform-origin: 0 0; z-index: 1; }
+  .map-stage.zoomed .map-raster-wrap, .map-stage.dragging .map-raster-wrap { will-change: transform; }
+  .map-zoomed-wrap { position: absolute; inset: 0; z-index: 3; pointer-events: none; display: none; }
+  .map-zoomed-wrap.show { display: block; }
+  .map-raster-wrap img, .map-zoomed-wrap img { position: absolute; inset: 0; width: 100%; height: 100%; display: block; user-select: none; pointer-events: none; }
+  #reliefImg, #zoomReliefImg { z-index: 1; }
+  #overlayImg, #zoomOverlayImg { z-index: 2; opacity: 0.82; transition: opacity 0.12s, filter 0.15s; }
+  .map-stage.is-loading #overlayImg { filter: saturate(0.45) opacity(0.55); }
+  #contoursImg, #zoomContoursImg { z-index: 3; pointer-events: none; }
+  #isobarsImg, #zoomIsobarsImg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; z-index: 4; pointer-events: none; }
+  #vectorOverlay { position: absolute; inset: 0; width: 100%; height: 100%; display: block; z-index: 4; pointer-events: none; user-select: none; }
+  .map-zoom-controls {
+    position: absolute; top: 10px; left: 10px; z-index: 6; display: flex; flex-direction: column; gap: 4px;
+    background: rgba(255,255,255,0.92); border: 1px solid rgba(15,23,42,0.18); border-radius: 9px; padding: 4px;
+    box-shadow: 0 2px 8px rgba(15, 30, 50, 0.14);
+  }
+  .map-zoom-controls button { width: 30px; height: 28px; padding: 0; font-size: 0.95rem; font-weight: 700; border-radius: 6px; display: flex; align-items: center; justify-content: center; border: 1px solid #cbd5e1; background: #fff; color: #0f172a; }
+  .map-zoom-controls button:hover:not(:disabled) { background: #e8f0fe; border-color: #93c5fd; }
+  .zoom-level { font-size: 0.7rem; font-weight: 700; color: #334155; text-align: center; font-variant-numeric: tabular-nums; padding: 1px 0; }
+  .map-zoom-hint { position: absolute; bottom: 8px; left: 8px; z-index: 5; background: rgba(255,255,255,0.84); border: 1px solid rgba(15,23,42,0.12); border-radius: 6px; padding: 2px 7px; font-size: 0.7rem; color: #334155; pointer-events: none; }
+  .map-expand-btn {
+    position: absolute; top: 10px; right: 10px; z-index: 8; background: rgba(255,255,255,0.94); color: #0f172a;
+    border: 1px solid rgba(15,23,42,0.22); border-radius: 8px; padding: 5px 10px; font-size: 0.78rem; font-weight: 650;
+    box-shadow: 0 2px 8px rgba(15,30,50,0.14);
+  }
+  .map-expand-btn:hover { background: #e8f0fe; border-color: #93c5fd; }
+  .expanded-point-pill {
+    display: none; position: absolute; right: 10px; bottom: 10px; z-index: 8; max-width: min(380px, 64%);
+    background: rgba(255,255,255,0.94); border: 1px solid rgba(15,23,42,0.18); border-radius: 9px;
+    padding: 6px 10px; font-size: 0.76rem; color: #0f172a; box-shadow: 0 2px 10px rgba(15,30,50,0.16);
+    align-items: center; gap: 8px; flex-wrap: wrap;
+  }
+  body.map-expanded .expanded-point-pill.has-data { display: inline-flex; }
+  body.map-expanded .top-nav, body.map-expanded header, body.map-expanded .hint { display: none; }
+  body.map-expanded .container { max-width: 100%; margin: 0; padding: 8px 12px 18px; gap: 8px; }
+  body.map-expanded .controls { padding: 8px 12px; gap: 6px; position: sticky; top: 0; z-index: 30; border-radius: 10px; }
+  body.map-expanded .main-grid { grid-template-columns: 1fr; }
+  body.map-expanded .map-stage-wrap { padding: 8px; }
+  body.map-expanded .map-stage { max-width: min(1380px, 100%); }
+  body.map-expanded .map-expand-btn { background: #0f172a; color: #fff; border-color: #0f172a; }
+  body.map-expanded .map-expand-btn:hover { background: #1e293b; }
+  .map-loading {
+    position: absolute; top: 10px; left: 50%; transform: translateX(-50%); z-index: 5; display: none;
+    background: rgba(9, 30, 50, 0.88); color: #fff; padding: 6px 14px; border-radius: 999px;
+    font-size: 0.8rem; font-weight: 600; box-shadow: 0 2px 8px rgba(0,0,0,0.22); white-space: nowrap;
+  }
+  .map-loading.show { display: inline-flex; align-items: center; gap: 7px; }
+  .city-label { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; fill: #0f172a; font-weight: 650; paint-order: stroke; stroke: rgba(255,255,255,0.92); stroke-linejoin: round; }
+  .legend-box { padding: 10px 16px 12px; border-top: 1px solid var(--border); background: #fafbfd; }
+  .legend-title { font-size: 0.82rem; font-weight: 650; color: var(--text); margin-bottom: 6px; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; }
+  .legend-right { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .legend-bar { height: 15px; border-radius: 6px; border: 1px solid rgba(15,23,42,0.22); background: linear-gradient(90deg, #ccc, #eee); overflow: hidden; display: flex; }
+  .legend-bin { flex: 1 1 0; height: 100%; border-right: 1px solid rgba(15,23,42,0.14); }
+  .legend-bin.neutral { box-shadow: inset 0 0 0 1px rgba(15,23,42,0.2); }
+  .legend-bin:last-child { border-right: none; }
+  .legend-ticks { display: flex; justify-content: space-between; font-size: 0.71rem; color: var(--muted); margin-top: 3px; font-variant-numeric: tabular-nums; gap: 2px; }
+  .legend-ticks span { white-space: nowrap; }
+  .legend-ticks-exact { position: relative; height: 22px; margin-top: 2px; font-size: 0.7rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .legend-tick { position: absolute; top: 0; transform: translateX(-50%); white-space: nowrap; line-height: 1.1; padding-top: 6px; }
+  .legend-tick::before { content: ""; position: absolute; top: 0; left: 50%; width: 1px; height: 4px; background: rgba(15,23,42,0.36); transform: translateX(-50%); }
+  .legend-tick.edge-start { transform: none; }
+  .legend-tick.edge-start::before { left: 0; transform: none; }
+  .legend-tick.edge-end { transform: translateX(-100%); }
+  .legend-tick.edge-end::before { left: auto; right: 0; transform: none; }
+  .quick-step-group button { padding: 3px 7px; font-size: 0.74rem; font-weight: 600; }
+  .prec-toggle-btn.active { background: #0f4c81; color: #fff; border-color: #0f4c81; }
+  .scale-panel { display: none; margin-top: 10px; padding: 9px 10px; background: #f1f5f9; border: 1px solid #cbd5e1; border-radius: 8px; flex-wrap: wrap; align-items: center; gap: 8px 10px; font-size: 0.78rem; }
+  .scale-panel.show { display: flex; }
+  .scale-panel label { display: inline-flex; align-items: center; gap: 4px; }
+  .scale-panel input[type="number"], .scale-panel select { font: inherit; font-size: 0.78rem; padding: 3px 6px; border: 1px solid #cbd5e1; border-radius: 6px; background: #fff; }
+  .scale-panel input[type="number"] { width: 66px; font-variant-numeric: tabular-nums; }
+  .custom-badge { font-size: 0.7rem; background: #ede9fe; color: #5b21b6; border: 1px solid #c4b5fd; border-radius: 999px; padding: 1px 6px; font-weight: 600; }
+  .cache-footer-row { margin-top: 8px; padding-top: 7px; border-top: 1px solid #e5eaf0; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; font-size: 0.74rem; color: var(--muted); }
+  .detail-header { padding: 12px 16px; border-bottom: 1px solid var(--border); background: #fafbfd; }
+  .detail-header h2 { margin: 0; font-size: 1rem; font-weight: 650; }
+  .detail-meta { margin-top: 3px; font-size: 0.8rem; color: var(--muted); }
+  .detail-body { padding: 12px 16px; display: flex; flex-direction: column; gap: 12px; }
+  .kpi-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+  .kpi { border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; background: #fbfcfe; }
+  .kpi .lbl { font-size: 0.72rem; color: var(--muted); }
+  .kpi .val { font-size: 1.02rem; font-weight: 700; margin-top: 2px; font-variant-numeric: tabular-nums; }
+  .chart-box { border: 1px solid var(--border); border-radius: 8px; padding: 8px 8px 4px; background: #fff; }
+  .chart-title { font-size: 0.77rem; font-weight: 600; color: var(--muted); margin: 0 0 4px 4px; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 6px; }
+  .chart-title-tools { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .chart-tool-btn { padding: 2px 7px; font-size: 0.71rem; font-weight: 600; border-radius: 6px; line-height: 1.3; }
+  .chart-tool-btn.active { background: #7c3aed; color: #fff; border-color: #7c3aed; }
+  .chart-tool-btn.active:hover:not(:disabled) { background: #6d28d9; }
+  .chart-box svg { width: 100%; height: 155px; display: block; }
+  .eps-member-line { transition: stroke 0.12s, stroke-opacity 0.12s, stroke-width 0.12s; }
+  .eps-member-line:hover { stroke: #f59e0b !important; stroke-opacity: 1 !important; stroke-width: 2.3 !important; }
+  .chart-modal-backdrop {
+    display: none; position: fixed; inset: 0; z-index: 9500;
+    background: rgba(15, 23, 42, 0.74);
+    align-items: center; justify-content: center; padding: 18px;
+  }
+  .chart-modal-backdrop.open { display: flex; }
+  .chart-modal {
+    width: min(1140px, 96vw); max-height: 92vh; background: var(--panel); color: var(--text);
+    border: 1px solid var(--border); border-radius: 14px; box-shadow: 0 24px 64px rgba(15, 23, 42, 0.38);
+    overflow: hidden; display: flex; flex-direction: column;
+  }
+  .chart-modal-head {
+    padding: 13px 18px; border-bottom: 1px solid var(--border); background: #fafbfd;
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
+  }
+  .chart-modal-head h3 { margin: 0; font-size: 1rem; font-weight: 650; }
+  .chart-modal-sub { font-size: 0.78rem; color: var(--muted); margin-top: 2px; }
+  .chart-modal-actions { display: inline-flex; align-items: center; gap: 8px; }
+  .chart-modal-close { width: 30px; height: 30px; padding: 0; border-radius: 8px; font-size: 0.95rem; display: inline-flex; align-items: center; justify-content: center; }
+  .chart-modal-body { padding: 16px 20px 18px; overflow: auto; }
+  .chart-modal-body svg { width: 100%; height: auto; max-height: 70vh; display: block; }
+  .chart-modal-legend { margin-top: 8px; font-size: 0.78rem; color: var(--muted); display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; }
+  .placeholder { color: var(--muted); font-size: 0.86rem; padding: 18px 8px; text-align: center; }
+  .hint { font-size: 0.76rem; color: var(--muted); text-align: right; }
+  .eps-missing-box { border: 1px dashed #cbd5e1; border-radius: 8px; padding: 12px; text-align: center; font-size: 0.82rem; color: var(--muted); background: #f8fafc; }
+  .small-btn { padding: 3px 8px; font-size: 0.76rem; }
+  .stop-btn { background: #fee2e2; color: #991b1b; border-color: #fca5a5; font-weight: 600; }
+</style>
+</head>
+<body>
+<nav class="top-nav" aria-label="Hauptmenü">
+  <div class="top-nav-inner">
+    <div class="nav-brand">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></svg>
+      Wetter-Prognose
+    </div>
+    <div class="nav-links">
+      <a href="/mosmix">MOSMIX <span class="nav-tag">72h</span></a>
+      <a href="/icon-d2">ICON-D2 <span class="nav-tag">48h</span></a>
+      <a href="/icon-ruc">ICON-RUC <span class="nav-tag">27h</span></a>
+      <a href="/icon-eu">ICON-EU <span class="nav-tag">120h</span></a>
+      <a href="/aifs">AIFS <span class="nav-tag">180h</span></a>
+      <a href="/ifs" class="active">IFS <span class="nav-tag">240h</span></a>
+    </div>
+  </div>
+</nav>
+
+<header>
+  <div class="header-row">
+    <div>
+      <h1>ECMWF IFS Europa – 10-Tage-Prognose (Hauptlauf 0,1° &amp; 50 EPS-Member 0,25°)</h1>
+      <div class="subtitle" id="metaLine">Lade Metadaten…</div>
+    </div>
+    <div class="header-actions">
+      <select id="runSelect" class="preload-select" aria-label="Modelllauf auswählen" title="Modelllauf auswählen (Vergleich mit früheren Läufen)"></select>
+      <select id="preloadScope" class="preload-select" aria-label="Vorlade-Umfang">
+        <option value="all_det">Alle Hauptläufe (0–240h, Böen ≤180h)</option>
+        <option value="param_det">Akt. Parameter Hauptlauf</option>
+        <option value="param_eps_120h">Akt. Parameter EPS 6h (0–120h)</option>
+        <option value="param_eps_12h">Akt. Parameter EPS 12h (0–240h)</option>
+        <option value="param_eps">Akt. Parameter EPS 6h (0–240h)</option>
+        <option value="all_eps_12h">Alle + EPS 12h (Böen ≤180h)</option>
+        <option value="all_eps_6h">Alle + EPS 6h (Böen ≤180h)</option>
+      </select>
+      <button id="btnStartPreload" class="hdr-btn secondary">Vorladen</button>
+      <button id="btnRefreshRun" class="hdr-btn" title="Prüfen, ob beim ECMWF ein neuer IFS-Lauf vorliegt">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
+        Lauf prüfen
+      </button>
+    </div>
+  </div>
+</header>
+
+<div id="progressWrap" class="progress-bar-wrap" role="status">
+  <div class="progress-top">
+    <span id="progressText">Vorladen läuft…</span>
+    <span style="display:inline-flex;align-items:center;gap:10px;">
+      <span id="progressStats" style="font-variant-numeric:tabular-nums;font-weight:600;">0/0</span>
+      <button id="btnCancelPreload" class="small-btn stop-btn">Stopp</button>
+    </span>
+  </div>
+  <div class="progress-track"><div id="progressFill" class="progress-fill"></div></div>
+</div>
+
+<div id="banner" class="banner" role="status">
+  <span id="bannerText"></span>
+  <button id="bannerClose" class="banner-close" aria-label="Schließen">×</button>
+</div>
+
+<div class="container">
+  <section class="controls">
+    <div class="ctrl-line">
+      <div class="topic-tabs" id="topicTabs" role="tablist" aria-label="Parameter-Hauptthemen"></div>
+
+      <div class="btn-group" id="modeButtons" role="group" aria-label="Darstellungsmodus">
+        <button data-mode="det" class="active">Hauptlauf (0,1°)</button>
+        <button data-mode="eps_mean">EPS Mittel (50)</button>
+        <button data-mode="eps_p50">Median (P50)</button>
+        <button data-mode="eps_p10">P10</button>
+        <button data-mode="eps_p90">P90</button>
+        <button data-mode="eps_spread">Spread</button>
+        <button data-mode="eps_prob">Wahrsch. (%)</button>
+      </div>
+      <button type="button" id="btnCompareToggle" class="compare-toggle-btn" title="Aktuellen Lauf mit vorherigen Läufen vergleichen (bis zu 4 Läufe, Karte &amp; Standort-Linienplot)">⇄ Lauf-Vergleich</button>
+      <button type="button" id="btnMeanToggle" class="compare-toggle-btn" title="Laufübergreifendes Mittel über aktuellen Lauf und vorherige Läufe (z. B. 12Z + 06Z + 00Z)">⌀ Lauf-Mittel</button>
+      <button type="button" id="btnMergeToggle" class="compare-toggle-btn" title="Mehrere Läufe zu einem Kombi-Lauf zusammenlegen (z. B. 2 Hauptläufe + 100 EPS-Member im gemeinsamen Überlappungsbereich)">⊕ Kombi-Lauf</button>
+      <button type="button" id="btnRegionToggle" class="compare-toggle-btn" title="Gebietsmittelung über Bundesland, Region, Landkreis oder Ausschnitt">🗺️ Gebietsmittel</button>
+    </div>
+
+    <div class="param-sub-bar" aria-label="Parameter-Unterpunkte">
+      <div class="param-sub-list" id="paramButtons" role="group" aria-label="Parameter"></div>
+      <div class="cache-legend" title="Cache-Status für den aktuell gewählten Modus">
+        <span class="cache-legend-item"><span class="c-dot full"></span>Im Cache</span>
+        <span class="cache-legend-item"><span class="c-dot partial"></span>Teilweise</span>
+        <span class="cache-legend-item"><span class="c-dot none"></span>Nicht geladen</span>
+      </div>
+    </div>
+
+    <div id="compareBar" class="compare-bar" role="region" aria-label="Lauf-Vergleich">
+      <span class="compare-bar-title" id="compareBaseLabel">Lauf-Vergleich:</span>
+      <div id="compareRunList" class="compare-run-list"></div>
+      <span id="compareOverlapInfo" class="compare-overlap-badge" style="display:none;"></span>
+      <div class="compare-bar-actions">
+        <div class="compare-seg" id="compareMapMode" role="group" aria-label="Karten-Modus">
+          <button type="button" data-cmap="diff" class="active" title="Differenzkarte (Aktuell minus gewählter Vergleichslauf)">Karte: Δ Diff</button>
+          <button type="button" data-cmap="mean" title="Laufübergreifendes Mittel über den aktuellen Lauf und alle gewählten Läufe (Hauptlauf oder Ensemble-Mittel)">⌀ Lauf-Mittel</button>
+          <button type="button" data-cmap="merge" title="Kombi-Lauf: mehrere Läufe zu einem Super-Ensemble zusammenlegen (N Hauptläufe + N×50 EPS-Member)">⊕ Kombi</button>
+          <button type="button" data-cmap="normal" title="Normale Karte anzeigen (Laufvergleich bleibt rechts im Linienplot aktiv)">Normal</button>
+        </div>
+        <button type="button" id="btnOpenMultiDiff" class="small-btn" title="Alle gewählten Lauf-Differenzkarten nebeneinander im Großformat anzeigen">⛶ Multi-Diff Großformat</button>
+      </div>
+    </div>
+
+    <div id="probBar" class="prob-bar">
+      <span style="font-weight:600;">Schwelle:</span>
+      <span id="presetButtons" style="display:inline-flex;flex-wrap:wrap;gap:5px;"></span>
+      <span style="margin-left:auto;display:inline-flex;align-items:center;gap:5px;">
+        Eigene:
+        <select id="probOp"><option value="ge">≥</option><option value="le">≤</option></select>
+        <input id="probThreshold" type="number" step="0.5" value="0" />
+        <span id="probUnit">°C</span>
+        <button id="btnApplyThreshold" class="small-btn">Anwenden</button>
+      </span>
+    </div>
+
+    <div class="ctrl-divider"></div>
+
+    <div class="ctrl-line">
+      <div class="slider-wrap">
+        <button id="btnPrev" title="Vorheriger Schritt (←)">◀</button>
+        <button id="btnPlay" title="Animation starten/pausieren">▶ Play</button>
+        <button id="btnNext" title="Nächster Schritt (→)">▶</button>
+        <input id="timeSlider" type="range" min="0" max="50" step="1" value="8" />
+        <span class="time-badge" id="timeLabel">—</span>
+      </div>
+
+      <div class="layer-menu-wrap" id="layerMenuWrap">
+        <button type="button" id="btnLayerMenu" class="layer-menu-btn" aria-expanded="false" aria-controls="layerPopover">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>
+          <span>Karten-Ebenen</span>
+          <span class="layer-count-pill" id="layerCountPill">4</span>
+          <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+        </button>
+        <div class="layer-popover" id="layerPopover" role="region" aria-label="Karten-Ebenen">
+          <div class="layer-pop-section">
+            <div class="layer-pop-title">Karten-Ebenen</div>
+            <div class="layer-pop-grid">
+              <label><input type="checkbox" id="cbRelief" checked /> Höhenkarte</label>
+              <label><input type="checkbox" id="cbContours" checked /> Isolinien</label>
+              <label title="5-hPa-Isobaren (Luftdruck NN) über andere Parameterkarten legen"><input type="checkbox" id="cbIsobars" /> Isobaren (5 hPa)</label>
+              <label><input type="checkbox" id="cbBorders" checked /> Ländergrenzen</label>
+              <label><input type="checkbox" id="cbCities" checked /> Städte</label>
+              <label title="Burg, Ribnitz-Damgarten, Aichstetten, Mittweida, Rüdersdorf"><input type="checkbox" id="cbExtraCities" /> Zusätzliche Städte</label>
+            </div>
+          </div>
+          <div class="layer-pop-section">
+            <div class="layer-pop-title" style="display:flex;align-items:center;"><span>Größen</span><button type="button" id="btnResetLayerSizes" class="layer-size-reset-btn" title="Alle Größen auf 100 % zurücksetzen">↺ Standard</button></div>
+            <div class="layer-size-row"><span>Isolinien</span><input type="range" min="50" max="220" step="5" value="100" data-lsize="contours" /><span class="layer-size-val" data-lsize-val="contours">100%</span></div>
+            <div class="layer-size-row"><span>Ländergrenzen</span><input type="range" min="50" max="220" step="5" value="100" data-lsize="borders" /><span class="layer-size-val" data-lsize-val="borders">100%</span></div>
+            <div class="layer-size-row"><span>Städte</span><input type="range" min="50" max="220" step="5" value="100" data-lsize="cities" /><span class="layer-size-val" data-lsize-val="cities">100%</span></div>
+            <div class="layer-size-row"><span>Zusatz-Städte</span><input type="range" min="50" max="220" step="5" value="100" data-lsize="extraCities" /><span class="layer-size-val" data-lsize-val="extraCities">100%</span></div>
+          </div>
+          <div class="opacity-wrap">
+            <span>Overlay</span>
+            <input id="opacitySlider" type="range" min="20" max="100" value="82" />
+            <span id="opacityVal">82%</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="main-grid">
+    <div class="card">
+      <div class="map-stage-wrap">
+        <div class="map-stage" id="mapStage" title="Mausrad: Zoom · Ziehen: Verschieben · Klick: Punkt-Vorhersage">
+          <div class="map-raster-wrap" id="mapRasterWrap">
+            <img id="reliefImg" alt="Höhenkarte Europa" />
+            <img id="overlayImg" alt="Wetter-Overlay" />
+            <img id="contoursImg" alt="Isolinien" />
+            <img id="isobarsImg" alt="Isobaren" />
+          </div>
+          <div class="map-zoomed-wrap" id="zoomedLayerWrap">
+            <img id="zoomReliefImg" alt="" />
+            <img id="zoomOverlayImg" alt="" />
+            <img id="zoomContoursImg" alt="" />
+            <img id="zoomIsobarsImg" alt="" />
+          </div>
+          <svg id="vectorOverlay" viewBox="0 0 1000 933" preserveAspectRatio="none">
+            <g id="bordersLayer"></g>
+            <g id="regionHighlightLayer"></g>
+            <g id="citiesLayer"></g>
+            <g id="pinLayer"></g>
+          </svg>
+          <div class="map-zoom-controls" aria-label="Karten-Zoom">
+            <button id="btnZoomIn" type="button" title="Hineinzoomen">＋</button>
+            <div id="zoomLevelLabel" class="zoom-level">1,0×</div>
+            <button id="btnZoomOut" type="button" title="Herauszoomen" disabled>−</button>
+            <button id="btnZoomReset" type="button" title="Ansicht zurücksetzen (1×)" disabled>↺</button>
+          </div>
+          <button id="btnExpandMap" class="map-expand-btn" type="button" title="Karten-Großansicht umschalten (Taste F / Esc)">⛶ Großansicht</button>
+          <div id="expandedPointPill" class="expanded-point-pill"></div>
+          <div class="map-zoom-hint" id="mapZoomHint">Mausrad: Zoom · Klick: Punkt-Analyse</div>
+          <div id="mapLoading" class="map-loading">⏳ Lade IFS-Daten vom ECMWF…</div>
+        </div>
+      </div>
+
+      <div class="legend-box">
+        <div class="legend-title">
+          <span style="display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;">
+            <span id="legendTitle">—</span>
+            <span id="customScaleBadge" class="custom-badge" style="display:none;">angepasst</span>
+          </span>
+          <span class="legend-right">
+            <span id="tempStepWrap" class="btn-group quick-step-group" style="display:none;">
+              <button type="button" data-tstep="2" class="active">2 °C</button>
+              <button type="button" data-tstep="1">1 °C</button>
+              <button type="button" data-tstep="0">Glatt</button>
+            </span>
+            <button id="btnPrecMeteo" type="button" class="small-btn prec-toggle-btn" style="display:none;">Stufen-Skala</button>
+            <button id="btnToggleScale" class="small-btn">Skala anpassen</button>
+          </span>
+        </div>
+        <div class="legend-bar" id="legendBar"></div>
+        <div class="legend-ticks" id="legendTicks"></div>
+
+        <div id="scalePanel" class="scale-panel">
+          <label>Min: <input id="scaleMin" type="number" step="any" placeholder="Auto" /></label>
+          <label>Max: <input id="scaleMax" type="number" step="any" placeholder="Auto" /></label>
+          <label>Ausblenden &lt;: <input id="scaleCutoff" type="number" step="any" placeholder="Standard" /></label>
+          <label>Farbschema:
+            <select id="scalePalette">
+              <option value="default">Standard</option>
+              <option value="prec_meteo">Niederschlag (Stufen: Blau–Grün–Gelb–Rot–Violett)</option>
+              <option value="cold_warm">Kalt → Warm</option>
+              <option value="blue_purple">Blau → Violett</option>
+              <option value="viridis">Viridis</option>
+              <option value="inferno">Inferno</option>
+              <option value="div_snow">Divergierend (Rot / Weiß / Blau)</option>
+            </select>
+          </label>
+          <button id="btnApplyScale" class="small-btn active">Anwenden</button>
+          <button id="btnResetScale" class="small-btn">↺ Standard</button>
+        </div>
+
+        <div class="cache-footer-row">
+          <span id="cacheStatus">—</span>
+          <span style="display:inline-flex;align-items:center;gap:8px;">
+            <span id="cacheSizeText">Cache gesamt: — / 12000 MB (12 GB)</span>
+            <button id="btnClearOld" class="small-btn">Alte IFS-Läufe leeren</button>
+          </span>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="detail-header">
+        <h2 id="detailName">Punkt auf der Karte anklicken</h2>
+        <div class="detail-meta" id="detailMeta">Hauptlauf (0,1°, 3h/6h) &amp; 50-Member-Ensemble (0,25°, 6h · 00/12Z bis +240h, Böen ≤180h)</div>
+      </div>
+      <div class="detail-body" id="detailBody">
+        <div class="placeholder">Klicke irgendwo auf die Europakarte, um für diesen Ort Modellhöhe, IFS-Hauptlauf (0,1°), alle 50 Ensemble-Mitglieder (0,25°) und den bis zu 10-Tage-Verlauf (+240h, Böen ≤180h) zu sehen.</div>
+      </div>
+    </div>
+  </section>
+
+  <div class="hint">Quelle: ECMWF Open Data (IFS oper 0,1° &amp; IFS enfo 0,25°, 50 Member · 00Z/12Z bis +240h, 06Z/18Z bis +144h, Böen ≤+180h) · Sonne aus ssrd &amp; Nullgrad-/Schneefallgrenze aus Druckflächen abgeleitet · Grenzen: Natural Earth 50m</div>
+</div>
+
+<div id="chartModalBackdrop" class="chart-modal-backdrop" aria-hidden="true">
+  <div class="chart-modal" role="dialog" aria-modal="true" aria-labelledby="chartModalTitle">
+    <div class="chart-modal-head">
+      <div>
+        <h3 id="chartModalTitle">—</h3>
+        <div id="chartModalSub" class="chart-modal-sub"></div>
+      </div>
+      <div class="chart-modal-actions">
+        <span id="modalCompareSeg" class="compare-seg" style="display:none;" role="group" aria-label="Laufvergleich Darstellung">
+          <button type="button" data-modal-rc="abs" class="active">Läufe (Absolut)</button>
+          <button type="button" data-modal-rc="diff">Differenz (Δ)</button>
+        </span>
+        <button type="button" id="btnModalMembers" class="chart-tool-btn" style="display:none;">Einzelläufe</button>
+        <button type="button" id="btnCloseChartModal" class="chart-modal-close" title="Schließen (Esc)">✕</button>
+      </div>
+    </div>
+    <div id="chartModalBody" class="chart-modal-body"></div>
+  </div>
+</div>
+
+<script src="/api/portal/run-compare.js"></script>
+<script src="/api/portal/region-stats.js"></script>
+<script>
+(() => {
+  const MAX_HOUR = 240;
+  const EPS_MEMBERS = 50;
+  const LS_SCALES_KEY = "ifs_scale_overrides_v1";
+  const LS_TEMP_STEP_KEY = "ifs_temp_step_v1";
+  const LS_PREC_METEO_KEY = "ifs_prec_meteo_v1";
+  const LS_LAYER_SIZES_KEY = "portal_layer_sizes_v1";
+  const DEFAULT_LAYER_SIZES = { borders: 100, cities: 100, extraCities: 100, contours: 100 };
+  const SS_VIEW_KEY = "portal_view_ifs_v1";
+  let savedScales = {};
+  try { savedScales = JSON.parse(localStorage.getItem(LS_SCALES_KEY) || "{}") || {}; } catch (_e) {}
+  let savedLayerSizes = { ...DEFAULT_LAYER_SIZES };
+  try {
+    const rawLs = JSON.parse(localStorage.getItem(LS_LAYER_SIZES_KEY) || "{}") || {};
+    for (const k of Object.keys(DEFAULT_LAYER_SIZES)) {
+      const v = Number(rawLs[k]);
+      if (Number.isFinite(v) && v >= 50 && v <= 220) savedLayerSizes[k] = v;
+    }
+  } catch (_e) {}
+  let savedTempStep = 2;
+  try {
+    const raw = localStorage.getItem(LS_TEMP_STEP_KEY);
+    if (raw !== null && [0, 1, 2].includes(Number(raw))) savedTempStep = Number(raw);
+  } catch (_e) {}
+  let savedPrecMeteo = true;
+  try {
+    const rawPm = localStorage.getItem(LS_PREC_METEO_KEY);
+    if (rawPm === "0" || rawPm === "false") savedPrecMeteo = false;
+  } catch (_e) {}
+  let savedView = null;
+  try {
+    const rawView = sessionStorage.getItem(SS_VIEW_KEY);
+    if (rawView) savedView = JSON.parse(rawView);
+  } catch (_e) { savedView = null; }
+
+  const PARAM_TOPICS = [
+    {
+      id: "temp",
+      label: "Temperatur",
+      params: [
+        { id: "t2m", label: "Temperatur (2 m)", title: "2-m-Lufttemperatur (IFS-Hauptlauf 0,1° & 50 EPS-Member 0,25°)" },
+        { id: "tmax24h", label: "Höchsttemp. 24h", title: "24h-Höchsttemperatur auf 00 UTC (Det: echte mx2t3/mx2t6; EPS: aus 6h-2t)" },
+        { id: "tmin24h", label: "Tiefsttemp. 24h", title: "24h-Tiefsttemperatur auf 00 UTC (Det: echte mn2t3/mn2t6; EPS: aus 6h-2t)" },
+        { id: "hzerocl", label: "0-°C-Grenze", tag: "Det", title: "Höhe der 0-°C-Isotherme über NN aus Druckflächen (nur Hauptlauf)" },
+      ],
+    },
+    {
+      id: "precip",
+      label: "Niederschlag",
+      params: [
+        { id: "tot_prec", label: "Akk.", title: "Akkumulierter Gesamtniederschlag ab Laufbeginn (Det & 50 EPS-Member)" },
+        { id: "prec3h", label: "3h", tag: "Det ≤144h", title: "3-Stunden-Niederschlag (nur Hauptlauf bis +144h)" },
+        { id: "prec6h", label: "6h", title: "6-Stunden-Niederschlag (Det & 50 EPS-Member)" },
+        { id: "prec12h", label: "12h", title: "12-Stunden-Niederschlag (Det & 50 EPS-Member)" },
+        { id: "prec24h", label: "24h", title: "24-Stunden-Niederschlag (Det & 50 EPS-Member)" },
+        { id: "prec48h", label: "48h", title: "48-Stunden-Niederschlag (Det & 50 EPS-Member)" },
+      ],
+    },
+    {
+      id: "snow",
+      label: "Schnee",
+      params: [
+        { id: "h_snow", label: "Schneehöhe", tag: "Det", title: "Schneehöhe in cm aus sd/rsn (nur Hauptlauf)" },
+        { id: "snowlmt", label: "Schneefallgrenze", tag: "Det", title: "Höhe der Schneefallgrenze über NN aus Tw=0,5 °C (nur Hauptlauf)" },
+        { id: "snow_prec", label: "Schneefall Akk.", sepBefore: true, title: "Akkumulierter Schneefall in mm Wasseräquivalent (Det & 50 EPS-Member)" },
+        { id: "snow3h", label: "3h", tag: "Det ≤144h", title: "3-Stunden-Schneefallmenge in mm WÄ (nur Hauptlauf bis +144h)" },
+        { id: "snow6h", label: "6h", title: "6-Stunden-Schneefallmenge in mm WÄ (Det & 50 EPS-Member)" },
+        { id: "snow12h", label: "12h", title: "12-Stunden-Schneefallmenge in mm WÄ (Det & 50 EPS-Member)" },
+        { id: "snow24h", label: "24h", title: "24-Stunden-Schneefallmenge in mm WÄ (Det & 50 EPS-Member)" },
+        { id: "snow48h", label: "48h", title: "48-Stunden-Schneefallmenge in mm WÄ (Det & 50 EPS-Member)" },
+      ],
+    },
+    {
+      id: "wind",
+      label: "Wind",
+      params: [
+        { id: "gust6h", label: "Windböen 6h", tag: "≤180h", title: "Maximale 10-m-Windböen (6h) in km/h, bis max. +180h (Det & 50 EPS-Member)" },
+        { id: "gust24h", label: "Windböen 24h", tag: "≤180h", title: "Maximale 10-m-Windböen (24h) in km/h, bis max. +180h (Det & 50 EPS-Member)" },
+      ],
+    },
+    {
+      id: "sky",
+      label: "Wolken, Sonne & Druck",
+      params: [
+        { id: "clct", label: "Bedeckungsgrad", title: "Gesamtbedeckungsgrad tcc in % (Det & 50 EPS-Member)" },
+        { id: "sun12h", label: "Sonne 12h", tag: "abgel.", title: "12h-Sonnenscheindauer aus ssrd (Det & 50 EPS-Member)" },
+        { id: "sun24h", label: "Sonne 24h", tag: "abgel.", title: "24h-Sonnenscheindauer auf 00 UTC aus ssrd (Det & 50 EPS-Member)" },
+        { id: "pmsl", label: "Luftdruck (NN)", title: "Luftdruck auf Meereshöhe (msl) in hPa mit 5-hPa-Isobaren (Det & 50 EPS-Member)" },
+      ],
+    },
+  ];
+
+  const state = {
+    meta: null,
+    borders: null,
+    deStates: null,
+    openTopic: (savedView && typeof savedView.openTopic === "string") ? savedView.openTopic : "temp",
+    param: (savedView && typeof savedView.param === "string") ? savedView.param : "t2m",
+    mode: (savedView && typeof savedView.mode === "string") ? savedView.mode : "det",
+    hour: (savedView && Number.isFinite(Number(savedView.hour))) ? Math.max(0, Math.min(MAX_HOUR, Number(savedView.hour))) : 24,
+    tempStep: savedTempStep,
+    precMeteo: savedPrecMeteo,
+    threshold: (savedView && Number.isFinite(Number(savedView.threshold))) ? Number(savedView.threshold) : 0.0,
+    op: (savedView && (savedView.op === "le" || savedView.op === "ge")) ? savedView.op : "le",
+    selectedPoint: (savedView && savedView.selectedPoint && Number.isFinite(Number(savedView.selectedPoint.lat)) && Number.isFinite(Number(savedView.selectedPoint.lon)))
+      ? { lat: Number(savedView.selectedPoint.lat), lon: Number(savedView.selectedPoint.lon) }
+      : { lat: 51.0504, lon: 13.7373 },
+    playing: false,
+    playTimer: null,
+    svgW: 1000,
+    svgH: 933,
+    layerReqId: 0,
+    contourReqId: 0,
+    zoomReqId: 0,
+    zoomRefreshTimer: null,
+    lastContourKey: "",
+    lastIsobarKey: "",
+    isobarAbort: null,
+    isobarReqId: 0,
+    pointReqId: 0,
+    sliderTimer: null,
+    layerAbort: null,
+    contourAbort: null,
+    pointAbort: null,
+    zoomAbort: null,
+    loadingTimer: null,
+    scaleOverrides: savedScales,
+    pollTimer: null,
+    pollWanted: false,
+    playGen: 0,
+    cacheVersion: 0,
+    lastPointTsKey: "",
+    lastCmpKey: "",
+    bordersDeD: "",
+    bordersCoastD: "",
+    bordersCountryD: "",
+    zoom: 1,
+    panX: 0,
+    panY: 0,
+    minZoom: 1,
+    maxZoom: 6,
+    pointerDown: false,
+    dragging: false,
+    dragMoved: false,
+    dragStartX: 0,
+    dragStartY: 0,
+    panStartX: 0,
+    panStartY: 0,
+    mapExpanded: false,
+    showMembers: Boolean(savedView && savedView.showMembers),
+    lastPointData: null,
+    modalChartKind: null,
+    compareActive: Boolean(savedView && savedView.compareActive),
+    compareRuns: (savedView && Array.isArray(savedView.compareRuns)) ? savedView.compareRuns.slice(0, 4) : [],
+    comparePrimaryRef: (savedView && typeof savedView.comparePrimaryRef === "string") ? savedView.comparePrimaryRef : "",
+    compareMapMode: (() => {
+      const m = savedView && savedView.compareMapMode === "base" ? "normal" : (savedView && savedView.compareMapMode);
+      return ["diff", "mean", "merge", "normal"].includes(m) ? m : "diff";
+    })(),
+    compareChartStyle: (savedView && (savedView.compareChartStyle === "diff" || savedView.compareChartStyle === "abs")) ? savedView.compareChartStyle : "abs",
+    lastCompareData: null,
+    compareAbort: null,
+    compareReqId: 0,
+    layerSizes: { ...savedLayerSizes },
+  };
+  let _contourSizeTimer = null;
+  function layerSizeMul(k) {
+    const v = Number(state.layerSizes && state.layerSizes[k]);
+    return Number.isFinite(v) ? Math.max(0.5, Math.min(2.2, v / 100)) : 1;
+  }
+  function saveLayerSizes() {
+    try {
+      const existing = JSON.parse(localStorage.getItem(LS_LAYER_SIZES_KEY) || "{}") || {};
+      localStorage.setItem(LS_LAYER_SIZES_KEY, JSON.stringify({ ...existing, ...state.layerSizes }));
+    } catch (_e) {}
+  }
+  function syncLayerSizeControls() {
+    document.querySelectorAll("[data-lsize]").forEach(el => {
+      const k = el.dataset.lsize;
+      const v = Math.round(Number(state.layerSizes[k] ?? 100));
+      el.value = String(v);
+      const lbl = document.querySelector(`[data-lsize-val="${k}"]`);
+      if (lbl) lbl.textContent = `${v}%`;
+    });
+  }
+
+  const banner = document.getElementById("banner");
+  const bannerText = document.getElementById("bannerText");
+  const progressWrap = document.getElementById("progressWrap");
+  const progressText = document.getElementById("progressText");
+  const progressStats = document.getElementById("progressStats");
+  const progressFill = document.getElementById("progressFill");
+  const mapStage = document.getElementById("mapStage");
+  const mapRasterWrap = document.getElementById("mapRasterWrap");
+  const zoomedLayerWrap = document.getElementById("zoomedLayerWrap");
+  const vectorOverlay = document.getElementById("vectorOverlay");
+  const reliefImg = document.getElementById("reliefImg");
+  const overlayImg = document.getElementById("overlayImg");
+  const contoursImg = document.getElementById("contoursImg");
+  const zoomReliefImg = document.getElementById("zoomReliefImg");
+  const zoomOverlayImg = document.getElementById("zoomOverlayImg");
+  const zoomContoursImg = document.getElementById("zoomContoursImg");
+  const isobarsImg = document.getElementById("isobarsImg");
+  const zoomIsobarsImg = document.getElementById("zoomIsobarsImg");
+  const mapLoading = document.getElementById("mapLoading");
+  const timeSlider = document.getElementById("timeSlider");
+  const scalePanel = document.getElementById("scalePanel");
+  const btnZoomIn = document.getElementById("btnZoomIn");
+  const btnZoomOut = document.getElementById("btnZoomOut");
+  const btnZoomReset = document.getElementById("btnZoomReset");
+  const btnExpandMap = document.getElementById("btnExpandMap");
+  const expandedPointPill = document.getElementById("expandedPointPill");
+  const zoomLevelLabel = document.getElementById("zoomLevelLabel");
+  const mapZoomHint = document.getElementById("mapZoomHint");
+
+  function showBanner(html, kind = "") { bannerText.innerHTML = html; banner.className = "banner show" + (kind ? ` ${kind}` : ""); }
+  function hideBanner() { banner.className = "banner"; }
+  document.getElementById("bannerClose").addEventListener("click", hideBanner);
+
+  function escHtml(s) {
+    return String(s).replace(/[&<>"']/g, ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
+  }
+  function fmtVal(v, unit, dec = 1) {
+    if (v === null || v === undefined || Number.isNaN(Number(v))) return "–";
+    return `${Number(v).toFixed(dec).replace(".", ",")} ${unit}`;
+  }
+  function activeRunMaxHour() {
+    return Number(state.meta?.max_hour || 240);
+  }
+  function activeParamMaxHour(paramId = state.param) {
+    const rmh = activeRunMaxHour();
+    const cap = state.meta?.params?.[paramId]?.max_hour_cap;
+    return cap !== undefined && cap !== null ? Math.min(rmh, Number(cap)) : rmh;
+  }
+  function activeHours(opts = {}) {
+    const paramId = opts.param || state.param;
+    const mode = opts.mode || state.mode;
+    const pmh = activeParamMaxHour(paramId);
+    let hrs;
+    if (is24hParam(paramId)) {
+      hrs = getUtc00Hours().filter(h => h <= pmh);
+    } else if (mode !== "det") {
+      hrs = [];
+      for (let h = 0; h <= pmh; h += 6) hrs.push(h);
+    } else if (paramId === "prec3h" || paramId === "snow3h") {
+      hrs = [];
+      for (let h = 0; h <= Math.min(144, pmh); h += 3) hrs.push(h);
+    } else {
+      hrs = [];
+      for (let h = 0; h <= Math.min(144, pmh); h += 3) hrs.push(h);
+      for (let h = 150; h <= pmh; h += 6) hrs.push(h);
+    }
+    const noZero = ["sun12h", "prec3h", "prec6h", "prec12h", "prec24h", "prec48h", "snow3h", "snow6h", "snow12h", "snow24h", "snow48h"].includes(paramId);
+    if (noZero) hrs = hrs.filter(h => h > 0);
+    if (!opts.ignoreMerge && getActiveMergeRuns().length > 0) {
+      const ov = getMergeOverlapBounds();
+      if (ov.valid) hrs = hrs.filter(h => h >= ov.minH && h <= ov.maxH);
+    }
+    return hrs;
+  }
+  function snapHourToList(h, hrs) {
+    if (!hrs.length) return h;
+    if (hrs.includes(h)) return h;
+    return hrs.reduce((best, cand) => (Math.abs(cand - h) < Math.abs(best - h) || (Math.abs(cand - h) === Math.abs(best - h) && cand < best)) ? cand : best, hrs[0]);
+  }
+  function stepSize() { return (state.mode === "det" && state.hour < 144) ? 3 : 6; }
+  function scaleKey() {
+    return getActiveRefRun() ? `${state.param}__${state.mode}__diff` : `${state.param}__${state.mode}`;
+  }
+  function getScaleOverride() { return state.scaleOverrides[scaleKey()] || null; }
+  function saveScaleOverrides() { try { localStorage.setItem(LS_SCALES_KEY, JSON.stringify(state.scaleOverrides)); } catch (_e) {} }
+  function getHourMeta(hour) { return state.meta?.hours?.find(x => x.hour === hour) || null; }
+  function isCurrentCached() {
+    const c = state.meta?.cached?.[state.param];
+    if (!c) return false;
+    return state.mode === "det" ? c.det.includes(state.hour) : c.eps.includes(state.hour);
+  }
+  function setImgObjectUrl(imgEl, blob) {
+    const oldUrl = imgEl.dataset.objUrl;
+    const newUrl = URL.createObjectURL(blob);
+    imgEl.src = newUrl;
+    imgEl.dataset.objUrl = newUrl;
+    if (oldUrl) URL.revokeObjectURL(oldUrl);
+  }
+
+  const PREC_WINDOWS = { prec3h: 3, prec6h: 6, prec12h: 12, prec24h: 24, prec48h: 48 };
+  const SNOW_WINDOWS = { snow3h: 3, snow6h: 6, snow12h: 12, snow24h: 24, snow48h: 48 };
+  function isPrecParam(p) { return p === "tot_prec" || Object.prototype.hasOwnProperty.call(PREC_WINDOWS, p); }
+  function isSnowPrecParam(p) { return p === "snow_prec" || Object.prototype.hasOwnProperty.call(SNOW_WINDOWS, p); }
+  function supportsContoursParam(p) {
+    return ["t2m", "tmax24h", "tmin24h", "snowlmt", "hzerocl", "gust6h", "gust24h", "pmsl", "sun12h", "sun24h"].includes(p) || isPrecParam(p);
+  }
+  function saveViewState() {
+    try {
+      const layerIds = ["cbRelief", "cbContours", "cbIsobars", "cbBorders", "cbCities", "cbExtraCities"];
+      const layers = {};
+      for (const id of layerIds) {
+        const el = document.getElementById(id);
+        if (el) layers[id] = Boolean(el.checked);
+      }
+      const opEl = document.getElementById("opacitySlider");
+      const payload = {
+        param: state.param,
+        openTopic: state.openTopic,
+        mode: state.mode,
+        hour: state.hour,
+        threshold: state.threshold,
+        op: state.op,
+        selectedPoint: state.selectedPoint,
+        showMembers: state.showMembers,
+        runId: state.meta ? state.meta.run_id : (savedView && savedView.runId ? savedView.runId : null),
+        compareActive: state.compareActive,
+        compareRuns: state.compareRuns,
+        comparePrimaryRef: state.comparePrimaryRef,
+        compareMapMode: state.compareMapMode,
+        compareChartStyle: state.compareChartStyle,
+        layers,
+        opacity: opEl ? Number(opEl.value) : 82,
+      };
+      sessionStorage.setItem(SS_VIEW_KEY, JSON.stringify(payload));
+    } catch (_e) {}
+  }
+  function syncPrecCacheFromTot(kind, hour, paramId) {
+    const cached = state.meta?.cached;
+    if (!cached || !cached.tot_prec) return;
+    const totArr = cached.tot_prec[kind];
+    if (!Array.isArray(totArr)) return;
+    const addH = h => { if (h >= 0 && h <= activeRunMaxHour() && !totArr.includes(h)) totArr.push(h); };
+    addH(hour);
+    const w = PREC_WINDOWS[paramId];
+    if (w && hour > w) addH(hour - w);
+    const totSet = new Set(totArr);
+    for (const [pid, win] of Object.entries(PREC_WINDOWS)) {
+      if (!cached[pid] || !Array.isArray(cached[pid][kind])) continue;
+      const hrs = [0];
+      for (let h = 6; h <= MAX_HOUR; h += 6) {
+        const prev = Math.max(0, h - win);
+        if (totSet.has(h) && (prev === 0 || totSet.has(prev))) hrs.push(h);
+      }
+      cached[pid][kind] = hrs;
+    }
+  }
+  function syncSnowCacheFromTot(kind, hour, paramId) {
+    const cached = state.meta?.cached;
+    if (!cached || !cached.snow_prec) return;
+    const totArr = cached.snow_prec[kind];
+    if (!Array.isArray(totArr)) return;
+    const addH = h => { if (h >= 0 && h <= activeRunMaxHour() && !totArr.includes(h)) totArr.push(h); };
+    addH(hour);
+    const w = SNOW_WINDOWS[paramId];
+    if (w && hour > w) addH(hour - w);
+    const totSet = new Set(totArr);
+    for (const [pid, win] of Object.entries(SNOW_WINDOWS)) {
+      if (!cached[pid] || !Array.isArray(cached[pid][kind])) continue;
+      const hrs = [0];
+      for (let h = 6; h <= MAX_HOUR; h += 6) {
+        const prev = Math.max(0, h - win);
+        if (totSet.has(h) && (prev === 0 || totSet.has(prev))) hrs.push(h);
+      }
+      cached[pid][kind] = hrs;
+    }
+  }
+
+  function syncQuickScaleControls() {
+    const isScalar = state.mode !== "eps_prob" && state.mode !== "eps_spread";
+    const tempWrap = document.getElementById("tempStepWrap");
+    tempWrap.style.display = (["t2m", "tmax24h", "tmin24h"].includes(state.param) && isScalar) ? "inline-flex" : "none";
+    tempWrap.querySelectorAll("button").forEach(b => b.classList.toggle("active", Number(b.dataset.tstep) === state.tempStep));
+    const precBtn = document.getElementById("btnPrecMeteo");
+    precBtn.style.display = (isPrecParam(state.param) && isScalar) ? "inline-block" : "none";
+    const ov = getScaleOverride();
+    const isPrecMeteo = Boolean(
+      (ov && ov.palette === "prec_meteo")
+      || ((!ov || !ov.palette || ov.palette === "default") && state.precMeteo)
+    );
+    precBtn.classList.toggle("active", isPrecMeteo);
+  }
+
+  function syncScaleInputs() {
+    const ov = getScaleOverride();
+    const minEl = document.getElementById("scaleMin");
+    const maxEl = document.getElementById("scaleMax");
+    const cutEl = document.getElementById("scaleCutoff");
+    const palEl = document.getElementById("scalePalette");
+    const cfg = state.meta?.params?.[state.param];
+    if (getActiveRefRun()) {
+      minEl.placeholder = "-Auto";
+      maxEl.placeholder = "+Auto";
+      cutEl.placeholder = "±Auto";
+    } else if (cfg) {
+      minEl.placeholder = state.mode === "eps_prob" ? "0" : (state.mode === "eps_spread" ? "0" : String(cfg.default_min));
+      maxEl.placeholder = state.mode === "eps_prob" ? "100" : (state.mode === "eps_spread" ? "Auto" : String(cfg.default_max));
+      cutEl.placeholder = cfg.default_cutoff !== null ? String(cfg.default_cutoff) : "keine";
+    }
+    minEl.value = ov && ov.vmin !== null && ov.vmin !== undefined ? String(ov.vmin) : "";
+    maxEl.value = ov && ov.vmax !== null && ov.vmax !== undefined ? String(ov.vmax) : "";
+    cutEl.value = ov && ov.cutoff !== null && ov.cutoff !== undefined ? String(ov.cutoff) : "";
+    const isScalarPrec = !getActiveRefRun() && isPrecParam(state.param) && state.mode !== "eps_prob" && state.mode !== "eps_spread";
+    palEl.value = (ov && ov.palette && ov.palette !== "default")
+      ? ov.palette
+      : (isScalarPrec && state.precMeteo ? "prec_meteo" : "default");
+    document.getElementById("customScaleBadge").style.display = ov ? "inline-block" : "none";
+    syncQuickScaleControls();
+  }
+
+  function applyScale() {
+    const parseOpt = id => {
+      const s = document.getElementById(id).value.trim().replace(",", ".");
+      if (s === "") return null;
+      const n = Number(s);
+      return Number.isFinite(n) ? n : null;
+    };
+    const vmin = parseOpt("scaleMin"), vmax = parseOpt("scaleMax"), cutoff = parseOpt("scaleCutoff");
+    const palette = document.getElementById("scalePalette").value || "default";
+    if (vmin !== null && vmax !== null && vmax <= vmin) { showBanner("❌ Skalen-Maximum muss größer als das Minimum sein.", "err"); return; }
+    const isScalarPrec = !getActiveRefRun() && isPrecParam(state.param) && state.mode !== "eps_prob" && state.mode !== "eps_spread";
+    let storePal = palette;
+    if (isScalarPrec) {
+      if (palette === "prec_meteo") {
+        state.precMeteo = true;
+        try { localStorage.setItem(LS_PREC_METEO_KEY, "1"); } catch (_e) {}
+        storePal = "default";
+      } else if (palette === "default") {
+        state.precMeteo = false;
+        try { localStorage.setItem(LS_PREC_METEO_KEY, "0"); } catch (_e) {}
+      }
+    }
+    if (vmin === null && vmax === null && cutoff === null && storePal === "default") delete state.scaleOverrides[scaleKey()];
+    else state.scaleOverrides[scaleKey()] = { vmin, vmax, cutoff, palette: storePal };
+    saveScaleOverrides();
+    syncScaleInputs();
+    refreshLayer(false);
+  }
+
+  function is24hParam(paramId) {
+    return ["tmax24h", "tmin24h", "sun24h"].includes(paramId);
+  }
+
+  function getUtc00Hours() {
+    if (Array.isArray(state.meta?.utc00_hours) && state.meta.utc00_hours.length > 0) {
+      return state.meta.utc00_hours;
+    }
+    if (Array.isArray(state.meta?.hours)) {
+      const hrs = state.meta.hours
+        .filter(hm => hm.hour > 0 && typeof hm.time_utc === "string" && hm.time_utc.endsWith("T00:00:00Z"))
+        .map(hm => hm.hour);
+      if (hrs.length > 0) return hrs;
+    }
+    return [24, 48, 72, 96, 120, 144, 168];
+  }
+
+  function snapHourToUtc00(hour) {
+    const u00 = getUtc00Hours();
+    if (!u00.length) return hour;
+    if (u00.includes(hour)) return hour;
+    let best = u00[0];
+    let bestDist = Math.abs(hour - best);
+    for (const h of u00) {
+      const d = Math.abs(hour - h);
+      if (d < bestDist || (d === bestDist && h > best)) {
+        best = h;
+        bestDist = d;
+      }
+    }
+    return best;
+  }
+
+  function getTopicForParam(paramId) {
+    return PARAM_TOPICS.find(t => t.params.some(p => p.id === paramId)) || PARAM_TOPICS[0];
+  }
+
+  function getParamCacheInfo(paramId) {
+    const c = state.meta?.cached?.[paramId];
+    const cfg = state.meta?.params?.[paramId];
+    if (!c || !cfg) {
+      return { status: "unknown", count: 0, total: 0, summary: "Lade Cache-Status…" };
+    }
+    const epsOk = cfg.eps_supported !== false;
+    const useEps = state.mode !== "det" && epsOk;
+    const kind = useEps ? "eps" : "det";
+    const expected = activeHours({ param: paramId, mode: useEps ? "eps_mean" : "det", ignoreMerge: true });
+    const expSet = new Set(expected);
+    const count = (c[kind] || []).filter(h => expSet.has(h)).length;
+    const total = expected.length;
+    const status = (total > 0 && count >= total) ? "full" : (count > 0 ? "partial" : "none");
+    const kindLbl = useEps ? "EPS 50 (0,25°)" : (epsOk ? "Hauptlauf (0,1°)" : "nur Hauptlauf (0,1°)");
+    const statusLbl = status === "full" ? "vollständig im Cache" : (status === "partial" ? "teilweise im Cache" : "nicht im Cache");
+    return { status, count, total, summary: `${kindLbl}: ${count}/${total} (${statusLbl})` };
+  }
+
+  function getTopicCacheInfo(topic) {
+    const infos = topic.params.map(p => getParamCacheInfo(p.id));
+    if (infos.every(i => i.status === "unknown")) {
+      return { status: "unknown", summary: `${topic.label}: Lade Cache-Status…` };
+    }
+    const fullCnt = infos.filter(i => i.status === "full").length;
+    const partCnt = infos.filter(i => i.status === "partial").length;
+    const noneCnt = infos.filter(i => i.status === "none").length;
+    let status = "partial";
+    if (fullCnt === infos.length) status = "full";
+    else if (noneCnt === infos.length) status = "none";
+    const parts = [];
+    if (fullCnt) parts.push(`${fullCnt} im Cache`);
+    if (partCnt) parts.push(`${partCnt} teilweise`);
+    if (noneCnt) parts.push(`${noneCnt} nicht geladen`);
+    return { status, summary: `${topic.label} (${infos.length} Parameter): ${parts.join(", ")}` };
+  }
+
+  function selectParam(paramId) {
+    state.param = paramId;
+    state.openTopic = getTopicForParam(paramId).id;
+    const cfg = state.meta?.params?.[state.param];
+    if (cfg) { state.threshold = cfg.default_threshold; state.op = cfg.default_op; }
+    syncModeButtons();
+    renderParamMenu();
+    saveViewState();
+    refreshLayer();
+  }
+
+  function renderParamMenu() {
+    const topicTabsEl = document.getElementById("topicTabs");
+    const subWrapEl = document.getElementById("paramButtons");
+    if (!topicTabsEl || !subWrapEl) return;
+
+    const activeTopicId = getTopicForParam(state.param).id;
+    if (!PARAM_TOPICS.some(t => t.id === state.openTopic)) state.openTopic = activeTopicId;
+
+    topicTabsEl.innerHTML = PARAM_TOPICS.map(t => {
+      const tInfo = getTopicCacheInfo(t);
+      const isOpen = t.id === state.openTopic;
+      const hasActive = t.id === activeTopicId;
+      const cls = `topic-tab${isOpen ? " open" : ""}${hasActive ? " has-active-param" : ""}`;
+      return `<button type="button" role="tab" aria-selected="${isOpen ? "true" : "false"}" class="${cls}" data-topic="${t.id}" title="${escHtml(tInfo.summary)}"><span class="c-dot ${tInfo.status}"></span>${escHtml(t.label)}</button>`;
+    }).join("");
+
+    topicTabsEl.querySelectorAll("button[data-topic]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        const topic = PARAM_TOPICS.find(t => t.id === btn.dataset.topic);
+        if (!topic) return;
+        state.openTopic = topic.id;
+        if (topic.params.length === 1 && topic.params[0].id !== state.param) {
+          selectParam(topic.params[0].id);
+        } else {
+          renderParamMenu();
+        }
+      });
+    });
+
+    const curTopic = PARAM_TOPICS.find(t => t.id === state.openTopic) || PARAM_TOPICS[0];
+    subWrapEl.innerHTML = curTopic.params.map(p => {
+      const cInfo = getParamCacheInfo(p.id);
+      const isActive = p.id === state.param;
+      const tip = `${p.title} — ${cInfo.summary}`;
+      const badge = p.tag ? `<span class="param-det-tag">${escHtml(p.tag)}</span>` : "";
+      return `<button type="button" class="param-sub-btn${isActive ? " active" : ""}" data-param="${p.id}" title="${escHtml(tip)}"><span class="c-dot ${cInfo.status}"></span><span>${escHtml(p.label)}</span>${badge}</button>`;
+    }).join("");
+
+    subWrapEl.querySelectorAll("button[data-param]").forEach(btn => {
+      btn.addEventListener("click", () => selectParam(btn.dataset.param));
+    });
+  }
+
+  function updateCacheFooter() {
+    if (!state.meta) return;
+    renderParamMenu();
+    const c = state.meta.cached[state.param];
+    const epsOk = state.meta.params[state.param]?.eps_supported !== false;
+    if (c) {
+      const detExp = activeHours({ param: state.param, mode: "det", ignoreMerge: true });
+      const epsExp = epsOk ? activeHours({ param: state.param, mode: "eps_mean", ignoreMerge: true }) : [];
+      const detCnt = c.det.filter(h => detExp.includes(h)).length;
+      const epsCnt = epsOk ? c.eps.filter(h => epsExp.includes(h)).length : 0;
+      const epsTxt = epsOk ? `EPS ${epsCnt}/${epsExp.length}` : "EPS n. v.";
+      const capNote = activeParamMaxHour(state.param) < activeRunMaxHour() ? ` (bis +${activeParamMaxHour(state.param)}h)` : "";
+      document.getElementById("cacheStatus").textContent = `Cache (${state.meta.params[state.param].label}${capNote}): Det ${detCnt}/${detExp.length} · ${epsTxt}`;
+    }
+    document.getElementById("cacheSizeText").textContent = `Cache gesamt: ${String(state.meta.cache_mb ?? 0).replace(".", ",")} / ${state.meta.max_cache_mb ?? 12000} MB (${Math.round((state.meta.max_cache_mb ?? 12000) / 1000)} GB)`;
+  }
+
+  function syncModeButtons() {
+    const epsOk = state.meta ? (state.meta.params[state.param]?.eps_supported !== false) : true;
+    if (!epsOk && state.mode !== "det") state.mode = "det";
+    document.querySelectorAll("#modeButtons button").forEach(b => {
+      b.disabled = (b.dataset.mode !== "det") && !epsOk;
+      b.classList.toggle("active", b.dataset.mode === state.mode);
+    });
+    const scopeSel = document.getElementById("preloadScope");
+    if (scopeSel) {
+      const epsScopes = new Set(["param_eps_120h", "param_eps_12h", "param_eps"]);
+      Array.from(scopeSel.options).forEach(opt => {
+        if (epsScopes.has(opt.value)) opt.disabled = !epsOk;
+      });
+      if (!epsOk && epsScopes.has(scopeSel.value)) scopeSel.value = "all_det";
+    }
+    syncSliderBoundsForCompare();
+    renderProbBar();
+    syncScaleInputs();
+  }
+
+  function projectToSvg(lat, lon) {
+    const b = state.meta.bounds;
+    return [((lon - b.lon_min) / (b.lon_max - b.lon_min)) * state.svgW, ((b.lat_max - lat) / (b.lat_max - b.lat_min)) * state.svgH];
+  }
+  function vectorInvScale() { return 1 / Math.pow(state.zoom, 0.94); }
+  function getVisibleBounds(rectOpt) {
+    const rect = rectOpt || mapStage.getBoundingClientRect();
+    const w = Math.max(1, rect.width), h = Math.max(1, rect.height);
+    const fx0 = Math.max(0, Math.min(1, -state.panX / (w * state.zoom)));
+    const fy0 = Math.max(0, Math.min(1, -state.panY / (h * state.zoom)));
+    const fx1 = Math.max(fx0 + 1e-4, Math.min(1, (w - state.panX) / (w * state.zoom)));
+    const fy1 = Math.max(fy0 + 1e-4, Math.min(1, (h - state.panY) / (h * state.zoom)));
+    const b = state.meta.bounds;
+    return {
+      fx0, fy0, fx1, fy1,
+      lon_min: b.lon_min + fx0 * (b.lon_max - b.lon_min), lon_max: b.lon_min + fx1 * (b.lon_max - b.lon_min),
+      lat_max: b.lat_max - fy0 * (b.lat_max - b.lat_min), lat_min: b.lat_max - fy1 * (b.lat_max - b.lat_min),
+    };
+  }
+  function updateSvgViewBox(rectOpt) {
+    if (!state.meta) return;
+    const vb = getVisibleBounds(rectOpt);
+    vectorOverlay.setAttribute("viewBox", `${(vb.fx0 * state.svgW).toFixed(2)} ${(vb.fy0 * state.svgH).toFixed(2)} ${((vb.fx1 - vb.fx0) * state.svgW).toFixed(2)} ${((vb.fy1 - vb.fy0) * state.svgH).toFixed(2)}`);
+  }
+  function svgToLatLon(clientX, clientY) {
+    const rect = mapStage.getBoundingClientRect();
+    const fx = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+    const fy = Math.max(0, Math.min(1, (clientY - rect.top) / rect.height));
+    const vb = getVisibleBounds();
+    return { lat: vb.lat_max - fy * (vb.lat_max - vb.lat_min), lon: vb.lon_min + fx * (vb.lon_max - vb.lon_min) };
+  }
+  function lineToPath(coords, close = false) {
+    let d = "";
+    for (let i = 0; i < coords.length; i++) {
+      const [x, y] = projectToSvg(coords[i][1], coords[i][0]);
+      d += (i === 0 ? "M" : "L") + x.toFixed(1) + "," + y.toFixed(1);
+    }
+    return close ? d + "Z" : d;
+  }
+
+  function _ensureBorderPaths() {
+    if (!state.meta) return;
+    if (!state.bordersCountryD && !state.bordersCoastD && state.borders) {
+      const countryPaths = [], coastPaths = [];
+      for (const f of state.borders.features) {
+        const geom = f.geometry;
+        const lines = geom.type === "LineString" ? [geom.coordinates] : geom.coordinates;
+        const target = f.properties?.kind === "coast" ? coastPaths : countryPaths;
+        for (const ln of lines) target.push(lineToPath(ln, false));
+      }
+      state.bordersCoastD = coastPaths.join(" ");
+      state.bordersCountryD = countryPaths.join(" ");
+    }
+    if (!state.bordersDeD && state.deStates) {
+      const dePaths = [];
+      for (const f of state.deStates.features) {
+        const geom = f.geometry;
+        const polys = geom.type === "Polygon" ? [geom.coordinates] : geom.coordinates;
+        for (const poly of polys) if (poly[0]) dePaths.push(lineToPath(poly[0], true));
+      }
+      state.bordersDeD = dePaths.join(" ");
+    }
+  }
+
+  function buildBordersSvgAtZoom(z) {
+    if (!state.meta || !document.getElementById("cbBorders").checked) return "";
+    _ensureBorderPaths();
+    const inv = 1 / Math.pow(Math.max(1, z), 0.94);
+    const bSc = layerSizeMul("borders");
+    return `<path data-role="ifs-b-de" d="${state.bordersDeD}" fill="none" stroke="rgba(15,23,42,0.34)" stroke-width="${(0.95 * inv * bSc).toFixed(2)}" stroke-linejoin="round"/>` +
+      `<path data-role="ifs-b-coast" d="${state.bordersCoastD}" fill="none" stroke="rgba(30,58,95,0.68)" stroke-width="${(1.15 * inv * bSc).toFixed(2)}" stroke-linejoin="round"/>` +
+      `<path data-role="ifs-b-country" d="${state.bordersCountryD}" fill="none" stroke="rgba(15,23,42,0.82)" stroke-width="${(1.65 * inv * bSc).toFixed(2)}" stroke-linejoin="round"/>`;
+  }
+
+  function renderBorders() {
+    const g = document.getElementById("bordersLayer");
+    if (!g) return;
+    if (!state.meta || !document.getElementById("cbBorders").checked) { g.innerHTML = ""; return; }
+    const pDe = g.querySelector('path[data-role="ifs-b-de"]');
+    const pCoast = g.querySelector('path[data-role="ifs-b-coast"]');
+    const pCountry = g.querySelector('path[data-role="ifs-b-country"]');
+    if (pDe && pCoast && pCountry && (state.bordersCountryD || state.bordersCoastD || state.bordersDeD)) {
+      const inv = 1 / Math.pow(Math.max(1, state.zoom), 0.94);
+      const bSc = layerSizeMul("borders");
+      pDe.setAttribute("stroke-width", (0.95 * inv * bSc).toFixed(2));
+      pCoast.setAttribute("stroke-width", (1.15 * inv * bSc).toFixed(2));
+      pCountry.setAttribute("stroke-width", (1.65 * inv * bSc).toFixed(2));
+      return;
+    }
+    g.innerHTML = buildBordersSvgAtZoom(state.zoom);
+  }
+
+  let _regionHighlightRings = [];
+  let _regionHighlightD = "";
+  function renderRegionHighlight(rings) {
+    if (Array.isArray(rings)) {
+      _regionHighlightRings = rings;
+      const dParts = [];
+      for (const ring of _regionHighlightRings) {
+        if (Array.isArray(ring) && ring.length >= 3) dParts.push(lineToPath(ring, true));
+      }
+      _regionHighlightD = dParts.join(" ");
+    }
+    const g = document.getElementById("regionHighlightLayer");
+    if (!g) return;
+    if (!state.meta || !_regionHighlightD) { g.innerHTML = ""; return; }
+    const inv = vectorInvScale();
+    const swOuter = (4.4 * inv).toFixed(2);
+    const swInner = (2.4 * inv).toFixed(2);
+    const pOuter = g.querySelector('path[data-role="rh-outer"]');
+    const pInner = g.querySelector('path[data-role="rh-inner"]');
+    if (!Array.isArray(rings) && pOuter && pInner) {
+      pOuter.setAttribute("stroke-width", swOuter);
+      pInner.setAttribute("stroke-width", swInner);
+      return;
+    }
+    g.innerHTML =
+      `<path data-role="rh-outer" d="${_regionHighlightD}" fill="rgba(14,165,233,0.14)" stroke="#ffffff" stroke-width="${swOuter}" stroke-linejoin="round" opacity="0.9"/>` +
+      `<path data-role="rh-inner" d="${_regionHighlightD}" fill="none" stroke="#0284c7" stroke-width="${swInner}" stroke-linejoin="round"/>`;
+  }
+
+  function buildCitiesSvgAtZoom(z) {
+    if (!state.meta) return "";
+    const showMain = Boolean(document.getElementById("cbCities")?.checked);
+    const showExtra = Boolean(document.getElementById("cbExtraCities")?.checked);
+    if (!showMain && !showExtra) return "";
+    const inv = 1 / Math.pow(Math.max(1, z), 0.94);
+    const cSc = layerSizeMul("cities");
+    const ecSc = layerSizeMul("extraCities");
+    const halo = (2.6 * inv * cSc).toFixed(2);
+    const out = [];
+    if (showMain) {
+      for (const c of state.meta.cities) {
+        if (c.tier === 2 && z < 1.35 && !["Köln", "Frankfurt", "Stuttgart", "Leipzig", "Dresden", "Hannover", "Nürnberg", "Mailand", "Lyon", "Bordeaux", "Straßburg", "Danzig", "Krakau", "Innsbruck", "Bratislava", "Florenz", "Aalborg"].includes(c.name)) {
+          continue;
+        }
+        const [x, y] = projectToSvg(c.lat, c.lon);
+        if (x < 0 || x > state.svgW || y < 0 || y > state.svgH) continue;
+        if (c.tier === 3) {
+          const s = 4.5 * inv * cSc;
+          out.push(`<polygon points="${x.toFixed(1)},${(y - 5.2 * inv * cSc).toFixed(1)} ${(x - s).toFixed(1)},${(y + 3.5 * inv * cSc).toFixed(1)} ${(x + s).toFixed(1)},${(y + 3.5 * inv * cSc).toFixed(1)}" fill="#334155" stroke="#fff" stroke-width="${(1.0 * inv * cSc).toFixed(2)}"/>`);
+          out.push(`<text class="city-label" x="${(x + 6 * inv * cSc).toFixed(1)}" y="${(y + 3 * inv * cSc).toFixed(1)}" font-size="${(12 * inv * cSc).toFixed(2)}" style="font-style:italic;stroke-width:${halo}px">${escHtml(c.name)}</text>`);
+        } else {
+          const r = (c.tier === 1 ? 4.3 : 2.9) * inv * cSc;
+          const fs = (c.tier === 1 ? 15.5 : 12) * inv * cSc;
+          out.push(`<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${r.toFixed(2)}" fill="#0f172a" stroke="#fff" stroke-width="${(1.3 * inv * cSc).toFixed(2)}"/>`);
+          out.push(`<text class="city-label" x="${(x + r + 3 * inv * cSc).toFixed(1)}" y="${(y + 3.8 * inv * cSc).toFixed(1)}" font-size="${fs.toFixed(2)}" style="stroke-width:${halo}px">${escHtml(c.name)}</text>`);
+        }
+      }
+    }
+    if (showExtra && Array.isArray(state.meta.extra_cities)) {
+      const haloE = (2.6 * inv * ecSc).toFixed(2);
+      const r = 3.6 * inv * ecSc;
+      const fs = 12.5 * inv * ecSc;
+      for (const c of state.meta.extra_cities) {
+        const [x, y] = projectToSvg(c.lat, c.lon);
+        if (x < 0 || x > state.svgW || y < 0 || y > state.svgH) continue;
+        out.push(`<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${r.toFixed(2)}" fill="#1d4ed8" stroke="#fff" stroke-width="${(1.3 * inv * ecSc).toFixed(2)}"/>`);
+        out.push(`<text class="city-label" x="${(x + r + 3 * inv * ecSc).toFixed(1)}" y="${(y + 3.8 * inv * ecSc).toFixed(1)}" font-size="${fs.toFixed(2)}" style="fill:#1e3a8a;stroke-width:${haloE}px">${escHtml(c.name)}</text>`);
+      }
+    }
+    return out.join("");
+  }
+
+  function renderCities() {
+    const g = document.getElementById("citiesLayer");
+    if (g) g.innerHTML = buildCitiesSvgAtZoom(state.zoom);
+  }
+
+  function buildVectorsMarkupAtZoom(z) {
+    return `<g>${buildBordersSvgAtZoom(z)}</g><g>${buildCitiesSvgAtZoom(z)}</g>`;
+  }
+
+  function renderPin() {
+    const g = document.getElementById("pinLayer");
+    if (!state.meta || !state.selectedPoint) { g.innerHTML = ""; return; }
+    const inv = vectorInvScale();
+    const [x, y] = projectToSvg(state.selectedPoint.lat, state.selectedPoint.lon);
+    const xs = x.toFixed(1), ys = y.toFixed(1);
+    const c1 = g.querySelector('circle[data-role="pin-outer"]');
+    const c2 = g.querySelector('circle[data-role="pin-inner"]');
+    if (c1 && c2) {
+      c1.setAttribute("cx", xs); c1.setAttribute("cy", ys);
+      c1.setAttribute("r", (11 * inv).toFixed(2)); c1.setAttribute("stroke-width", (2.2 * inv).toFixed(2));
+      c2.setAttribute("cx", xs); c2.setAttribute("cy", ys);
+      c2.setAttribute("r", (3.2 * inv).toFixed(2)); c2.setAttribute("stroke-width", (1.4 * inv).toFixed(2));
+      return;
+    }
+    g.innerHTML =
+      `<circle data-role="pin-outer" cx="${xs}" cy="${ys}" r="${(11 * inv).toFixed(2)}" fill="rgba(220,38,38,0.22)" stroke="#dc2626" stroke-width="${(2.2 * inv).toFixed(2)}"/>` +
+      `<circle data-role="pin-inner" cx="${xs}" cy="${ys}" r="${(3.2 * inv).toFixed(2)}" fill="#dc2626" stroke="#fff" stroke-width="${(1.4 * inv).toFixed(2)}"/>`;
+  }
+
+  function renderProbBar() {
+    const bar = document.getElementById("probBar");
+    bar.classList.toggle("show", state.mode === "eps_prob");
+    if (!state.meta) return;
+    const cfg = state.meta.params[state.param];
+    document.getElementById("probUnit").textContent = cfg.unit;
+    document.getElementById("probOp").value = state.op;
+    document.getElementById("probThreshold").value = String(state.threshold);
+    const wrap = document.getElementById("presetButtons");
+    wrap.innerHTML = cfg.presets.map(p => {
+      const act = (p.op === state.op && Number(p.value) === Number(state.threshold)) ? " active" : "";
+      return `<button class="preset-btn${act}" data-val="${p.value}" data-op="${p.op}">${escHtml(p.label)}</button>`;
+    }).join("");
+    wrap.querySelectorAll("button").forEach(btn => {
+      btn.addEventListener("click", () => {
+        state.threshold = Number(btn.dataset.val);
+        state.op = btn.dataset.op;
+        renderProbBar();
+        refreshLayer();
+        refreshPoint();
+      });
+    });
+  }
+
+  function renderLegend(legend) {
+    if (!legend) return;
+    document.getElementById("legendTitle").textContent = legend.title;
+    document.getElementById("customScaleBadge").style.display = legend.custom ? "inline-block" : "none";
+    const barEl = document.getElementById("legendBar");
+    const ticksEl = document.getElementById("legendTicks");
+    if (legend.discrete && Array.isArray(legend.bins) && legend.bins.length > 0) {
+      barEl.style.background = "transparent";
+      const unit = legend.unit || "";
+      barEl.innerHTML = legend.bins.map(b => {
+        const loStr = String(b.lo).replace(".", ",");
+        const tip = b.hi !== null && b.hi !== undefined ? `${loStr} – ${String(b.hi).replace(".", ",")} ${unit}` : `≥ ${loStr} ${unit}`;
+        const cls = b.neutral ? "legend-bin neutral" : "legend-bin";
+        return `<span class="${cls}" style="background:${b.color}" title="${escHtml(tip)}"></span>`;
+      }).join("");
+      const tp = Array.isArray(legend.tickPositions) ? legend.tickPositions : [];
+      if (tp.length > 0) {
+        ticksEl.className = "legend-ticks-exact";
+        const minGap = 5.8;
+        const mustKeep = new Set(["0", "2", "5", "10", "15", "20", "25", "30", "40", "50", "60", "70", "80", "90", "100", "115", "130", "-0.5", "0.5"]);
+        const chosen = [];
+        for (let i = 0; i < tp.length; i++) {
+          const item = tp[i];
+          const isFirst = i === 0;
+          const isLast = i === tp.length - 1;
+          const isKey = mustKeep.has(String(item.label));
+          if (isFirst) { chosen.push(item); continue; }
+          const prev = chosen[chosen.length - 1];
+          const gap = item.pct - prev.pct;
+          if (isLast) {
+            if (gap < minGap && chosen.length > 1) chosen.pop();
+            chosen.push(item);
+          } else if (gap >= minGap) {
+            chosen.push(item);
+          } else if (isKey && chosen.length > 1 && !mustKeep.has(String(prev.label))) {
+            const prevPrev = chosen[chosen.length - 2];
+            if (item.pct - prevPrev.pct >= minGap) chosen[chosen.length - 1] = item;
+          }
+        }
+        ticksEl.innerHTML = chosen.map(item => {
+          const cls = item.pct <= 0.5 ? "legend-tick edge-start" : (item.pct >= 99.5 ? "legend-tick edge-end" : "legend-tick");
+          const lbl = String(item.label).replace(".", ",");
+          return `<span class="${cls}" style="left:${item.pct}%">${escHtml(lbl)}</span>`;
+        }).join("");
+        return;
+      }
+      ticksEl.className = "legend-ticks";
+      const rawTicks = legend.ticks || [];
+      const dispTicks = rawTicks.length > 16 ? rawTicks.filter((_t, i) => i === 0 || i === rawTicks.length - 1 || i % 2 === 0) : rawTicks;
+      ticksEl.innerHTML = dispTicks.map(t => `<span>${String(t).replace(".", ",")}</span>`).join("");
+      return;
+    }
+    ticksEl.className = "legend-ticks";
+    barEl.innerHTML = "";
+    const stops = legend.stops, vmin = stops[0][0], vmax = stops[stops.length - 1][0], span = Math.max(1e-6, vmax - vmin);
+    barEl.style.background = `linear-gradient(90deg, ${stops.map(s => `rgba(${s[1]},${s[2]},${s[3]},${Math.max(0.18, s[4]/255).toFixed(2)}) ${((s[0]-vmin)/span*100).toFixed(1)}%`).join(", ")})`;
+    ticksEl.innerHTML = (legend.ticks || [vmin, vmax]).map(t => {
+      const s = (legend.diff && Number(t) > 0 ? "+" : "") + String(t).replace(".", ",");
+      return `<span>${escHtml(s)}</span>`;
+    }).join("");
+  }
+
+  function updateTimeLabel() {
+    if (!state.meta) return;
+    const hm = getHourMeta(state.hour);
+    if (!hm) return;
+    const cached = isCurrentCached();
+    const utcSuffix = is24hParam(state.param) ? " · 00 UTC" : "";
+    document.getElementById("timeLabel").innerHTML =
+      `<span class="cache-dot" style="background:${cached ? "#16a34a" : "#f59e0b"}" title="${cached ? "Im Cache" : "Wird geladen"}"></span>+${hm.hour}h · ${escHtml(hm.time_short)}${utcSuffix}`;
+    updateCacheFooter();
+  }
+
+  function abortReq(key) {
+    const k = `${key}Abort`;
+    if (state[k]) { try { state[k].abort(); } catch (_e) {} state[k] = null; }
+  }
+  function newAbortSignal(key) {
+    abortReq(key);
+    const ctrl = new AbortController();
+    state[`${key}Abort`] = ctrl;
+    return ctrl.signal;
+  }
+  function clearLoading() {
+    if (state.loadingTimer) { clearTimeout(state.loadingTimer); state.loadingTimer = null; }
+    mapLoading.classList.remove("show");
+    mapStage.classList.remove("is-loading");
+  }
+  function showLoadingDelayed(text, immediate) {
+    if (state.loadingTimer) { clearTimeout(state.loadingTimer); state.loadingTimer = null; }
+    mapLoading.textContent = text;
+    if (immediate) {
+      mapLoading.classList.add("show");
+      mapStage.classList.add("is-loading");
+    } else {
+      state.loadingTimer = setTimeout(() => {
+        state.loadingTimer = null;
+        mapLoading.classList.add("show");
+        mapStage.classList.add("is-loading");
+      }, 150);
+    }
+  }
+
+  function getActiveRefRun() {
+    if (!state.compareActive || state.compareMapMode !== "diff" || !state.compareRuns.length) return "";
+    if (state.comparePrimaryRef && state.compareRuns.includes(state.comparePrimaryRef)) return state.comparePrimaryRef;
+    return state.compareRuns[0] || "";
+  }
+
+  function getActiveMeanRuns() {
+    if (!state.compareActive || state.compareMapMode !== "mean" || !state.compareRuns.length) return [];
+    return state.compareRuns.slice(0, 4);
+  }
+
+  function getActiveMergeRuns() {
+    if (!state.compareActive || state.compareMapMode !== "merge" || !state.compareRuns.length) return [];
+    return state.compareRuns.slice(0, 4);
+  }
+
+  function getMergeOverlapBounds() {
+    const pmh = activeParamMaxHour(state.param);
+    if (!state.meta) return { valid: false, minH: 0, maxH: pmh, spanH: pmh, runCount: 1, epsCount: EPS_MEMBERS };
+    const mergeRuns = getActiveMergeRuns();
+    const allIds = [state.meta.run_id, ...mergeRuns];
+    const baseMs = parseRunIsoMs(state.meta.run_id);
+    if (!baseMs || !mergeRuns.length) {
+      return { valid: true, minH: 0, maxH: pmh, spanH: pmh, runCount: allIds.length, epsCount: allIds.length * EPS_MEMBERS };
+    }
+    let maxStartMs = -Infinity;
+    let minEndMs = Infinity;
+    for (const rid of allIds) {
+      const ms = parseRunIsoMs(rid);
+      if (!ms) continue;
+      if (ms > maxStartMs) maxStartMs = ms;
+      const rInfo = (state.meta.available_runs || []).find(x => x.run_id === rid);
+      const rMaxBase = Number(rInfo?.max_hour || MAX_HOUR);
+      const cap = state.meta?.params?.[state.param]?.max_hour_cap;
+      const rMax = cap !== undefined && cap !== null ? Math.min(rMaxBase, Number(cap)) : rMaxBase;
+      const endMs = ms + rMax * 3600000;
+      if (endMs < minEndMs) minEndMs = endMs;
+    }
+    let minH = Math.ceil((maxStartMs - baseMs) / 3600000 / 6) * 6;
+    let maxH = Math.floor((minEndMs - baseMs) / 3600000 / 6) * 6;
+    minH = Math.max(0, minH);
+    maxH = Math.min(pmh, maxH);
+    if (is24hParam(state.param)) {
+      const u00 = getUtc00Hours().filter(h => h >= minH && h <= maxH);
+      if (!u00.length) {
+        return { valid: false, minH, maxH, spanH: 0, runCount: allIds.length, epsCount: allIds.length * EPS_MEMBERS };
+      }
+      minH = u00[0];
+      maxH = u00[u00.length - 1];
+    }
+    const valid = maxH >= minH;
+    return { valid, minH, maxH, spanH: valid ? (maxH - minH) : 0, runCount: allIds.length, epsCount: allIds.length * EPS_MEMBERS };
+  }
+
+  function syncSliderBoundsForCompare() {
+    if (!state.meta) return;
+    const hrs = activeHours();
+    if (!hrs.length) return;
+    state.hour = snapHourToList(state.hour, hrs);
+    timeSlider.min = "0";
+    timeSlider.max = String(hrs.length - 1);
+    timeSlider.step = "1";
+    timeSlider.value = String(hrs.indexOf(state.hour));
+  }
+
+  function parseRunIsoMs(runId) {
+    if (!runId) return 0;
+    const m = String(runId).match(/^(\d{4}-\d{2}-\d{2})T(\d{2}):(\d{2})/);
+    return m ? Date.parse(`${m[1]}T${m[2]}:${m[3]}:00Z`) : 0;
+  }
+
+  function syncCompareRunsWithMeta() {
+    if (!state.meta) return;
+    const cur = state.meta.run_id;
+    const others = (state.meta.available_runs || []).map(r => r.run_id).filter(r => r !== cur);
+    state.compareRuns = state.compareRuns.filter(r => others.includes(r)).slice(0, 4);
+    if (state.compareActive && !state.compareRuns.length && others.length) {
+      state.compareRuns = [others[0]];
+    }
+    if (!state.compareRuns.includes(state.comparePrimaryRef)) {
+      state.comparePrimaryRef = state.compareRuns[0] || "";
+    }
+  }
+
+  function renderCompareBar() {
+    const bar = document.getElementById("compareBar");
+    const btn = document.getElementById("btnCompareToggle");
+    const meanBtn = document.getElementById("btnMeanToggle");
+    const mergeBtn = document.getElementById("btnMergeToggle");
+    const listEl = document.getElementById("compareRunList");
+    const baseLbl = document.getElementById("compareBaseLabel");
+    const ovEl = document.getElementById("compareOverlapInfo");
+    const multiBtn = document.getElementById("btnOpenMultiDiff");
+    if (!bar || !btn || !listEl) return;
+    const isMean = state.compareActive && state.compareMapMode === "mean";
+    const isMerge = state.compareActive && state.compareMapMode === "merge";
+    btn.classList.toggle("active", state.compareActive && !isMean && !isMerge);
+    if (meanBtn) meanBtn.classList.toggle("mean-active", isMean);
+    if (mergeBtn) mergeBtn.classList.toggle("merge-active", isMerge);
+    bar.classList.toggle("show", state.compareActive);
+    bar.classList.toggle("mean-mode", isMean);
+    bar.classList.toggle("merge-mode", isMerge);
+    if (!state.meta) return;
+    syncCompareRunsWithMeta();
+    syncSliderBoundsForCompare();
+    const curRun = (state.meta.available_runs || []).find(r => r.run_id === state.meta.run_id);
+    const curShort = curRun ? curRun.label.replace(" (aktuell)", "") : state.meta.run_id;
+    if (baseLbl) {
+      baseLbl.textContent = isMerge
+        ? `⊕ Kombi-Lauf (${curShort} + gewählte):`
+        : (isMean
+            ? `⌀ Lauf-Mittel (${curShort} + gewählte):`
+            : (state.compareMapMode === "normal"
+                ? `Multi-Ansicht (${curShort} + gewählte):`
+                : `Aktuell (${curShort}) minus:`));
+    }
+    if (ovEl) {
+      if (isMerge && state.compareRuns.length) {
+        const ov = getMergeOverlapBounds();
+        ovEl.style.display = "inline-flex";
+        if (ov.valid) {
+          ovEl.textContent = `${ov.runCount} Hauptläufe + ${ov.epsCount} EPS · +${ov.minH}h–+${ov.maxH}h`;
+          ovEl.title = `Gemeinsamer Überlappungsbereich über ${ov.runCount} Läufe (+${ov.minH}h bis +${ov.maxH}h bezogen auf ${curShort}). Akkumulierte Mengen werden ab +${ov.minH}h neu gezählt.`;
+        } else {
+          ovEl.textContent = "⚠ Kein Überlappungsbereich";
+          ovEl.title = "Die gewählten Läufe haben keinen gemeinsamen Vorhersagezeitraum.";
+        }
+      } else {
+        ovEl.style.display = "none";
+      }
+    }
+    const baseMs = parseRunIsoMs(state.meta.run_id);
+    const others = (state.meta.available_runs || []).filter(r => r.run_id !== state.meta.run_id).slice(0, 4);
+    const colors = (window.RunCompare && window.RunCompare.RUN_COLORS) || ["#0284c7", "#ea580c", "#16a34a", "#9333ea", "#db2777"];
+    if (!others.length) {
+      listEl.innerHTML = `<span style="color:var(--muted);">Keine weiteren Läufe verfügbar (Lauf prüfen).</span>`;
+      if (multiBtn) multiBtn.disabled = true;
+      return;
+    }
+    const primary = getActiveRefRun();
+    listEl.innerHTML = others.map((r, i) => {
+      const checked = state.compareRuns.includes(r.run_id);
+      const selIdx = state.compareRuns.indexOf(r.run_id);
+      const col = colors[(selIdx >= 0 ? selIdx + 1 : i + 1) % colors.length];
+      const dh = Math.round((baseMs - parseRunIsoMs(r.run_id)) / 3600000);
+      const dhTxt = dh > 0 ? `-${dh}h` : (dh < 0 ? `+${Math.abs(dh)}h` : "0h");
+      const isPrim = checked && state.compareMapMode === "diff" && r.run_id === primary;
+      const pickBtn = (checked && state.compareRuns.length >= 2 && state.compareMapMode === "diff")
+        ? `<button type="button" class="compare-map-pick${isPrim ? " active" : ""}" data-pick-ref="${escHtml(r.run_id)}" title="Diese Differenz auf der Hauptkarte anzeigen">Karte</button>`
+        : "";
+      return `<span class="compare-run-chip${checked ? " checked" : ""}${isPrim ? " map-primary" : ""}">
+        <label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer;">
+          <input type="checkbox" data-cmp-run="${escHtml(r.run_id)}" ${checked ? "checked" : ""} />
+          <span class="compare-run-swatch" style="background:${col}"></span>
+          <span>${escHtml(r.label.replace(" (aktuell)", ""))} <small style="color:var(--muted);">(${dhTxt})</small></span>
+        </label>${pickBtn}
+      </span>`;
+    }).join("");
+    listEl.querySelectorAll("input[data-cmp-run]").forEach(cb => {
+      cb.addEventListener("change", () => {
+        const rid = cb.dataset.cmpRun;
+        if (cb.checked) {
+          if (!state.compareRuns.includes(rid) && state.compareRuns.length < 4) state.compareRuns.push(rid);
+          if (!state.comparePrimaryRef) state.comparePrimaryRef = rid;
+        } else {
+          state.compareRuns = state.compareRuns.filter(x => x !== rid);
+          if (state.comparePrimaryRef === rid) state.comparePrimaryRef = state.compareRuns[0] || "";
+        }
+        state.lastContourKey = ""; state.lastIsobarKey = "";
+        renderCompareBar();
+        syncScaleInputs();
+        refreshLayer(true);
+      });
+    });
+    listEl.querySelectorAll("button[data-pick-ref]").forEach(b => {
+      b.addEventListener("click", ev => {
+        ev.stopPropagation();
+        state.comparePrimaryRef = b.dataset.pickRef;
+        state.lastContourKey = ""; state.lastIsobarKey = "";
+        renderCompareBar();
+        syncScaleInputs();
+        refreshLayer(true);
+      });
+    });
+    document.querySelectorAll("#compareMapMode button").forEach(b => {
+      b.classList.toggle("active", b.dataset.cmap === state.compareMapMode);
+    });
+    if (multiBtn) {
+      multiBtn.disabled = !state.compareRuns.length;
+      if (state.compareMapMode === "normal") {
+        multiBtn.textContent = `⛶ Multi-Ansicht (${state.compareRuns.length + 1} Läufe)`;
+        multiBtn.title = "Alle gewählten Läufe normal nebeneinander im Großformat anzeigen (ohne Differenz)";
+      } else {
+        multiBtn.textContent = state.compareRuns.length > 1
+          ? `⛶ Multi-Diff (${state.compareRuns.length} Karten)`
+          : "⛶ Diff-Großformat";
+        multiBtn.title = "Alle gewählten Lauf-Differenzkarten nebeneinander im Großformat anzeigen";
+      }
+    }
+  }
+
+  function openMultiDiffView() {
+    if (!window.RunCompare || !state.meta || !state.compareRuns.length) return;
+    const baseMs = parseRunIsoMs(state.meta.run_id);
+    const curRun = (state.meta.available_runs || []).find(r => r.run_id === state.meta.run_id);
+    const baseRunLabel = curRun ? curRun.label.replace(" (aktuell)", "") : state.meta.run_id;
+    const refRuns = state.compareRuns.map(rid => {
+      const ro = (state.meta.available_runs || []).find(r => r.run_id === rid);
+      const dh = Math.round((baseMs - parseRunIsoMs(rid)) / 3600000);
+      return {
+        run_id: rid,
+        label: ro ? ro.label.replace(" (aktuell)", "") : rid,
+        deltaH: dh,
+        deltaText: dh > 0 ? `-${dh}h (+${state.hour}h vs. +${state.hour + dh}h)` : (dh < 0 ? `+${Math.abs(dh)}h (+${state.hour}h vs. +${state.hour + dh}h)` : "0h"),
+      };
+    });
+    const viewType = state.compareMapMode === "normal" ? "normal" : "diff";
+    const cSc = layerSizeMul("contours");
+    const normalLayerParams = buildLayerQuery(false);
+    normalLayerParams.delete("ref_run");
+    normalLayerParams.delete("mean_runs");
+    normalLayerParams.delete("merge_runs");
+    const diffLayerParams = new URLSearchParams(normalLayerParams.toString());
+    diffLayerParams.delete("step");
+    const ov = getScaleOverride();
+    if (!ov || !ov.palette || ov.palette === "default") diffLayerParams.delete("palette");
+    const baseContourParams = new URLSearchParams({
+      run: state.meta.run_id,
+      param: state.param,
+      hour: String(state.hour),
+      mode: state.mode,
+      threshold: String(state.threshold),
+      op: state.op,
+    });
+    if (Math.abs(cSc - 1) > 0.01) baseContourParams.set("cscale", cSc.toFixed(2));
+    const pLabel = state.meta.params?.[state.param]?.label || state.param;
+    const sym = state.op === "le" ? "≤" : "≥";
+    const unit = state.meta.params?.[state.param]?.unit || "";
+    const modeNames = {
+      det: "Hauptlauf (6h)",
+      eps_mean: "EPS Mittel (50)",
+      eps_p50: "EPS Median (P50)",
+      eps_p10: "EPS P10",
+      eps_p90: "EPS P90",
+      eps_spread: "EPS Spread",
+      eps_prob: `Wahrsch. P(${sym} ${String(state.threshold).replace(".", ",")} ${unit})`,
+    };
+    const hm = getHourMeta(state.hour);
+    const vbNow = state.zoom > 1.001 ? getVisibleBounds() : null;
+    const noZeroHour = ["sun12h", "prec6h", "prec12h", "prec24h", "prec48h", "snow6h", "snow12h", "snow24h", "snow48h"].includes(state.param);
+    window.RunCompare.openMultiDiffModal({
+      viewType,
+      modelLabel: "ECMWF IFS",
+      apiPrefix: "/api/ifs",
+      paramLabel: pLabel,
+      modeLabel: modeNames[state.mode] || state.mode,
+      baseRunId: state.meta.run_id,
+      baseRunLabel,
+      baseMaxHour: activeParamMaxHour(state.param),
+      noZeroHour,
+      stepMod: is24hParam(state.param) ? 24 : (state.mode === "det" ? 3 : 6),
+      refRuns,
+      hour: state.hour,
+      timeText: hm ? `+${hm.hour}h · ${hm.time_short}` : `+${state.hour}h`,
+      aspectRatio: state.meta.grid.aspect_ratio,
+      bounds: state.meta.bounds,
+      svgW: state.svgW,
+      svgH: state.svgH,
+      initialZoom: vbNow ? { zoom: state.zoom, fx0: vbNow.fx0, fy0: vbNow.fy0 } : null,
+      reliefUrl: `/api/ifs/base-relief.png?t=${encodeURIComponent(state.meta.run_id)}&w=1000`,
+      buildVectorsHtml: z => buildVectorsMarkupAtZoom(z),
+      viewBox: `0 0 ${state.svgW} ${state.svgH}`,
+      opacity: Number(document.getElementById("opacitySlider").value) / 100,
+      showRelief: document.getElementById("cbRelief").checked,
+      showContours: document.getElementById("cbContours").checked,
+      baseLayerParams: viewType === "normal" ? normalLayerParams : diffLayerParams,
+      normalLayerParams,
+      diffLayerParams,
+      baseContourParams,
+      onStep: dir => document.getElementById(dir < 0 ? "btnPrev" : "btnNext")?.click(),
+    });
+  }
+
+  function buildLayerQuery(includeBbox = false) {
+    const qs = new URLSearchParams({ run: state.meta.run_id, param: state.param, hour: String(state.hour), mode: state.mode, threshold: String(state.threshold), op: state.op });
+    const mergeRuns = getActiveMergeRuns();
+    const meanRuns = getActiveMeanRuns();
+    const refRun = getActiveRefRun();
+    if (mergeRuns.length) qs.set("merge_runs", mergeRuns.join(","));
+    else if (meanRuns.length) qs.set("mean_runs", meanRuns.join(","));
+    else if (refRun) qs.set("ref_run", refRun);
+    const ov = getScaleOverride();
+    const isScalarPrec = !refRun && isPrecParam(state.param) && state.mode !== "eps_prob" && state.mode !== "eps_spread";
+    let effPalette = (ov && ov.palette) ? ov.palette : "default";
+    if (isScalarPrec && effPalette === "default" && state.precMeteo) {
+      effPalette = "prec_meteo";
+    }
+    if (ov) {
+      if (ov.vmin !== null && ov.vmin !== undefined) qs.set("vmin", String(ov.vmin));
+      if (ov.vmax !== null && ov.vmax !== undefined) qs.set("vmax", String(ov.vmax));
+      if (ov.cutoff !== null && ov.cutoff !== undefined) qs.set("cutoff", String(ov.cutoff));
+    }
+    if (effPalette && effPalette !== "default") qs.set("palette", effPalette);
+    if (!refRun && ["t2m", "tmax24h", "tmin24h"].includes(state.param) && state.mode !== "eps_prob" && state.mode !== "eps_spread" && state.tempStep > 0) qs.set("step", String(state.tempStep));
+    if (includeBbox) {
+      const vb = getVisibleBounds();
+      qs.set("lat_min", vb.lat_min.toFixed(5)); qs.set("lat_max", vb.lat_max.toFixed(5));
+      qs.set("lon_min", vb.lon_min.toFixed(5)); qs.set("lon_max", vb.lon_max.toFixed(5));
+      qs.set("w", state.mapExpanded ? "1400" : "900");
+    } else {
+      qs.set("w", state.mapExpanded ? "1280" : "800");
+    }
+    return qs;
+  }
+
+  function syncLayerVisibility() {
+    const showRelief = document.getElementById("cbRelief").checked;
+    const showContours = document.getElementById("cbContours").checked;
+    const supportsContours = Boolean(getActiveRefRun()) || (supportsContoursParam(state.param) && state.mode !== "eps_prob" && state.mode !== "eps_spread");
+    const opVal = String(Number(document.getElementById("opacitySlider").value) / 100);
+    reliefImg.style.display = showRelief ? "block" : "none";
+    zoomReliefImg.style.display = showRelief ? "block" : "none";
+    overlayImg.style.opacity = opVal;
+    zoomOverlayImg.style.opacity = opVal;
+    contoursImg.style.display = (showContours && supportsContours) ? "block" : "none";
+    zoomContoursImg.style.display = (showContours && supportsContours) ? "block" : "none";
+    const showIso = Boolean(document.getElementById("cbIsobars")?.checked) && state.param !== "pmsl" && !getActiveRefRun();
+    if (isobarsImg) isobarsImg.style.display = showIso ? "block" : "none";
+    if (zoomIsobarsImg) zoomIsobarsImg.style.display = showIso ? "block" : "none";
+  }
+
+  function hideZoomedLayer() { zoomedLayerWrap.classList.remove("show"); }
+  function scheduleZoomedRefresh(delayMs = 180) {
+    if (state.zoomRefreshTimer) { clearTimeout(state.zoomRefreshTimer); state.zoomRefreshTimer = null; }
+    if (!state.meta || state.zoom <= 1.15) { hideZoomedLayer(); return; }
+    state.zoomRefreshTimer = setTimeout(() => { state.zoomRefreshTimer = null; refreshZoomedHighRes(); }, delayMs);
+  }
+
+  async function refreshZoomedHighRes() {
+    if (!state.meta || state.zoom <= 1.15 || !isCurrentCached()) { hideZoomedLayer(); return; }
+    const reqId = ++state.zoomReqId;
+    const signal = newAbortSignal("zoom");
+    const vb = getVisibleBounds();
+    const bboxQs = new URLSearchParams({ lat_min: vb.lat_min.toFixed(5), lat_max: vb.lat_max.toFixed(5), lon_min: vb.lon_min.toFixed(5), lon_max: vb.lon_max.toFixed(5), w: state.mapExpanded ? "1400" : "900" });
+    const layerQs = buildLayerQuery(true);
+    const contourQs = new URLSearchParams({ run: state.meta.run_id, param: state.param, hour: String(state.hour), mode: state.mode, lat_min: vb.lat_min.toFixed(5), lat_max: vb.lat_max.toFixed(5), lon_min: vb.lon_min.toFixed(5), lon_max: vb.lon_max.toFixed(5), w: state.mapExpanded ? "1400" : "900" });
+    const cSc = layerSizeMul("contours");
+    if (Math.abs(cSc - 1) > 0.01) contourQs.set("cscale", cSc.toFixed(2));
+    const mergeRuns = getActiveMergeRuns();
+    const meanRuns = getActiveMeanRuns();
+    const refRun = getActiveRefRun();
+    if (mergeRuns.length) { contourQs.set("merge_runs", mergeRuns.join(",")); contourQs.set("threshold", String(state.threshold)); contourQs.set("op", state.op); }
+    else if (meanRuns.length) { contourQs.set("mean_runs", meanRuns.join(",")); contourQs.set("threshold", String(state.threshold)); contourQs.set("op", state.op); }
+    else if (refRun) { contourQs.set("ref_run", refRun); contourQs.set("threshold", String(state.threshold)); contourQs.set("op", state.op); }
+    const supportsContours = document.getElementById("cbContours").checked && (Boolean(refRun) || (supportsContoursParam(state.param) && state.mode !== "eps_prob" && state.mode !== "eps_spread"));
+    const wantIso = Boolean(document.getElementById("cbIsobars")?.checked) && state.param !== "pmsl" && !refRun;
+    try {
+      const promises = [fetch(`/api/ifs/base-relief.png?${bboxQs}`, { signal }), fetch(`/api/ifs/layer.png?${layerQs}`, { signal })];
+      if (supportsContours) promises.push(fetch(`/api/ifs/contours.png?${contourQs}`, { signal }));
+      if (wantIso) {
+        const isoQs = new URLSearchParams({ run: state.meta.run_id, hour: String(state.hour), mode: state.mode, lat_min: vb.lat_min.toFixed(5), lat_max: vb.lat_max.toFixed(5), lon_min: vb.lon_min.toFixed(5), lon_max: vb.lon_max.toFixed(5), w: state.mapExpanded ? "1400" : "900" });
+        if (Math.abs(cSc - 1) > 0.01) isoQs.set("cscale", cSc.toFixed(2));
+        if (mergeRuns.length) isoQs.set("merge_runs", mergeRuns.join(","));
+        else if (meanRuns.length) isoQs.set("mean_runs", meanRuns.join(","));
+        promises.push(fetch(`/api/ifs/isobars.png?${isoQs}`, { signal }));
+      }
+      const resps = await Promise.all(promises);
+      if (reqId !== state.zoomReqId || state.zoom <= 1.15 || !resps[0].ok || !resps[1].ok) return;
+      const blobs = await Promise.all(resps.map(r => (r.ok ? r.blob() : null)));
+      if (reqId !== state.zoomReqId || state.zoom <= 1.15) return;
+      if (blobs[0]) setImgObjectUrl(zoomReliefImg, blobs[0]);
+      if (blobs[1]) setImgObjectUrl(zoomOverlayImg, blobs[1]);
+      let bIdx = 2;
+      if (supportsContours) { if (blobs[bIdx]) setImgObjectUrl(zoomContoursImg, blobs[bIdx]); bIdx += 1; }
+      if (wantIso && blobs[bIdx] && zoomIsobarsImg) setImgObjectUrl(zoomIsobarsImg, blobs[bIdx]);
+      syncLayerVisibility();
+      zoomedLayerWrap.classList.add("show");
+    } catch (_e) {}
+  }
+
+  let _lastCitiesZoom = 0;
+  let _citiesSettleTimer = null;
+  function clampPan(rectOpt) {
+    const rect = rectOpt || mapStage.getBoundingClientRect();
+    if (state.zoom <= 1.001) { state.zoom = 1; state.panX = 0; state.panY = 0; return rect; }
+    state.panX = Math.min(0, Math.max(rect.width * (1 - state.zoom), state.panX));
+    state.panY = Math.min(0, Math.max(rect.height * (1 - state.zoom), state.panY));
+    return rect;
+  }
+  function applyZoomTransform(rerenderVectors = true, triggerHighRes = true) {
+    const rect = clampPan();
+    mapRasterWrap.style.transform = `translate(${state.panX.toFixed(2)}px, ${state.panY.toFixed(2)}px) scale(${state.zoom.toFixed(4)})`;
+    updateSvgViewBox(rect);
+    zoomLevelLabel.textContent = `${state.zoom.toFixed(1).replace(".", ",")}×`;
+    btnZoomOut.disabled = state.zoom <= 1.001;
+    btnZoomReset.disabled = state.zoom <= 1.001;
+    btnZoomIn.disabled = state.zoom >= state.maxZoom - 0.001;
+    mapStage.classList.toggle("zoomed", state.zoom > 1.001);
+    mapZoomHint.textContent = state.zoom > 1.001 ? "Ziehen: Verschieben · Mausrad: Zoom · Klick: Punkt-Analyse" : "Mausrad: Zoom · Klick: Punkt-Analyse";
+    if (rerenderVectors) {
+      renderBorders();
+      renderRegionHighlight();
+      if (!_lastCitiesZoom || Math.abs(state.zoom - _lastCitiesZoom) / _lastCitiesZoom >= 0.05) {
+        _lastCitiesZoom = state.zoom;
+        if (_citiesSettleTimer) { clearTimeout(_citiesSettleTimer); _citiesSettleTimer = null; }
+        renderCities();
+      } else {
+        if (_citiesSettleTimer) clearTimeout(_citiesSettleTimer);
+        _citiesSettleTimer = setTimeout(() => {
+          _citiesSettleTimer = null;
+          _lastCitiesZoom = state.zoom;
+          renderCities();
+        }, 120);
+      }
+      renderPin();
+    }
+    if (triggerHighRes) { hideZoomedLayer(); scheduleZoomedRefresh(180); }
+  }
+  function zoomAt(newZoom, anchorX, anchorY) {
+    const oldZoom = state.zoom, clamped = Math.max(state.minZoom, Math.min(state.maxZoom, newZoom));
+    if (Math.abs(clamped - oldZoom) < 0.0005) return;
+    const rect = mapStage.getBoundingClientRect();
+    const ax = anchorX !== undefined ? anchorX : rect.width / 2, ay = anchorY !== undefined ? anchorY : rect.height / 2;
+    const mapX = (ax - state.panX) / oldZoom, mapY = (ay - state.panY) / oldZoom;
+    state.zoom = clamped; state.panX = ax - mapX * clamped; state.panY = ay - mapY * clamped;
+    applyZoomTransform(true, true);
+  }
+
+  async function refreshContours(force = false) {
+    if (!state.meta) return;
+    syncLayerVisibility();
+    if (!document.getElementById("cbContours").checked) return;
+    const mergeRuns = getActiveMergeRuns();
+    const meanRuns = getActiveMeanRuns();
+    const refRun = getActiveRefRun();
+    const cSc = layerSizeMul("contours");
+    const supports = Boolean(refRun) || (supportsContoursParam(state.param) && state.mode !== "eps_prob" && state.mode !== "eps_spread");
+    if (!supports) { state.lastContourKey = ""; state.lastIsobarKey = ""; return; }
+    const ckey = `${state.meta.run_id}|${refRun}|${meanRuns.join(",")}|${mergeRuns.join(",")}|${state.param}|${state.hour}|${state.mode}|${state.mode === "eps_prob" ? state.threshold + state.op : ""}|${state.mapExpanded ? 1280 : 800}|${cSc.toFixed(2)}`;
+    if (!force && ckey === state.lastContourKey && contoursImg.src) return;
+    const reqId = ++state.contourReqId;
+    const signal = newAbortSignal("contour");
+    const qs = new URLSearchParams({ run: state.meta.run_id, param: state.param, hour: String(state.hour), mode: state.mode, w: state.mapExpanded ? "1280" : "800" });
+    if (Math.abs(cSc - 1) > 0.01) qs.set("cscale", cSc.toFixed(2));
+    if (mergeRuns.length) { qs.set("merge_runs", mergeRuns.join(",")); qs.set("threshold", String(state.threshold)); qs.set("op", state.op); }
+    else if (meanRuns.length) { qs.set("mean_runs", meanRuns.join(",")); qs.set("threshold", String(state.threshold)); qs.set("op", state.op); }
+    else if (refRun) { qs.set("ref_run", refRun); qs.set("threshold", String(state.threshold)); qs.set("op", state.op); }
+    try {
+      const resp = await fetch(`/api/ifs/contours.png?${qs}`, { signal });
+      if (reqId !== state.contourReqId || !resp.ok) return;
+      const blob = await resp.blob();
+      if (reqId !== state.contourReqId) return;
+      setImgObjectUrl(contoursImg, blob);
+      state.lastContourKey = ckey;
+      syncLayerVisibility();
+    } catch (_e) {}
+  }
+
+  async function refreshIsobars(force = false) {
+    if (!state.meta) return;
+    syncLayerVisibility();
+    const wantIso = Boolean(document.getElementById("cbIsobars")?.checked) && state.param !== "pmsl" && !getActiveRefRun();
+    if (!wantIso || !isobarsImg) { state.lastIsobarKey = ""; return; }
+    const mergeRuns = getActiveMergeRuns();
+    const meanRuns = getActiveMeanRuns();
+    const cSc = layerSizeMul("contours");
+    const ikey = `${state.meta.run_id}|${meanRuns.join(",")}|${mergeRuns.join(",")}|${state.hour}|${state.mode === "det" ? "det" : "eps"}|${state.mapExpanded ? 1280 : 800}|${cSc.toFixed(2)}`;
+    if (!force && ikey === state.lastIsobarKey && isobarsImg.src) return;
+    const reqId = ++state.isobarReqId;
+    const signal = newAbortSignal("isobar");
+    const qs = new URLSearchParams({ run: state.meta.run_id, hour: String(state.hour), mode: state.mode, w: state.mapExpanded ? "1280" : "800" });
+    if (Math.abs(cSc - 1) > 0.01) qs.set("cscale", cSc.toFixed(2));
+    if (mergeRuns.length) qs.set("merge_runs", mergeRuns.join(","));
+    else if (meanRuns.length) qs.set("mean_runs", meanRuns.join(","));
+    try {
+      const resp = await fetch(`/api/ifs/isobars.png?${qs}`, { signal });
+      if (reqId !== state.isobarReqId || !resp.ok) return;
+      const blob = await resp.blob();
+      if (reqId !== state.isobarReqId) return;
+      setImgObjectUrl(isobarsImg, blob);
+      state.lastIsobarKey = ikey;
+      syncLayerVisibility();
+    } catch (_e) {}
+  }
+
+  async function refreshLayer(updateContours = true) {
+    if (!state.meta) return;
+    saveViewState();
+    const reqId = ++state.layerReqId;
+    const signal = newAbortSignal("layer");
+    const hour = state.hour;
+    const cached = isCurrentCached();
+
+    abortReq("zoom");
+    hideZoomedLayer();
+    abortReq("point");
+    if (updateContours) {
+      abortReq("contour");
+      contoursImg.style.display = "none";
+      state.lastContourKey = ""; state.lastIsobarKey = "";
+    }
+
+    updateTimeLabel();
+    syncLayerVisibility();
+    if (updateContours && !cached) contoursImg.style.display = "none";
+
+    const mergeRuns = getActiveMergeRuns();
+    const meanRuns = getActiveMeanRuns();
+    const refRun = getActiveRefRun();
+    const isMulti = Boolean(refRun) || meanRuns.length > 0 || mergeRuns.length > 0;
+    const pLabel = state.meta.params?.[state.param]?.label || state.param;
+    const loadMsg = mergeRuns.length
+      ? `⏳ Berechne IFS Kombi-Lauf (${mergeRuns.length + 1} Läufe, ${pLabel} +${hour}h)…`
+      : (meanRuns.length
+          ? `⏳ Berechne IFS Lauf-Mittel (${meanRuns.length + 1} Läufe, ${pLabel} +${hour}h)…`
+          : (refRun
+              ? `⏳ Berechne IFS Lauf-Differenz (${pLabel} +${hour}h)…`
+              : (cached
+                  ? `⏳ Rendere ${pLabel} +${hour}h…`
+                  : (state.mode === "det"
+                      ? `⏳ Lade IFS ${pLabel} +${hour}h…`
+                      : `⏳ Lade 50 IFS-EPS Member (${pLabel}) +${hour}h…`))));
+    showLoadingDelayed(loadMsg, !cached || isMulti);
+
+    if (cached && !isMulti && updateContours) { refreshContours(false); refreshIsobars(false); }
+
+    try {
+      const resp = await fetch(`/api/ifs/layer.png?${buildLayerQuery(false)}`, { signal });
+      if (reqId !== state.layerReqId) return;
+      if (!resp.ok) {
+        let msg = `HTTP ${resp.status}`;
+        try { const txt = await resp.text(); const j = JSON.parse(txt); msg = j.error || txt || msg; } catch (_e) {}
+        throw new Error(msg);
+      }
+      const legHeader = resp.headers.get("X-Legend-JSON");
+      if (legHeader) renderLegend(JSON.parse(decodeURIComponent(legHeader)));
+      const blob = await resp.blob();
+      if (reqId !== state.layerReqId) return;
+      setImgObjectUrl(overlayImg, blob);
+      const c = state.meta.cached[state.param];
+      if (!isMulti) {
+        if (isPrecParam(state.param)) {
+          syncPrecCacheFromTot(state.mode === "det" ? "det" : "eps", hour, state.param);
+        } else if (isSnowPrecParam(state.param)) {
+          syncSnowCacheFromTot(state.mode === "det" ? "det" : "eps", hour, state.param);
+        } else if (c) {
+          if (state.mode === "det") { if (!c.det.includes(hour)) c.det.push(hour); }
+          else { if (!c.eps.includes(hour)) c.eps.push(hour); }
+        }
+      }
+      updateTimeLabel();
+      if (!cached || isMulti) {
+        if (!cached) state.cacheVersion += 1;
+        syncCacheStatusFromServer(true);
+      }
+      if (updateContours && (!cached || isMulti)) { refreshContours(false); refreshIsobars(false); }
+      if (state.zoom > 1.15) { hideZoomedLayer(); scheduleZoomedRefresh(0); }
+      refreshPoint();
+      if (regionCtrl && regionCtrl.isActive()) regionCtrl.refresh(false);
+      if (window.RunCompare && window.RunCompare.isMultiDiffOpen()) openMultiDiffView();
+    } catch (err) {
+      if (err && err.name === "AbortError") return;
+      if (reqId !== state.layerReqId) return;
+      showBanner(`${isMulti ? "ℹ️ " : "❌ Fehler beim Laden: "}${escHtml(err.message || String(err))}`, isMulti ? "" : "err");
+      if (isMulti) {
+        refreshPoint();
+        if (regionCtrl && regionCtrl.isActive()) regionCtrl.refresh(false);
+        if (window.RunCompare && window.RunCompare.isMultiDiffOpen()) openMultiDiffView();
+      }
+    } finally {
+      if (reqId === state.layerReqId) clearLoading();
+    }
+  }
+
+  function computeNiceIntAxis(rawMin, rawMax, unit) {
+    if (unit === "%") return { yMin: 0, yMax: 100, ticks: [0, 25, 50, 75, 100] };
+    const allowNegative = (unit === "°C") || (rawMin < 0);
+    const lo = allowNegative ? rawMin : Math.max(0, rawMin);
+    const hi = Math.max(lo, rawMax);
+    const span = hi - lo;
+    const padTop = span > 0 ? span * 0.08 : 1;
+    const padBot = allowNegative ? (span > 0 ? span * 0.08 : 1) : 0;
+    const pMin = allowNegative ? (lo - padBot) : Math.max(0, lo - (lo > 0 ? span * 0.06 : 0));
+    const pMax = hi + padTop;
+    const candidates = [1, 2, 5, 10, 15, 20, 25, 50, 100, 200];
+    let step = candidates.find(s => (Math.ceil(pMax / s) - Math.floor(pMin / s)) <= 6);
+    if (!step) step = Math.max(1, Math.ceil((pMax - pMin) / 5));
+    let yMin = Math.floor(pMin / step) * step;
+    if (!allowNegative) yMin = Math.max(0, yMin);
+    let yMax = Math.ceil(pMax / step) * step;
+    if (yMax <= yMin) yMax = yMin + step;
+    const ticks = [];
+    for (let v = yMin; v <= yMax + 1e-6; v += step) ticks.push(Math.round(v));
+    return { yMin, yMax, ticks };
+  }
+
+  function formatAxisDayTime(ts, hour) {
+    const pt = ts.find(p => p.hour === hour) || state.meta?.hours?.find(hm => hm.hour === hour);
+    const raw = pt?.time_short || "";
+    const m = raw.match(/^([A-Za-zÄÖÜäöü]{2}),?\s+\d{2}\.\d{2}\.\s+(\d{2}:\d{2})/);
+    return m ? `${m[1]} ${m[2]}` : "";
+  }
+
+  function buildMemberHistogramSvg(members, detVal, unit, threshold, showThr, opts = {}) {
+    const large = Boolean(opts && opts.large);
+    const runColors = (window.RunCompare && window.RunCompare.RUN_COLORS) || ["#0284c7", "#ea580c", "#16a34a", "#9333ea", "#db2777"];
+    const runLabels = Array.isArray(opts.runLabels) ? opts.runLabels : null;
+    const detValues = Array.isArray(opts.detValues) ? opts.detValues.filter(dv => dv !== null && dv !== undefined && (typeof dv === "object" ? (dv.value !== null && dv.value !== undefined) : true)) : null;
+    const runIdxArr = Array.isArray(opts.memberRunIndices) ? opts.memberRunIndices : null;
+    const items = [];
+    for (let i = 0; i < (members || []).length; i++) {
+      const v = members[i];
+      if (v !== null && v !== undefined) items.push({ v: Number(v), rIdx: runIdxArr ? (Number(runIdxArr[i]) || 0) : -1 });
+    }
+    items.sort((a, b) => a.v - b.v);
+    if (!items.length) return `<div class="placeholder">Keine gültigen Ensemble-Werte an diesem Punkt.</div>`;
+    const W = large ? 860 : 420;
+    const H = large ? 350 : 148;
+    const padL = large ? 56 : 42, padR = large ? 22 : 12, padT = large ? 24 : 16, padB = large ? 36 : 24;
+    const fs = large ? 12 : 9.5;
+    const plotW = W - padL - padR, plotH = H - padT - padB;
+    const allVals = items.map(it => it.v);
+    if (detValues && detValues.length) {
+      for (const dv of detValues) allVals.push(Number(typeof dv === "object" ? dv.value : dv));
+    } else if (detVal !== null && detVal !== undefined) allVals.push(detVal);
+    if (showThr && Number.isFinite(threshold)) allVals.push(threshold);
+    const { yMin, yMax, ticks } = computeNiceIntAxis(Math.min(...allVals), Math.max(...allVals), unit);
+    const xOf = i => padL + ((i + 0.5) / items.length) * plotW;
+    const yOf = v => padT + plotH - ((v - yMin) / (yMax - yMin)) * plotH;
+    const parts = [];
+    for (const val of ticks) {
+      const y = yOf(val);
+      parts.push(`<line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}" stroke="#e6ebf1" stroke-width="1"/>`);
+      parts.push(`<text x="${padL - 6}" y="${(y + (large ? 4 : 3.5)).toFixed(1)}" text-anchor="end" font-size="${fs}" fill="#64748b">${String(val)}</text>`);
+    }
+    const barW = Math.max(large ? 5 : 1.8, (plotW / items.length) * 0.72);
+    items.forEach((it, i) => {
+      const x = xOf(i) - barW / 2, yBase = yOf(Math.max(yMin, Math.min(yMax, 0))), yVal = yOf(it.v);
+      const vTxt = `${it.v.toFixed(1).replace(".", ",")} ${unit}`;
+      const col = it.rIdx >= 0 ? runColors[it.rIdx % runColors.length] : "#60a5fa";
+      const rTxt = (it.rIdx >= 0 && runLabels && runLabels[it.rIdx]) ? ` (${runLabels[it.rIdx]})` : "";
+      parts.push(`<rect x="${x.toFixed(1)}" y="${Math.min(yBase, yVal).toFixed(1)}" width="${barW.toFixed(1)}" height="${Math.max(2, Math.abs(yBase - yVal)).toFixed(1)}" rx="${large ? 1.8 : 1.0}" fill="${col}" opacity="0.82"><title>Rang ${i + 1}${escHtml(rTxt)}: ${escHtml(vTxt)}</title></rect>`);
+    });
+    if (detValues && detValues.length) {
+      detValues.forEach((dv, rIdx) => {
+        const val = Number(typeof dv === "object" ? dv.value : dv);
+        const dy = yOf(val);
+        const col = runColors[rIdx % runColors.length];
+        const lbl = (typeof dv === "object" && dv.label) ? dv.label : ((runLabels && runLabels[rIdx]) ? runLabels[rIdx] : `Lauf ${rIdx + 1}`);
+        parts.push(`<line x1="${padL}" y1="${dy.toFixed(1)}" x2="${W - padR}" y2="${dy.toFixed(1)}" stroke="${col}" stroke-width="${large ? 2.1 : 1.6}" stroke-dasharray="5,3"/>`);
+        const tx = rIdx % 2 === 0 ? padL + 6 : W - padR - 6;
+        const anchor = rIdx % 2 === 0 ? "start" : "end";
+        parts.push(`<text x="${tx}" y="${Math.max(padT + fs, dy - 3).toFixed(1)}" text-anchor="${anchor}" font-size="${large ? 11 : 8.8}" font-weight="600" fill="${col}">${escHtml(lbl)}: ${val.toFixed(1).replace(".", ",")} ${unit}</text>`);
+      });
+    } else if (detVal !== null && detVal !== undefined) {
+      const dy = yOf(detVal);
+      parts.push(`<line x1="${padL}" y1="${dy.toFixed(1)}" x2="${W - padR}" y2="${dy.toFixed(1)}" stroke="#0f172a" stroke-width="${large ? 2.2 : 1.8}" stroke-dasharray="5,3"/>`);
+      parts.push(`<text x="${padL + 6}" y="${Math.max(padT + fs, dy - 4).toFixed(1)}" font-size="${fs}" font-weight="600" fill="#0f172a">Hauptlauf: ${detVal.toFixed(1).replace(".", ",")} ${unit}</text>`);
+    }
+    if (showThr && Number.isFinite(threshold)) {
+      const ty = yOf(threshold);
+      parts.push(`<line x1="${padL}" y1="${ty.toFixed(1)}" x2="${W - padR}" y2="${ty.toFixed(1)}" stroke="#dc2626" stroke-width="${large ? 2.0 : 1.5}" stroke-dasharray="3,2"/>`);
+      parts.push(`<text x="${W - padR - 4}" y="${Math.max(padT + fs, ty - 4).toFixed(1)}" text-anchor="end" font-size="${fs}" fill="#dc2626">Schwelle ${String(threshold).replace(".", ",")} ${unit}</text>`);
+    }
+    parts.push(`<text x="${(padL + W - padR) / 2}" y="${H - (large ? 10 : 6)}" text-anchor="middle" font-size="${fs}" fill="#64748b">${items.length} Ensemble-Member (sortiert${detValues && detValues.length ? ", farbig nach Lauf" : ""})</text>`);
+    parts.push(`<rect x="${padL}" y="${padT}" width="${plotW}" height="${plotH}" fill="none" stroke="#cbd5e1" stroke-width="1"/>`);
+    return `<svg viewBox="0 0 ${W} ${H}">${parts.join("")}</svg>`;
+  }
+
+  function buildProbTimeseriesSvg(ts, op, threshold, unit, activeHour, opts = {}) {
+    const large = Boolean(opts && opts.large);
+    const minH = Number.isFinite(Number(opts.minH)) ? Number(opts.minH) : 0;
+    const maxH = Number.isFinite(Number(opts.maxH)) ? Number(opts.maxH) : MAX_HOUR;
+    const spanH = Math.max(6, maxH - minH);
+    const probPts = ts.filter(p => p.eps_prob !== null && p.eps_prob !== undefined);
+    if (!probPts.length) return `<div class="placeholder">Noch keine Ensemble-Zeitschritte im Cache – nutze „Vorladen“ oben rechts.</div>`;
+    const W = large ? 860 : 420;
+    const H = large ? 340 : 148;
+    const padL = large ? 56 : 42, padR = large ? 28 : 18, padT = large ? 22 : 14, padB = large ? 48 : 36;
+    const fs = large ? 12 : 9.5;
+    const plotW = W - padL - padR, plotH = H - padT - padB;
+    const xOf = h => padL + ((h - minH) / spanH) * plotW;
+    const yOf = v => padT + plotH - (v / 100) * plotH;
+    const parts = [];
+    for (const val of [0, 25, 50, 75, 100]) {
+      const y = yOf(val);
+      parts.push(`<line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}" stroke="#e6ebf1" stroke-width="1"/>`);
+      parts.push(`<text x="${padL - 6}" y="${(y + (large ? 4 : 3.5)).toFixed(1)}" text-anchor="end" font-size="${fs}" fill="#64748b">${val} %</text>`);
+    }
+    const tickStep = large ? (spanH <= 72 ? 12 : 24) : (spanH <= 96 ? 24 : 48);
+    const tickHours = [];
+    for (let h = minH; h <= maxH; h += tickStep) tickHours.push(h);
+    if (tickHours[tickHours.length - 1] !== maxH && (maxH - tickHours[tickHours.length - 1]) >= tickStep * 0.4) tickHours.push(maxH);
+    for (const h of tickHours) {
+      const x = xOf(h);
+      const dtLbl = formatAxisDayTime(ts, h);
+      parts.push(`<line x1="${x.toFixed(1)}" y1="${padT}" x2="${x.toFixed(1)}" y2="${H - padB}" stroke="#f1f5f9" stroke-width="1"/>`);
+      if (dtLbl && (h !== maxH || !large)) {
+        parts.push(`<text x="${x.toFixed(1)}" y="${H - (large ? 26 : 20)}" text-anchor="middle" font-size="${large ? 11 : 8.5}" font-weight="600" fill="#334155">${escHtml(dtLbl)}</text>`);
+        parts.push(`<text x="${x.toFixed(1)}" y="${H - (large ? 10 : 8)}" text-anchor="middle" font-size="${large ? 10.5 : 8.3}" fill="#64748b">+${h}h</text>`);
+      } else {
+        parts.push(`<text x="${x.toFixed(1)}" y="${H - (large ? 10 : 10)}" text-anchor="middle" font-size="${large ? 10.5 : 9}" fill="#64748b">+${h}h</text>`);
+      }
+    }
+    if (activeHour >= minH && activeHour <= maxH) {
+      parts.push(`<line x1="${xOf(activeHour).toFixed(1)}" y1="${padT}" x2="${xOf(activeHour).toFixed(1)}" y2="${padT + plotH}" stroke="#64748b" stroke-width="1.2" stroke-dasharray="3,2"/>`);
+    }
+    if (probPts.length >= 2) {
+      const linePts = probPts.map(p => `${xOf(p.hour).toFixed(1)},${yOf(p.eps_prob).toFixed(1)}`).join(" ");
+      const areaPts = `${xOf(probPts[0].hour).toFixed(1)},${yOf(0).toFixed(1)} ${linePts} ${xOf(probPts[probPts.length - 1].hour).toFixed(1)},${yOf(0).toFixed(1)}`;
+      parts.push(`<polygon points="${areaPts}" fill="#7c3aed" opacity="0.18"/>`);
+      parts.push(`<polyline points="${linePts}" fill="none" stroke="#7c3aed" stroke-width="${large ? 2.6 : 2.1}" stroke-linejoin="round"/>`);
+    }
+    const sym = op === "le" ? "≤" : "≥";
+    for (const p of probPts) {
+      const cx = xOf(p.hour), cy = yOf(p.eps_prob);
+      const isAct = p.hour === activeHour;
+      const r = isAct ? (large ? 5.5 : 4.5) : (large ? 3.3 : 2.5);
+      const pTxt = `${String(p.eps_prob).replace(".", ",")} %`;
+      parts.push(`<circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${r}" fill="${isAct ? "#a855f7" : "#7c3aed"}" stroke="#fff" stroke-width="1.2"><title>+${p.hour}h (${escHtml(p.time_short || "")}): P(${sym} ${threshold} ${unit}) = ${escHtml(pTxt)}</title></circle>`);
+      if (isAct || (large && probPts.length <= 20)) {
+        const ty = Math.max(padT + fs, cy - (isAct ? 9 : 7));
+        parts.push(`<text x="${cx.toFixed(1)}" y="${ty.toFixed(1)}" text-anchor="middle" font-size="${isAct ? fs : 10}" font-weight="${isAct ? "700" : "500"}" fill="${isAct ? "#7c3aed" : "#64748b"}">${Math.round(p.eps_prob)}%</text>`);
+      }
+    }
+    parts.push(`<rect x="${padL}" y="${padT}" width="${plotW}" height="${plotH}" fill="none" stroke="#cbd5e1" stroke-width="1"/>`);
+    return `<svg viewBox="0 0 ${W} ${H}">${parts.join("")}</svg>`;
+  }
+
+  function buildTimeseriesSvg(ts, unit, activeHour, opts = {}) {
+    const dec = (opts && Number.isFinite(Number(opts.decimals))) ? Number(opts.decimals) : 1;
+    const large = Boolean(opts && opts.large);
+    const showMembers = Boolean(opts && opts.showMembers);
+    const showThr = Boolean(opts && opts.showThreshold && Number.isFinite(Number(opts.threshold)));
+    const thrVal = showThr ? Number(opts.threshold) : null;
+    const minH = Number.isFinite(Number(opts.minH)) ? Number(opts.minH) : 0;
+    const maxH = Number.isFinite(Number(opts.maxH)) ? Number(opts.maxH) : MAX_HOUR;
+    const spanH = Math.max(6, maxH - minH);
+    const detRunLabels = Array.isArray(opts.detRunLabels) ? opts.detRunLabels : null;
+    const runColors = (window.RunCompare && window.RunCompare.RUN_COLORS) || ["#0284c7", "#ea580c", "#16a34a", "#9333ea", "#db2777"];
+    const hasAnyDetArr = ts.some(p => Array.isArray(p.det_runs) && p.det_runs.some(v => v !== null && v !== undefined));
+    if (!hasAnyDetArr && !ts.some(p => p.det !== null || p.eps_p50 !== null)) return `<div class="placeholder">Noch keine Zeitschritte im Cache – nutze „Vorladen“ oben rechts.</div>`;
+    const W = large ? 860 : 420;
+    const H = large ? 370 : 168;
+    const padL = large ? 58 : 46, padR = large ? 28 : 22, padT = large ? 20 : 12, padB = large ? 48 : 38;
+    const fs = large ? 12 : 9.5;
+    const plotW = W - padL - padR, plotH = H - padT - padB;
+    const vals = [];
+    for (const p of ts) {
+      if (Array.isArray(p.det_runs)) {
+        for (const dv of p.det_runs) if (dv !== null && dv !== undefined) vals.push(Number(dv));
+      } else if (p.det !== null) vals.push(p.det);
+      if (p.eps_p10 !== null) vals.push(p.eps_p10);
+      if (p.eps_p90 !== null) vals.push(p.eps_p90);
+      if (p.eps_p50 !== null) vals.push(p.eps_p50);
+      if (showMembers && Array.isArray(p.eps_members)) {
+        for (const mv of p.eps_members) if (mv !== null && mv !== undefined) vals.push(mv);
+      }
+    }
+    if (showThr) vals.push(thrVal);
+    const { yMin, yMax, ticks } = computeNiceIntAxis(Math.min(...vals), Math.max(...vals), unit);
+    const xOf = h => padL + ((h - minH) / spanH) * plotW, yOf = v => padT + plotH - ((v - yMin) / (yMax - yMin)) * plotH;
+    const parts = [];
+    for (const val of ticks) {
+      const y = yOf(val);
+      parts.push(`<line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}" stroke="#e6ebf1" stroke-width="1"/>`);
+      parts.push(`<text x="${padL - 6}" y="${(y + (large ? 4 : 3.5)).toFixed(1)}" text-anchor="end" font-size="${fs}" fill="#64748b">${String(val)}</text>`);
+    }
+    const tickStep = large ? (spanH <= 72 ? 12 : 24) : (spanH <= 96 ? 24 : 48);
+    const tickHours = [];
+    for (let h = minH; h <= maxH; h += tickStep) tickHours.push(h);
+    if (tickHours[tickHours.length - 1] !== maxH && (maxH - tickHours[tickHours.length - 1]) >= tickStep * 0.4) tickHours.push(maxH);
+    for (const h of tickHours) {
+      const x = xOf(h);
+      const dtLbl = formatAxisDayTime(ts, h);
+      parts.push(`<line x1="${x.toFixed(1)}" y1="${padT}" x2="${x.toFixed(1)}" y2="${H - padB}" stroke="#f1f5f9" stroke-width="1"/>`);
+      if (dtLbl && (h !== maxH || !large)) {
+        parts.push(`<text x="${x.toFixed(1)}" y="${H - (large ? 26 : 22)}" text-anchor="middle" font-size="${large ? 11 : 8.5}" font-weight="600" fill="#334155">${escHtml(dtLbl)}</text>`);
+        parts.push(`<text x="${x.toFixed(1)}" y="${H - (large ? 10 : 10)}" text-anchor="middle" font-size="${large ? 10.5 : 8.3}" fill="#64748b">+${h}h</text>`);
+      } else {
+        parts.push(`<text x="${x.toFixed(1)}" y="${H - (large ? 10 : 12)}" text-anchor="middle" font-size="${large ? 10.5 : 9.5}" fill="#64748b">+${h}h</text>`);
+      }
+    }
+    if (showThr) {
+      const ty = yOf(thrVal);
+      parts.push(`<line x1="${padL}" y1="${ty.toFixed(1)}" x2="${W - padR}" y2="${ty.toFixed(1)}" stroke="#dc2626" stroke-width="${large ? 1.8 : 1.4}" stroke-dasharray="4,3"/>`);
+      parts.push(`<text x="${W - padR - 4}" y="${Math.max(padT + fs, ty - 4).toFixed(1)}" text-anchor="end" font-size="${large ? 11 : 8.8}" font-weight="600" fill="#dc2626">Schwelle ${String(thrVal).replace(".", ",")} ${unit}</text>`);
+    }
+    if (activeHour >= minH && activeHour <= maxH) {
+      parts.push(`<line x1="${xOf(activeHour).toFixed(1)}" y1="${padT}" x2="${xOf(activeHour).toFixed(1)}" y2="${padT + plotH}" stroke="#64748b" stroke-width="1.2" stroke-dasharray="3,2"/>`);
+    }
+
+    const memPts = showMembers ? ts.filter(p => Array.isArray(p.eps_members) && p.eps_members.length > 0) : [];
+    const epsPts = ts.filter(p => p.eps_p10 !== null && p.eps_p90 !== null);
+    if (showMembers && memPts.length >= 1) {
+      const nMem = Math.max(...memPts.map(p => p.eps_members.length));
+      const sw = large ? 1.1 : 0.8;
+      const op = large ? 0.3 : 0.22;
+      for (let m = 0; m < nMem; m++) {
+        const pts = [];
+        for (const p of memPts) {
+          const v = p.eps_members[m];
+          if (v !== null && v !== undefined) pts.push([xOf(p.hour), yOf(v), p.hour, v]);
+        }
+        if (pts.length >= 2) {
+          const pStr = pts.map(pt => `${pt[0].toFixed(1)},${pt[1].toFixed(1)}`).join(" ");
+          parts.push(`<polyline class="eps-member-line" points="${pStr}" fill="none" stroke="#8b5cf6" stroke-opacity="${op}" stroke-width="${sw}" stroke-linejoin="round"><title>Member ${m + 1}</title></polyline>`);
+        } else if (pts.length === 1) {
+          parts.push(`<circle cx="${pts[0][0].toFixed(1)}" cy="${pts[0][1].toFixed(1)}" r="${large ? 2.1 : 1.6}" fill="#8b5cf6" opacity="0.45"><title>Member ${m + 1}: ${Number(pts[0][3]).toFixed(dec).replace(".", ",")} ${unit}</title></circle>`);
+        }
+      }
+      if (epsPts.length >= 2) {
+        parts.push(`<polyline points="${epsPts.map(p => `${xOf(p.hour).toFixed(1)},${yOf(p.eps_p50).toFixed(1)}`).join(" ")}" fill="none" stroke="#7c3aed" stroke-width="${large ? 2.4 : 1.9}" stroke-dasharray="5,3"/>`);
+      }
+    } else if (epsPts.length >= 2) {
+      parts.push(`<polygon points="${epsPts.map(p => `${xOf(p.hour).toFixed(1)},${yOf(p.eps_p90).toFixed(1)}`).join(" ")} ${[...epsPts].reverse().map(p => `${xOf(p.hour).toFixed(1)},${yOf(p.eps_p10).toFixed(1)}`).join(" ")}" fill="#7c3aed" opacity="0.22"/>`);
+      parts.push(`<polyline points="${epsPts.map(p => `${xOf(p.hour).toFixed(1)},${yOf(p.eps_p50).toFixed(1)}`).join(" ")}" fill="none" stroke="#7c3aed" stroke-width="${large ? 2.2 : 1.8}" stroke-dasharray="4,2"/>`);
+    } else if (epsPts.length === 1) {
+      const p = epsPts[0];
+      parts.push(`<line x1="${xOf(p.hour).toFixed(1)}" y1="${yOf(p.eps_p10).toFixed(1)}" x2="${xOf(p.hour).toFixed(1)}" y2="${yOf(p.eps_p90).toFixed(1)}" stroke="#7c3aed" stroke-width="3.5" opacity="0.65"/>`);
+      parts.push(`<circle cx="${xOf(p.hour).toFixed(1)}" cy="${yOf(p.eps_p50).toFixed(1)}" r="3.5" fill="#7c3aed"/>`);
+    }
+    if (hasAnyDetArr) {
+      const nRuns = Math.max(...ts.map(p => Array.isArray(p.det_runs) ? p.det_runs.length : 0));
+      for (let rIdx = 0; rIdx < nRuns; rIdx++) {
+        const rPts = ts.filter(p => Array.isArray(p.det_runs) && p.det_runs[rIdx] !== null && p.det_runs[rIdx] !== undefined);
+        const col = runColors[rIdx % runColors.length];
+        const rLbl = (detRunLabels && detRunLabels[rIdx]) ? detRunLabels[rIdx] : `Hauptlauf ${rIdx + 1}`;
+        if (rPts.length >= 2) parts.push(`<polyline points="${rPts.map(p => `${xOf(p.hour).toFixed(1)},${yOf(Number(p.det_runs[rIdx])).toFixed(1)}`).join(" ")}" fill="none" stroke="${col}" stroke-width="${large ? 2.3 : 1.8}" stroke-linejoin="round"/>`);
+        for (const p of rPts) {
+          const r = p.hour === activeHour ? (large ? 5.0 : 3.8) : (large ? 2.6 : 1.8);
+          parts.push(`<circle cx="${xOf(p.hour).toFixed(1)}" cy="${yOf(Number(p.det_runs[rIdx])).toFixed(1)}" r="${r}" fill="${col}"><title>+${p.hour}h: ${escHtml(rLbl)} ${Number(p.det_runs[rIdx]).toFixed(dec).replace(".", ",")} ${unit}</title></circle>`);
+        }
+      }
+    } else {
+      const detPts = ts.filter(p => p.det !== null);
+      if (detPts.length >= 2) parts.push(`<polyline points="${detPts.map(p => `${xOf(p.hour).toFixed(1)},${yOf(p.det).toFixed(1)}`).join(" ")}" fill="none" stroke="#0284c7" stroke-width="${large ? 2.6 : 2.1}" stroke-linejoin="round"/>`);
+      for (const p of detPts) {
+        const r = p.hour === activeHour ? (large ? 5.4 : 4.2) : (large ? 2.9 : 2.0);
+        parts.push(`<circle cx="${xOf(p.hour).toFixed(1)}" cy="${yOf(p.det).toFixed(1)}" r="${r}" fill="#0284c7"><title>+${p.hour}h: Hauptlauf ${Number(p.det).toFixed(dec).replace(".", ",")} ${unit}</title></circle>`);
+      }
+    }
+    parts.push(`<rect x="${padL}" y="${padT}" width="${plotW}" height="${plotH}" fill="none" stroke="#cbd5e1" stroke-width="1"/>`);
+    return `<svg viewBox="0 0 ${W} ${H}">${parts.join("")}</svg>`;
+  }
+
+  function renderChartModal() {
+    const bd = document.getElementById("chartModalBackdrop");
+    const d = state.lastPointData;
+    if (!bd || !state.modalChartKind || !d) return;
+    const dec = Number.isFinite(Number(d.decimals)) ? Number(d.decimals) : 1;
+    const sym = d.op === "le" ? "≤" : "≥";
+    const cityText = d.nearest_city ? (d.nearest_km <= 12 ? d.nearest_city : `bei ${d.nearest_city} (${d.nearest_km} km)`) : "Ausgewählter Punkt";
+    const locSub = `${cityText} · ${d.lat.toFixed(3)}° N, ${d.lon.toFixed(3)}° E · Modellhöhe ${d.hsurf_m !== null ? Math.round(d.hsurf_m) + " m" : "–"}`;
+    const btnMem = document.getElementById("btnModalMembers");
+    const titleEl = document.getElementById("chartModalTitle");
+    const subEl = document.getElementById("chartModalSub");
+    const bodyEl = document.getElementById("chartModalBody");
+    const cmpSeg = document.getElementById("modalCompareSeg");
+
+    btnMem.style.display = "none";
+    if (cmpSeg) cmpSeg.style.display = "none";
+    if (state.modalChartKind === "compare" && window.RunCompare && state.lastCompareData) {
+      const cmp = state.lastCompareData;
+      const mInfo = window.RunCompare.metricInfo(cmp, state.mode);
+      const isDiff = state.compareChartStyle === "diff";
+      titleEl.textContent = `Lauf-Vergleich (${isDiff ? "Differenz Δ" : "Absolut"}) – ${cmp.label} · ${mInfo.label}`;
+      subEl.textContent = `${locSub} · ${cmp.runs.map(r => r.label).join(" vs. ")}`;
+      if (cmpSeg) {
+        cmpSeg.style.display = "inline-flex";
+        cmpSeg.querySelectorAll("button[data-modal-rc]").forEach(b => {
+          b.classList.toggle("active", b.dataset.modalRc === state.compareChartStyle);
+        });
+      }
+      const legHtml = isDiff
+        ? cmp.runs.slice(1).map((r, i) => `<span class="compare-legend-item"><span class="compare-run-swatch" style="background:${window.RunCompare.RUN_COLORS[(i + 1) % window.RunCompare.RUN_COLORS.length]}"></span>${escHtml(cmp.runs[0].label)} − ${escHtml(r.label)}</span>`).join("")
+        : cmp.runs.map((r, i) => `<span class="compare-legend-item"><span class="compare-run-swatch" style="background:${window.RunCompare.RUN_COLORS[i % window.RunCompare.RUN_COLORS.length]}"></span>${escHtml(r.label)}${r.is_base ? " (Akt.)" : ` (-${r.delta_h}h)`}</span>`).join("");
+      bodyEl.innerHTML =
+        `<div class="compare-legend-strip" style="font-size:0.84rem;margin-bottom:8px;">${legHtml}</div>` +
+        window.RunCompare.buildLineChartSvg(cmp, state.mode, state.compareChartStyle, { large: true });
+    } else if (state.modalChartKind === "hist") {
+      const s = d.eps_stats || {};
+      const mi = d.merged_info || null;
+      const mCnt = mi ? (mi.eps_member_count || (mi.det_count || 1) * EPS_MEMBERS) : EPS_MEMBERS;
+      const rLabels = mi ? (mi.runs || []).map(x => x.label) : [];
+      const mergedSubTag = mi ? ` · Kombi-Lauf (${rLabels.join(" + ") || mi.det_count + " Läufe"})` : "";
+      titleEl.textContent = `Ensemble-Verteilung (+${d.hour}h, ${mCnt} Member${mi ? " · Kombi" : ""}) – ${d.label}`;
+      subEl.textContent = `${locSub}${mergedSubTag} · Min ${fmtVal(s.min, d.unit, dec)} · Max ${fmtVal(s.max, d.unit, dec)}`;
+      bodyEl.innerHTML = buildMemberHistogramSvg(d.eps_members || [], d.det, d.unit, d.threshold, state.mode === "eps_prob", {
+        large: true,
+        detValues: mi ? mi.det_values : null,
+        memberRunIndices: mi ? mi.eps_member_runs : null,
+        runLabels: rLabels,
+      });
+    } else if (state.modalChartKind === "prob") {
+      const mi = d.merged_info || null;
+      const rLabels = mi ? (mi.runs || []).map(x => x.label) : [];
+      const minH = mi ? Number(mi.overlap_min_h ?? 0) : 0;
+      const maxH = mi ? Number(mi.overlap_max_h ?? MAX_HOUR) : MAX_HOUR;
+      const mergedSubTag = mi ? ` · Kombi-Lauf (${rLabels.join(" + ") || mi.det_count + " Läufe"})` : "";
+      titleEl.textContent = `Wahrscheinlichkeit P(${sym} ${String(d.threshold).replace(".", ",")} ${d.unit}) – ${d.label}`;
+      subEl.textContent = `${locSub}${mergedSubTag} · Verlauf ${minH}–${maxH} h (ECMWF IFS-EPS)`;
+      bodyEl.innerHTML = buildProbTimeseriesSvg(d.timeseries || [], d.op, d.threshold, d.unit, d.hour, { large: true, minH, maxH });
+    } else if (state.modalChartKind === "ts") {
+      const mi = d.merged_info || null;
+      const mCnt = mi ? (mi.eps_member_count || (mi.det_count || 1) * EPS_MEMBERS) : EPS_MEMBERS;
+      const rLabels = mi ? (mi.runs || []).map(x => x.label) : [];
+      const minH = mi ? Number(mi.overlap_min_h ?? 0) : 0;
+      const maxH = mi ? Number(mi.overlap_max_h ?? MAX_HOUR) : MAX_HOUR;
+      const mergedSubTag = mi ? ` · Kombi-Lauf (${rLabels.join(" + ") || mi.det_count + " Läufe"})` : "";
+      titleEl.textContent = `${mi ? "Kombi-Verlauf" : "7,5-Tage-Verlauf"} ${minH}–${maxH} h – ${d.label}`;
+      subEl.textContent = `${locSub}${mergedSubTag}`;
+      const epsOk = d.eps_supported !== false;
+      btnMem.style.display = epsOk ? "inline-block" : "none";
+      btnMem.classList.toggle("active", state.showMembers);
+      btnMem.textContent = state.showMembers ? "Einzelläufe: An" : "Einzelläufe";
+      const tsOpts = { decimals: dec, large: true, showMembers: epsOk && state.showMembers, showThreshold: epsOk && state.mode === "eps_prob", threshold: d.threshold, minH, maxH, detRunLabels: rLabels };
+      const detLabel = mi ? `${mi.det_count} Hauptläufe` : "Hauptlauf 6h";
+      const legendHtml = !epsOk
+        ? `<span><span style="color:#0284c7;">―</span> ${detLabel} (nur Hauptlauf)</span>`
+        : (state.showMembers
+            ? `<span><span style="color:#0284c7;">―</span> ${detLabel} · <span style="color:#7c3aed;">┅</span> Median (P50) · <span style="color:#8b5cf6;">―</span> ${mCnt} Einzelläufe (Maus über Linie für Member-Nr.)</span>`
+            : `<span><span style="color:#0284c7;">―</span> ${detLabel} · <span style="color:#7c3aed;">┅</span> Median (P50) / P10–P90 (6h)</span>`);
+      bodyEl.innerHTML = buildTimeseriesSvg(d.timeseries || [], d.unit, d.hour, tsOpts) +
+        `<div class="chart-modal-legend">${legendHtml}<span>+${d.hour}h aktiv</span></div>`;
+    }
+    bd.classList.add("open");
+    bd.setAttribute("aria-hidden", "false");
+  }
+
+  function openChartModal(kind) { state.modalChartKind = kind; renderChartModal(); }
+  function closeChartModal() {
+    state.modalChartKind = null;
+    const bd = document.getElementById("chartModalBackdrop");
+    if (bd) { bd.classList.remove("open"); bd.setAttribute("aria-hidden", "true"); }
+  }
+
+  function toggleShowMembers() {
+    state.showMembers = !state.showMembers;
+    const d = state.lastPointData;
+    const hasLoadedMembers = d && Array.isArray(d.timeseries) && d.timeseries.some(p => Array.isArray(p.eps_members));
+    if (state.showMembers && !hasLoadedMembers) {
+      refreshPoint();
+    } else {
+      if (d) renderPointDetails(d);
+      if (state.modalChartKind) renderChartModal();
+    }
+  }
+
+  function renderPointDetails(d) {
+    state.lastPointData = d;
+    const dec = Number.isFinite(Number(d.decimals)) ? Number(d.decimals) : 1;
+    const cityText = d.nearest_city ? (d.nearest_km <= 12 ? d.nearest_city : `bei ${d.nearest_city} (${d.nearest_km} km)`) : "Ausgewählter Punkt";
+    if (!(regionCtrl && regionCtrl.isActive())) {
+      document.getElementById("detailName").textContent = `${cityText} · +${d.hour}h`;
+      document.getElementById("detailMeta").textContent = `${d.lat.toFixed(3)}° N, ${d.lon.toFixed(3)}° E · Modellhöhe: ${d.hsurf_m !== null ? Math.round(d.hsurf_m) + " m" : "–"} (${d.is_land ? "Land" : "Meer"})`;
+    }
+    const updateExpandedPill = (detStr, epsExtra = "") => {
+      if (!expandedPointPill) return;
+      expandedPointPill.innerHTML =
+        `<span><strong>${escHtml(cityText)}</strong> (+${d.hour}h): Det <strong>${detStr}</strong>${epsExtra}</span>` +
+        `<button type="button" class="small-btn" id="btnScrollDetails">↓ Details</button>`;
+      expandedPointPill.classList.add("has-data");
+      const sb = document.getElementById("btnScrollDetails");
+      if (sb) sb.addEventListener("click", ev => { ev.stopPropagation(); document.getElementById("detailName")?.scrollIntoView({ behavior: "smooth", block: "start" }); });
+    };
+    const bindDetailChartButtons = () => {
+      document.querySelectorAll("#detailBody [data-expand-chart]").forEach(btn => {
+        btn.addEventListener("click", () => openChartModal(btn.dataset.expandChart));
+      });
+      document.querySelectorAll("#detailBody [data-rc-style]").forEach(btn => {
+        btn.addEventListener("click", () => {
+          state.compareChartStyle = btn.dataset.rcStyle;
+          if (state.lastPointData) renderPointDetails(state.lastPointData);
+          if (state.modalChartKind === "compare") renderChartModal();
+        });
+      });
+      const memBtn = document.getElementById("btnToggleMembers");
+      if (memBtn) memBtn.addEventListener("click", toggleShowMembers);
+    };
+
+    const mi = d.merged_info || null;
+    const isMerge = Boolean(mi);
+    const mCnt = mi ? (mi.eps_member_count || (mi.det_count || 1) * EPS_MEMBERS) : EPS_MEMBERS;
+    const rLabels = mi ? (mi.runs || []).map(x => x.label) : [];
+    const minH = mi ? Number(mi.overlap_min_h ?? 0) : 0;
+    const maxH = mi ? Number(mi.overlap_max_h ?? MAX_HOUR) : MAX_HOUR;
+    const runColors = (window.RunCompare && window.RunCompare.RUN_COLORS) || ["#0284c7", "#ea580c", "#16a34a", "#9333ea", "#db2777"];
+    const mergedBannerHtml = mi
+      ? `<div style="font-size:0.78rem;padding:6px 10px;border-radius:8px;background:#f5f3ff;border:1px solid #c4b5fd;color:#5b21b6;margin-bottom:8px;">` +
+        `<strong>⊕ Kombi-Lauf:</strong> ${mi.det_count} Hauptläufe + ${mCnt} EPS-Member (${escHtml(rLabels.join(" + "))}) · +${minH}h bis +${maxH}h` +
+        `${mi.aligned_from ? ` · akkumuliert ab +${minH}h neu gezählt` : ""}` +
+        `</div>`
+      : "";
+    const compareBoxHtml = (!isMerge && state.compareActive && state.compareRuns.length && window.RunCompare && state.lastCompareData)
+      ? window.RunCompare.buildCompareBoxHtml(state.lastCompareData, state.mode, state.compareChartStyle)
+      : "";
+    const isMeanCmp = state.compareActive && state.compareMapMode === "mean";
+    const badgeFor = (mKey) => {
+      if (isMerge || !state.compareActive || !window.RunCompare || !state.lastCompareData) return "";
+      return isMeanCmp
+        ? window.RunCompare.getActiveMeanBadgeHtml(state.lastCompareData, mKey)
+        : window.RunCompare.getActiveDeltaBadgeHtml(state.lastCompareData, mKey, getActiveRefRun());
+    };
+    const kpiDeltaDet = badgeFor("det");
+    const kpiDeltaProb = badgeFor("eps_prob");
+    const kpiDeltaMean = badgeFor(state.mode === "eps_p50" ? "eps_p50" : "eps_mean");
+    const kpiDeltaSpread = badgeFor("eps_spread");
+
+    const sym = d.op === "le" ? "≤" : "≥", s = d.eps_stats;
+    const detValHtml = (mi && Array.isArray(mi.det_values) && mi.det_values.length)
+      ? mi.det_values.map((dv, i) => `<span style="color:${runColors[i % runColors.length]};font-weight:700;" title="${escHtml(dv.label || "")}">${dv.value !== null && dv.value !== undefined ? Number(dv.value).toFixed(dec).replace(".", ",") : "–"}</span>`).join(` <span style="color:var(--muted);font-weight:400;">/</span> `) + ` <span style="font-size:0.78rem;color:var(--muted);font-weight:500;">${escHtml(d.unit)}</span>`
+      : `${fmtVal(d.det, d.unit, dec)}${kpiDeltaDet}`;
+    const kpis =
+      `<div class="kpi-grid">` +
+        `<div class="kpi"><div class="lbl">${mi ? `${mi.det_count} Hauptläufe` : "Hauptlauf"} (+${d.hour}h)</div><div class="val">${detValHtml}</div></div>` +
+        `<div class="kpi"><div class="lbl">${escHtml(`P(${sym} ${String(d.threshold).replace(".", ",")} ${d.unit})`)}</div><div class="val">${s.prob !== null ? `${String(s.prob).replace(".", ",")} %` : "–"}${kpiDeltaProb}</div></div>` +
+        `<div class="kpi"><div class="lbl">EPS Mittel / Median</div><div class="val">${d.eps_available ? `${fmtVal(s.mean, d.unit, dec)} <span style="font-size:0.78rem;color:var(--muted);font-weight:500;">/ ${fmtVal(s.p50, d.unit, dec)}</span>${kpiDeltaMean}` : "–"}</div></div>` +
+        `<div class="kpi"><div class="lbl">Spanne P10–P90 (Spread)</div><div class="val">${d.eps_available ? `${Number(s.p10).toFixed(dec).replace(".", ",")}–${Number(s.p90).toFixed(dec).replace(".", ",")} <span style="font-size:0.78rem;color:var(--muted);font-weight:500;">(${Number(s.spread).toFixed(dec).replace(".", ",")})</span>${kpiDeltaSpread}` : "–"}</div></div>` +
+      `</div>`;
+
+    const epsOk = d.eps_supported !== false;
+    const probChartBlock = (state.mode === "eps_prob" && epsOk)
+      ? `<div class="chart-box"><div class="chart-title"><span>Wahrscheinlichkeit P(${escHtml(`${sym} ${String(d.threshold).replace(".", ",")} ${d.unit}`)}) · ${minH}–${maxH} h</span><span class="chart-title-tools"><button type="button" class="chart-tool-btn" data-expand-chart="prob" title="Grafik in Großansicht öffnen">⛶</button></span></div>${buildProbTimeseriesSvg(d.timeseries, d.op, d.threshold, d.unit, d.hour, { minH, maxH })}</div>`
+      : "";
+
+    let epsBlock = "";
+    if (!epsOk) {
+      epsBlock = `<div class="eps-missing-box"><strong>${escHtml(d.label)}</strong> wird im IFS nur für den Hauptlauf berechnet (kein EPS).</div>`;
+    } else if (d.eps_available) {
+      epsBlock = `<div class="chart-box"><div class="chart-title"><span>Ensemble-Verteilung (+${d.hour}h, ${mCnt} Member${mi ? " · Kombi" : ""})</span><span class="chart-title-tools"><span>Min ${Number(s.min).toFixed(dec).replace(".", ",")} · Max ${Number(s.max).toFixed(dec).replace(".", ",")} ${d.unit}</span><button type="button" class="chart-tool-btn" data-expand-chart="hist" title="Grafik in Großansicht öffnen">⛶</button></span></div>${buildMemberHistogramSvg(d.eps_members, d.det, d.unit, d.threshold, state.mode === "eps_prob", { detValues: mi ? mi.det_values : null, memberRunIndices: mi ? mi.eps_member_runs : null, runLabels: rLabels })}</div>`;
+    } else {
+      epsBlock = `<div class="eps-missing-box">Ensemble (${mCnt} Member) für <strong>+${d.hour}h</strong> ist noch nicht im Cache.<br/><button id="btnLoadPointEps" class="small-btn" style="margin-top:8px;">EPS für +${d.hour}h laden</button></div>`;
+    }
+    const tsDetLbl = mi ? `${mi.det_count} Det` : "Det 6h";
+    const tsLegend = !epsOk
+      ? `<span style="color:#0284c7;">―</span> ${tsDetLbl}`
+      : (state.showMembers
+          ? `<span style="color:#0284c7;">―</span> ${tsDetLbl} · <span style="color:#7c3aed;">┅</span> P50 · <span style="color:#8b5cf6;">―</span> ${mCnt} Member`
+          : `<span style="color:#0284c7;">―</span> ${tsDetLbl} · <span style="color:#7c3aed;">┅</span> P50 / P10–P90 (6h)`);
+    const memToggleBtn = epsOk
+      ? `<button type="button" id="btnToggleMembers" class="chart-tool-btn${state.showMembers ? " active" : ""}" title="Alle ${mCnt} einzelnen Ensemble-Läufe darstellen">Einzelläufe</button>`
+      : "";
+    const tsBlock = `<div class="chart-box"><div class="chart-title"><span>${mi ? "Kombi-Verlauf" : "7,5-Tage-Verlauf"} ${minH}–${maxH} h (${escHtml(d.label)})</span><span class="chart-title-tools"><span style="font-weight:500;">${tsLegend}</span>${memToggleBtn}<button type="button" class="chart-tool-btn" data-expand-chart="ts" title="Grafik in Großansicht öffnen">⛶</button></span></div>${buildTimeseriesSvg(d.timeseries, d.unit, d.hour, { decimals: dec, showMembers: epsOk && state.showMembers, showThreshold: epsOk && state.mode === "eps_prob", threshold: d.threshold, minH, maxH, detRunLabels: rLabels })}</div>`;
+    document.getElementById("detailBody").innerHTML = mergedBannerHtml + kpis + compareBoxHtml + probChartBlock + epsBlock + tsBlock;
+    bindDetailChartButtons();
+    const loadBtn = document.getElementById("btnLoadPointEps");
+    if (loadBtn) loadBtn.addEventListener("click", () => { state.mode = "eps_mean"; syncModeButtons(); refreshLayer(); });
+    const epsExtra = d.eps_available
+      ? (state.mode === "eps_prob" && s.prob !== null
+          ? ` · P: <strong>${String(s.prob).replace(".", ",")} %</strong>`
+          : ` · P50: <strong>${fmtVal(s.p50, d.unit, dec)}</strong>`)
+      : "";
+    updateExpandedPill(fmtVal(d.det, d.unit, dec), epsExtra);
+    if (state.modalChartKind) renderChartModal();
+  }
+
+  async function refreshPoint() {
+    if (!state.meta || !state.selectedPoint) return;
+    const reqId = ++state.pointReqId;
+    const signal = newAbortSignal("point");
+    const qs = new URLSearchParams({ run: state.meta.run_id, param: state.param, hour: String(state.hour), lat: String(state.selectedPoint.lat), lon: String(state.selectedPoint.lon), threshold: String(state.threshold), op: state.op });
+    const mergeRuns = getActiveMergeRuns();
+    if (mergeRuns.length) qs.set("merge_runs", mergeRuns.join(","));
+    if (state.showMembers) qs.set("members", "1");
+    if (state.mode === "eps_prob") qs.set("prob_ts", "1");
+    const tsKey = [
+      state.meta.run_id, state.param, state.selectedPoint.lat, state.selectedPoint.lon,
+      state.threshold, state.op, state.showMembers ? 1 : 0,
+      state.mode === "eps_prob" ? 1 : 0,
+      mergeRuns.join(","), state.cacheVersion,
+    ].join("|");
+    const canSkipTs = Boolean(
+      state.lastPointData &&
+      Array.isArray(state.lastPointData.timeseries) &&
+      state.lastPointData.timeseries.length > 0 &&
+      tsKey === state.lastPointTsKey
+    );
+    if (canSkipTs) qs.set("skip_ts", "1");
+    try {
+      const resp = await fetch(`/api/ifs/point?${qs}`, { cache: "no-store", signal });
+      if (!resp.ok || reqId !== state.pointReqId) return;
+      const d = await resp.json();
+      if (reqId !== state.pointReqId) return;
+      if (d.ts_skipped && canSkipTs && state.lastPointData) {
+        d.timeseries = state.lastPointData.timeseries;
+      }
+      state.lastPointTsKey = tsKey;
+      if (state.compareActive && state.compareRuns.length && state.compareMapMode !== "merge") {
+        const needProb = state.mode === "eps_prob";
+        const cmpKey = [
+          state.meta.run_id, state.compareRuns.join(","), state.param,
+          state.selectedPoint.lat, state.selectedPoint.lon,
+          needProb ? state.threshold : "", needProb ? state.op : "",
+          needProb ? 1 : 0, state.cacheVersion,
+        ].join("|");
+        if (state.lastCompareData && cmpKey === state.lastCmpKey) {
+          state.lastCompareData = { ...state.lastCompareData, hour: state.hour };
+        } else {
+          const cReqId = ++state.compareReqId;
+          const cSignal = newAbortSignal("compare");
+          const cqs = new URLSearchParams({
+            run: state.meta.run_id,
+            compare_runs: state.compareRuns.join(","),
+            param: state.param,
+            hour: String(state.hour),
+            lat: String(state.selectedPoint.lat),
+            lon: String(state.selectedPoint.lon),
+            threshold: String(state.threshold),
+            op: state.op,
+            prob: needProb ? "1" : "0",
+          });
+          try {
+            const cResp = await fetch(`/api/ifs/point-compare?${cqs.toString()}`, { cache: "no-store", signal: cSignal });
+            if (cResp.ok && cReqId === state.compareReqId) {
+              state.lastCompareData = await cResp.json();
+              state.lastCmpKey = cmpKey;
+            }
+          } catch (_ce) {}
+        }
+      } else {
+        state.lastCompareData = null;
+        state.lastCmpKey = "";
+      }
+      if (reqId !== state.pointReqId) return;
+      renderPointDetails(d);
+    } catch (_e) {}
+  }
+
+  function toggleMapExpanded(force) {
+    const next = typeof force === "boolean" ? force : !state.mapExpanded;
+    if (next === state.mapExpanded) return;
+    const oldRect = mapStage.getBoundingClientRect();
+    state.mapExpanded = next;
+    document.body.classList.toggle("map-expanded", next);
+    if (btnExpandMap) {
+      btnExpandMap.textContent = next ? "✕ Normalansicht" : "⛶ Großansicht";
+      btnExpandMap.title = next ? "Zur Normalansicht zurück (Taste F / Esc)" : "Karten-Großansicht umschalten (Taste F / Esc)";
+    }
+    requestAnimationFrame(() => {
+      const newRect = mapStage.getBoundingClientRect();
+      if (oldRect.width > 10 && oldRect.height > 10 && newRect.width > 10 && newRect.height > 10) {
+        state.panX *= newRect.width / oldRect.width;
+        state.panY *= newRect.height / oldRect.height;
+      }
+      applyZoomTransform(true, true);
+      if (state.meta) {
+        const w = next ? 1280 : 1000;
+        reliefImg.src = `/api/ifs/base-relief.png?t=${encodeURIComponent(state.meta.run_id)}&w=${w}`;
+        if (isCurrentCached()) refreshLayer(true);
+      }
+    });
+  }
+
+  function stopPlay() { state.playGen += 1; if (state.playTimer) { clearTimeout(state.playTimer); clearInterval(state.playTimer); state.playTimer = null; } state.playing = false; document.getElementById("btnPlay").textContent = "▶ Play"; }
+  function schedulePlayStep() {
+    if (!state.playing || document.hidden) return;
+    if (state.playTimer) clearTimeout(state.playTimer);
+    const gen = ++state.playGen;
+    state.playTimer = setTimeout(async () => {
+      state.playTimer = null;
+      if (gen !== state.playGen || !state.playing || document.hidden) return;
+      const tStart = performance.now();
+      const hrs = activeHours();
+      if (!hrs.length) { stopPlay(); return; }
+      const curIdx = Math.max(0, hrs.indexOf(snapHourToList(state.hour, hrs)));
+      const nextIdx = (curIdx + 1) % hrs.length;
+      state.hour = hrs[nextIdx];
+      timeSlider.value = String(nextIdx);
+      await refreshLayer();
+      const elapsed = performance.now() - tStart;
+      if (gen === state.playGen && state.playing && !document.hidden) {
+        state.playTimer = setTimeout(schedulePlayStep, Math.max(120, 950 - elapsed));
+      }
+    }, 0);
+  }
+  function stopPolling(clearWant = true) { if (clearWant) state.pollWanted = false; if (state.pollTimer) { clearInterval(state.pollTimer); state.pollTimer = null; } }
+  function renderPreloadStatus(st) {
+    if (!st) return;
+    const pct = st.total > 0 ? Math.min(100, Math.round((st.done / st.total) * 100)) : 0;
+    progressFill.style.width = `${pct}%`;
+    progressStats.textContent = `${st.done}/${st.total} (${pct}%) · ${String(st.elapsed_s ?? 0).replace(".", ",")} s · Cache ${String(st.cache_mb ?? 0).replace(".", ",")} / ${st.max_cache_mb ?? 12000} MB`;
+    progressText.textContent = `${st.label || "Preload"} – ${st.current_item || ""}`;
+    document.getElementById("btnStartPreload").disabled = Boolean(st.running);
+    progressWrap.classList.toggle("show", Boolean(st.running));
+  }
+  let _lastCacheSyncMs = 0;
+  let _cacheSyncInFlight = false;
+  async function syncCacheStatusFromServer(force = false) {
+    if (!state.meta) return;
+    const now = Date.now();
+    if (!force && (_cacheSyncInFlight || (now - _lastCacheSyncMs) < 4000)) return;
+    _cacheSyncInFlight = true;
+    _lastCacheSyncMs = now;
+    try {
+      const resp = await fetch(`/api/ifs/preload-status?run=${encodeURIComponent(state.meta.run_id)}`, { cache: "no-store" });
+      if (!resp.ok) return;
+      const data = await resp.json();
+      if (data.cached) state.meta.cached = data.cached;
+      if (data.cache_mb !== undefined) state.meta.cache_mb = data.cache_mb;
+      if (data.max_cache_mb !== undefined) state.meta.max_cache_mb = data.max_cache_mb;
+      updateTimeLabel();
+      if (data.status?.running && !state.pollTimer) {
+        renderPreloadStatus(data.status);
+        startPolling();
+      }
+    } catch (_e) {
+    } finally {
+      _cacheSyncInFlight = false;
+    }
+  }
+
+  let _lastPreloadDoneCount = -1;
+  async function pollPreloadStatus() {
+    if (!state.meta) return;
+    try {
+      const resp = await fetch(`/api/ifs/preload-status?run=${encodeURIComponent(state.meta.run_id)}`, { cache: "no-store" });
+      if (!resp.ok) return;
+      const data = await resp.json();
+      state.meta.cached = data.cached; state.meta.cache_mb = data.cache_mb; state.meta.max_cache_mb = data.max_cache_mb;
+      const curDone = Number(data.status?.done ?? -1);
+      if (curDone !== _lastPreloadDoneCount || !data.status?.running) {
+        _lastPreloadDoneCount = curDone;
+        state.cacheVersion += 1;
+      }
+      updateTimeLabel(); renderPreloadStatus(data.status);
+      if (!data.status.running) {
+        stopPolling(); refreshPoint();
+        if (regionCtrl && regionCtrl.isActive()) regionCtrl.refresh(false);
+        if (data.status.error) showBanner(`❌ Preload-Fehler: ${escHtml(data.status.error)}`, "err");
+        else if (data.status.cancelled) showBanner(`⏹ Preload abgebrochen (${data.status.done}/${data.status.total}).`);
+        else if (data.status.finished_ok) showBanner(`✅ <strong>${escHtml(data.status.label)}</strong> fertig in <strong>${String(data.status.elapsed_s).replace(".", ",")} s</strong> · Cache gesamt: <strong>${String(data.cache_mb).replace(".", ",")} / ${data.max_cache_mb} MB</strong>.`, "ok");
+      }
+    } catch (_e) {}
+  }
+  function startPolling() {
+    stopPolling(false);
+    state.pollWanted = true;
+    if (document.hidden) return;
+    pollPreloadStatus();
+    state.pollTimer = setInterval(() => {
+      if (document.hidden) { stopPolling(false); return; }
+      pollPreloadStatus();
+    }, 2000);
+  }
+
+  async function init() {
+    try {
+      const mqs = new URLSearchParams();
+      if (savedView && typeof savedView.runId === "string" && savedView.runId) mqs.set("run", savedView.runId);
+      const qStr = mqs.toString() ? `?${mqs.toString()}` : "";
+      const [metaResp, borderResp, deResp] = await Promise.all([
+        fetch(`/api/ifs/meta${qStr}`, { cache: "no-store" }),
+        fetch("/api/ifs/borders.geo.json"),
+        fetch("/api/ifs/de-states.geo.json"),
+      ]);
+      if (!metaResp.ok) throw new Error(`Metadaten HTTP ${metaResp.status}`);
+      state.meta = await metaResp.json();
+      if (borderResp.ok) state.borders = await borderResp.json();
+      if (deResp.ok) state.deStates = await deResp.json();
+
+      if (!state.meta.params || !state.meta.params[state.param]) {
+        state.param = "t2m";
+        state.openTopic = "temp";
+      } else {
+        state.openTopic = getTopicForParam(state.param).id;
+        if (!savedView || !Number.isFinite(Number(savedView.threshold))) {
+          state.threshold = state.meta.params[state.param].default_threshold;
+          state.op = state.meta.params[state.param].default_op;
+        }
+      }
+      if (!["det", "eps_mean", "eps_p50", "eps_p10", "eps_p90", "eps_spread", "eps_prob"].includes(state.mode)) {
+        state.mode = "det";
+      }
+      if (savedView && savedView.layers && typeof savedView.layers === "object") {
+        for (const [id, checked] of Object.entries(savedView.layers)) {
+          const el = document.getElementById(id);
+          if (el && el.type === "checkbox") el.checked = Boolean(checked);
+        }
+      }
+      if (savedView && Number.isFinite(Number(savedView.opacity))) {
+        const opEl = document.getElementById("opacitySlider");
+        if (opEl) {
+          opEl.value = String(Math.max(0, Math.min(100, Number(savedView.opacity))));
+          document.getElementById("opacityVal").textContent = `${opEl.value}%`;
+        }
+      }
+      updateLayerCount();
+      syncLayerSizeControls();
+
+      const ar = state.meta.grid.aspect_ratio;
+      state.svgW = 1000;
+      state.svgH = Math.round(1000 / ar);
+      mapStage.style.aspectRatio = String(ar);
+      updateSvgViewBox();
+
+      reliefImg.src = `/api/ifs/base-relief.png?t=${encodeURIComponent(state.meta.run_id)}`;
+      syncSliderBoundsForCompare();
+      document.getElementById("metaLine").textContent =
+        `Lauf: ${state.meta.run_local} (${state.meta.run_id}Z) · Det 0,1° & ${EPS_MEMBERS} EPS-Member 0,25° · Horizont: +${state.meta.max_hour}h (Böen ≤+${state.meta.gust_max_hour || 180}h) · Cache: ${state.meta.max_cache_mb} MB`;
+
+      syncCompareRunsWithMeta();
+      renderRunSelect();
+      renderCompareBar();
+      renderBorders(); renderCities(); renderPin(); syncModeButtons(); renderParamMenu(); syncLayerVisibility(); updateTimeLabel();
+      saveViewState();
+      if (state.meta.preload?.running) { renderPreloadStatus(state.meta.preload); startPolling(); }
+      await refreshLayer();
+    } catch (err) {
+      document.getElementById("metaLine").textContent = "Fehler beim Initialisieren";
+      showBanner(`❌ Initialisierung fehlgeschlagen: ${escHtml(err.message || String(err))}`, "err");
+    }
+  }
+
+  renderParamMenu();
+
+  // Events
+  document.querySelectorAll("#modeButtons button").forEach(btn => {
+    btn.addEventListener("click", () => {
+      if (btn.disabled) return;
+      state.mode = btn.dataset.mode;
+      syncModeButtons();
+      refreshLayer();
+    });
+  });
+  document.getElementById("btnApplyThreshold").addEventListener("click", () => {
+    state.op = document.getElementById("probOp").value;
+    const v = Number(document.getElementById("probThreshold").value);
+    if (Number.isFinite(v)) state.threshold = v;
+    renderProbBar(); refreshLayer();
+  });
+  document.getElementById("probThreshold").addEventListener("keydown", ev => { if (ev.key === "Enter") document.getElementById("btnApplyThreshold").click(); });
+  document.getElementById("btnToggleScale").addEventListener("click", () => { scalePanel.classList.toggle("show"); syncScaleInputs(); });
+  document.getElementById("btnApplyScale").addEventListener("click", applyScale);
+  document.getElementById("scalePalette").addEventListener("change", applyScale);
+  ["scaleMin", "scaleMax", "scaleCutoff"].forEach(id => document.getElementById(id).addEventListener("keydown", ev => { if (ev.key === "Enter") applyScale(); }));
+  document.getElementById("btnResetScale").addEventListener("click", () => { delete state.scaleOverrides[scaleKey()]; saveScaleOverrides(); syncScaleInputs(); refreshLayer(false); });
+  document.querySelectorAll("#tempStepWrap button").forEach(btn => btn.addEventListener("click", () => {
+    state.tempStep = Number(btn.dataset.tstep);
+    try { localStorage.setItem(LS_TEMP_STEP_KEY, String(state.tempStep)); } catch (_e) {}
+    syncQuickScaleControls(); refreshLayer(false);
+  }));
+  document.getElementById("btnPrecMeteo").addEventListener("click", () => {
+    const key = scaleKey(), cur = state.scaleOverrides[key];
+    const isActive = Boolean(
+      (cur && cur.palette === "prec_meteo")
+      || ((!cur || !cur.palette || cur.palette === "default") && state.precMeteo)
+    );
+    if (isActive) {
+      state.precMeteo = false;
+      try { localStorage.setItem(LS_PREC_METEO_KEY, "0"); } catch (_e) {}
+      if (cur && cur.palette === "prec_meteo") {
+        if (cur.vmin === null && cur.vmax === null && cur.cutoff === null) delete state.scaleOverrides[key];
+        else state.scaleOverrides[key] = { ...cur, palette: "default" };
+      }
+    } else {
+      state.precMeteo = true;
+      try { localStorage.setItem(LS_PREC_METEO_KEY, "1"); } catch (_e) {}
+      if (cur && cur.palette && cur.palette !== "default") {
+        if (cur.vmin === null && cur.vmax === null && cur.cutoff === null) delete state.scaleOverrides[key];
+        else state.scaleOverrides[key] = { ...cur, palette: "default" };
+      }
+    }
+    saveScaleOverrides(); syncScaleInputs(); refreshLayer(false);
+  });
+
+  function stepTime(dir, opts = {}) {
+    stopPlay();
+    const prevHour = state.hour;
+    const hrs = activeHours();
+    if (!hrs.length) return;
+    const curIdx = Math.max(0, hrs.indexOf(snapHourToList(state.hour, hrs)));
+    const nextIdx = dir < 0 ? Math.max(0, curIdx - 1) : Math.min(hrs.length - 1, curIdx + 1);
+    state.hour = hrs[nextIdx];
+    timeSlider.value = String(nextIdx);
+    if (state.hour === prevHour) return;
+    saveViewState();
+    if (opts.debounce) {
+      updateTimeLabel();
+      if (state.sliderTimer) clearTimeout(state.sliderTimer);
+      state.sliderTimer = setTimeout(() => { state.sliderTimer = null; refreshLayer(); }, 75);
+    } else {
+      if (state.sliderTimer) { clearTimeout(state.sliderTimer); state.sliderTimer = null; }
+      refreshLayer();
+    }
+  }
+
+  timeSlider.addEventListener("input", () => {
+    const hrs = activeHours();
+    const idx = Math.max(0, Math.min(hrs.length - 1, Number(timeSlider.value) || 0));
+    state.hour = hrs[idx] ?? state.hour;
+    updateTimeLabel();
+    saveViewState();
+    if (state.sliderTimer) clearTimeout(state.sliderTimer);
+    state.sliderTimer = setTimeout(() => { state.sliderTimer = null; refreshLayer(); }, 90);
+  });
+  document.getElementById("btnPrev").addEventListener("click", () => stepTime(-1));
+  document.getElementById("btnNext").addEventListener("click", () => stepTime(1));
+  document.getElementById("btnPlay").addEventListener("click", () => {
+    if (state.playing) { stopPlay(); return; }
+    state.playing = true; document.getElementById("btnPlay").textContent = "⏸ Pause";
+    schedulePlayStep();
+  });
+
+  // Karten-Ebenen Untermenü
+  const layerMenuWrap = document.getElementById("layerMenuWrap");
+  const btnLayerMenu = document.getElementById("btnLayerMenu");
+  const layerCheckIds = ["cbRelief", "cbContours", "cbIsobars", "cbBorders", "cbCities", "cbExtraCities"];
+  function updateLayerCount() {
+    const cnt = layerCheckIds.filter(id => document.getElementById(id)?.checked).length;
+    const pill = document.getElementById("layerCountPill");
+    if (pill) pill.textContent = String(cnt);
+  }
+  function closeLayerMenu() {
+    if (!layerMenuWrap) return;
+    layerMenuWrap.classList.remove("open");
+    if (btnLayerMenu) btnLayerMenu.setAttribute("aria-expanded", "false");
+  }
+  if (btnLayerMenu && layerMenuWrap) {
+    btnLayerMenu.addEventListener("click", ev => {
+      ev.stopPropagation();
+      const open = layerMenuWrap.classList.toggle("open");
+      btnLayerMenu.setAttribute("aria-expanded", open ? "true" : "false");
+    });
+    document.addEventListener("click", ev => {
+      if (layerMenuWrap.classList.contains("open") && !layerMenuWrap.contains(ev.target)) closeLayerMenu();
+    });
+    document.addEventListener("keydown", ev => {
+      if (ev.key === "Escape" && layerMenuWrap.classList.contains("open")) closeLayerMenu();
+    });
+  }
+  updateLayerCount();
+
+  document.getElementById("cbRelief").addEventListener("change", () => { syncLayerVisibility(); updateLayerCount(); });
+  document.getElementById("cbContours").addEventListener("change", e => { syncLayerVisibility(); updateLayerCount(); if (e.target.checked) { refreshContours(false); if (state.zoom > 1.15) scheduleZoomedRefresh(0); } });
+  const cbIso = document.getElementById("cbIsobars");
+  if (cbIso) cbIso.addEventListener("change", e => { syncLayerVisibility(); updateLayerCount(); saveViewState(); if (e.target.checked) { refreshIsobars(false); if (state.zoom > 1.15) scheduleZoomedRefresh(0); } });
+  document.getElementById("cbBorders").addEventListener("change", () => { renderBorders(); updateLayerCount(); });
+  document.getElementById("cbCities").addEventListener("change", () => { renderCities(); updateLayerCount(); });
+  document.getElementById("cbExtraCities").addEventListener("change", () => { renderCities(); updateLayerCount(); });
+  document.getElementById("opacitySlider").addEventListener("input", e => { syncLayerVisibility(); document.getElementById("opacityVal").textContent = `${e.target.value}%`; });
+  document.querySelectorAll("[data-lsize]").forEach(el => {
+    el.addEventListener("input", () => {
+      const k = el.dataset.lsize;
+      const v = Math.max(50, Math.min(220, Number(el.value) || 100));
+      state.layerSizes[k] = v;
+      const lbl = document.querySelector(`[data-lsize-val="${k}"]`);
+      if (lbl) lbl.textContent = `${Math.round(v)}%`;
+      saveLayerSizes();
+      if (k === "borders") renderBorders();
+      else if (k === "cities" || k === "extraCities") renderCities();
+      else if (k === "contours") {
+        if (_contourSizeTimer) clearTimeout(_contourSizeTimer);
+        _contourSizeTimer = setTimeout(() => {
+          _contourSizeTimer = null;
+          refreshContours(true);
+          if (state.zoom > 1.15) scheduleZoomedRefresh(100);
+        }, 140);
+      }
+    });
+  });
+  const btnResetLayerSizes = document.getElementById("btnResetLayerSizes");
+  if (btnResetLayerSizes) {
+    btnResetLayerSizes.addEventListener("click", () => {
+      state.layerSizes = { ...DEFAULT_LAYER_SIZES };
+      saveLayerSizes();
+      syncLayerSizeControls();
+      renderBorders();
+      renderCities();
+      refreshContours(true);
+      if (state.zoom > 1.15) scheduleZoomedRefresh(100);
+    });
+  }
+
+  document.getElementById("btnCloseChartModal").addEventListener("click", closeChartModal);
+  document.getElementById("btnModalMembers").addEventListener("click", toggleShowMembers);
+  document.getElementById("chartModalBackdrop").addEventListener("click", ev => {
+    if (ev.target === ev.currentTarget) closeChartModal();
+  });
+
+  if (btnExpandMap) btnExpandMap.addEventListener("click", ev => { ev.stopPropagation(); toggleMapExpanded(); });
+  document.addEventListener("keydown", ev => {
+    const tag = ev.target && ev.target.tagName ? ev.target.tagName.toUpperCase() : "";
+    if (ev.key === "Escape" && window.RunCompare && window.RunCompare.isMultiDiffOpen()) return;
+    else if (ev.key === "Escape" && state.modalChartKind) closeChartModal();
+    else if (ev.key === "Escape" && state.mapExpanded) toggleMapExpanded(false);
+    else if ((ev.key === "ArrowLeft" || ev.key === "ArrowRight") && !ev.ctrlKey && !ev.metaKey && !ev.altKey && !ev.shiftKey) {
+      if (window.RunCompare && window.RunCompare.isMultiDiffOpen()) return;
+      const cmBd = document.getElementById("chartModalBackdrop");
+      if (state.modalChartKind || (cmBd && cmBd.classList.contains("open"))) return;
+      const psaBd = document.getElementById("psaBackdrop");
+      if (psaBd && !psaBd.classList.contains("hidden")) return;
+      const isRange = tag === "INPUT" && ev.target.type === "range";
+      const isEditable = tag === "TEXTAREA" || tag === "SELECT" || (ev.target && ev.target.isContentEditable)
+        || (tag === "INPUT" && !isRange && ev.target.type !== "checkbox" && ev.target.type !== "button");
+      if (isEditable) return;
+      if (isRange && ev.target !== timeSlider) return;
+      ev.preventDefault();
+      stepTime(ev.key === "ArrowLeft" ? -1 : 1, { debounce: ev.repeat });
+    }
+    else if ((ev.key === "f" || ev.key === "F") && !ev.ctrlKey && !ev.metaKey && !ev.altKey && !["INPUT", "TEXTAREA", "SELECT"].includes(tag)) { ev.preventDefault(); toggleMapExpanded(); }
+  });
+  window.addEventListener("pagehide", saveViewState);
+  window.addEventListener("beforeunload", saveViewState);
+  btnZoomIn.addEventListener("click", ev => { ev.stopPropagation(); zoomAt(state.zoom * 1.4); });
+  btnZoomOut.addEventListener("click", ev => { ev.stopPropagation(); zoomAt(state.zoom / 1.4); });
+  btnZoomReset.addEventListener("click", ev => { ev.stopPropagation(); state.zoom = 1; state.panX = 0; state.panY = 0; applyZoomTransform(true, true); });
+  let _wheelRaf = 0, _wheelAcc = 1, _wheelX = 0, _wheelY = 0;
+  mapStage.addEventListener("wheel", ev => {
+    ev.preventDefault();
+    const r = mapStage.getBoundingClientRect();
+    _wheelX = ev.clientX - r.left; _wheelY = ev.clientY - r.top;
+    _wheelAcc *= ev.deltaY < 0 ? 1.18 : 1 / 1.18;
+    if (!_wheelRaf) {
+      _wheelRaf = requestAnimationFrame(() => {
+        const factor = _wheelAcc; _wheelAcc = 1; _wheelRaf = 0;
+        zoomAt(state.zoom * factor, _wheelX, _wheelY);
+      });
+    }
+  }, { passive: false });
+  mapStage.addEventListener("dblclick", ev => { if (ev.target.closest(".map-zoom-controls, .map-expand-btn, .expanded-point-pill")) return; ev.preventDefault(); const r = mapStage.getBoundingClientRect(); if (state.zoom >= 4.5) { state.zoom = 1; state.panX = 0; state.panY = 0; applyZoomTransform(true, true); } else zoomAt(state.zoom * 1.8, ev.clientX - r.left, ev.clientY - r.top); });
+  mapStage.addEventListener("pointerdown", ev => { if (ev.target.closest(".map-zoom-controls, .map-expand-btn, .expanded-point-pill") || ev.button !== 0) return; state.pointerDown = true; state.dragging = false; state.dragMoved = false; state.dragStartX = ev.clientX; state.dragStartY = ev.clientY; state.panStartX = state.panX; state.panStartY = state.panY; mapStage.setPointerCapture(ev.pointerId); });
+  let _dragRaf = 0;
+  mapStage.addEventListener("pointermove", ev => {
+    if (!state.pointerDown) return;
+    const dx = ev.clientX - state.dragStartX, dy = ev.clientY - state.dragStartY;
+    if (Math.hypot(dx, dy) >= 5) {
+      state.dragMoved = true;
+      if (state.zoom > 1.001) {
+        if (!state.dragging) hideZoomedLayer();
+        state.dragging = true; mapStage.classList.add("dragging");
+        state.panX = state.panStartX + dx; state.panY = state.panStartY + dy;
+        if (!_dragRaf) {
+          _dragRaf = requestAnimationFrame(() => { _dragRaf = 0; applyZoomTransform(false, false); });
+        }
+      }
+    }
+  });
+  function endPointer(ev, allowSelect) {
+    if (!state.pointerDown) return;
+    const moved = state.dragMoved, wasDragging = state.dragging;
+    if (_dragRaf) { cancelAnimationFrame(_dragRaf); _dragRaf = 0; }
+    state.pointerDown = false; state.dragging = false; state.dragMoved = false; mapStage.classList.remove("dragging");
+    try { mapStage.releasePointerCapture(ev.pointerId); } catch (_e) {}
+    if (wasDragging && state.zoom > 1.001) {
+      applyZoomTransform(false, true);
+    } else if (allowSelect && !moved && state.meta && !ev.target.closest(".map-zoom-controls, .map-expand-btn, .expanded-point-pill")) {
+      state.selectedPoint = svgToLatLon(ev.clientX, ev.clientY); renderPin(); refreshPoint();
+    }
+  }
+  mapStage.addEventListener("pointerup", ev => endPointer(ev, true));
+  mapStage.addEventListener("pointercancel", ev => endPointer(ev, false));
+  let _resizeRaf = 0;
+  window.addEventListener("resize", () => {
+    if (!_resizeRaf) {
+      _resizeRaf = requestAnimationFrame(() => { _resizeRaf = 0; applyZoomTransform(false, false); });
+    }
+  });
+
+  document.getElementById("btnStartPreload").addEventListener("click", async () => {
+    if (!state.meta) return;
+    const scope = document.getElementById("preloadScope").value;
+    try {
+      const resp = await fetch("/api/ifs/preload", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ run: state.meta.run_id, scope, param: state.param }) });
+      const res = await resp.json();
+      if (resp.status === 409) { showBanner("ℹ️ Es läuft bereits ein Preload."); startPolling(); return; }
+      if (!resp.ok || !res.ok) throw new Error(res.error || `HTTP ${resp.status}`);
+      hideBanner(); renderPreloadStatus(res.status); startPolling();
+    } catch (err) { showBanner(`❌ Preload-Fehler: ${escHtml(err.message || String(err))}`, "err"); }
+  });
+  document.getElementById("btnCancelPreload").addEventListener("click", async () => { await fetch("/api/ifs/preload-cancel", { method: "POST" }); });
+  document.getElementById("btnClearOld").addEventListener("click", async () => {
+    if (!state.meta) return;
+    try {
+      const resp = await fetch("/api/ifs/clear-old-cache", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ run: state.meta.run_id }) });
+      const res = await resp.json();
+      state.meta.cache_mb = res.cache_mb; updateCacheFooter();
+      syncCacheStatusFromServer(true);
+      showBanner(`🧹 ${res.removed_runs} alte IFS-Läufe entfernt · Cache gesamt: <strong>${String(res.cache_mb).replace(".", ",")} / ${res.max_cache_mb} MB</strong>.`, "ok");
+    } catch (err) { showBanner(`❌ Fehler: ${escHtml(err.message || String(err))}`, "err"); }
+  });
+
+  function renderRunSelect() {
+    const sel = document.getElementById("runSelect");
+    if (!sel || !state.meta) return;
+    const runs = Array.isArray(state.meta.available_runs) ? state.meta.available_runs : [];
+    sel.innerHTML = runs.map(r => `<option value="${escHtml(r.run_id)}">Lauf: ${escHtml(r.label)}</option>`).join("");
+    sel.value = state.meta.run_id;
+  }
+
+  document.getElementById("runSelect").addEventListener("change", async ev => {
+    const newRun = ev.target.value;
+    if (!newRun || !state.meta || newRun === state.meta.run_id) return;
+    const prevUtc = getHourMeta(state.hour)?.time_utc;
+    const sel = ev.target;
+    sel.disabled = true;
+    try {
+      const resp = await fetch(`/api/ifs/meta?run=${encodeURIComponent(newRun)}`, { cache: "no-store" });
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      state.meta = await resp.json();
+      document.getElementById("metaLine").textContent =
+        `Lauf: ${state.meta.run_local} (${state.meta.run_id}Z) · Det 0,1° & ${EPS_MEMBERS} EPS-Member 0,25° · Horizont: +${state.meta.max_hour}h (Böen ≤+${state.meta.gust_max_hour || 180}h) · Cache: ${state.meta.max_cache_mb} MB`;
+      renderRunSelect();
+      renderCompareBar();
+      if (prevUtc && Array.isArray(state.meta.hours)) {
+        const match = state.meta.hours.find(hm => hm.time_utc === prevUtc);
+        if (match) { state.hour = match.hour; syncSliderBoundsForCompare(); }
+      }
+      state.lastContourKey = ""; state.lastIsobarKey = "";
+      syncModeButtons();
+      updateTimeLabel();
+      showBanner(`🕒 Modelllauf gewechselt: <strong>${escHtml(state.meta.run_local)}</strong>`, "ok");
+      await refreshLayer(true);
+    } catch (err) {
+      showBanner(`❌ Laufwechsel fehlgeschlagen: ${escHtml(err.message || String(err))}`, "err");
+      sel.value = state.meta.run_id;
+    } finally {
+      sel.disabled = false;
+    }
+  });
+
+  const btnCmpToggle = document.getElementById("btnCompareToggle");
+  if (btnCmpToggle) {
+    btnCmpToggle.addEventListener("click", () => {
+      if (state.compareActive && (state.compareMapMode === "mean" || state.compareMapMode === "merge")) {
+        state.compareMapMode = "diff";
+      } else {
+        state.compareActive = !state.compareActive;
+        if (state.compareActive && (state.compareMapMode === "mean" || state.compareMapMode === "merge")) state.compareMapMode = "diff";
+      }
+      syncCompareRunsWithMeta();
+      state.lastContourKey = ""; state.lastIsobarKey = "";
+      renderCompareBar();
+      syncScaleInputs();
+      refreshLayer(true);
+    });
+  }
+  const btnMeanToggle = document.getElementById("btnMeanToggle");
+  if (btnMeanToggle) {
+    btnMeanToggle.addEventListener("click", () => {
+      if (state.compareActive && state.compareMapMode === "mean") {
+        state.compareActive = false;
+      } else {
+        state.compareActive = true;
+        state.compareMapMode = "mean";
+        if (state.meta) {
+          const others = (state.meta.available_runs || []).map(r => r.run_id).filter(r => r !== state.meta.run_id);
+          if (state.compareRuns.length < 2 && others.length >= 2) {
+            state.compareRuns = others.slice(0, 2);
+          }
+        }
+      }
+      syncCompareRunsWithMeta();
+      state.lastContourKey = ""; state.lastIsobarKey = "";
+      renderCompareBar();
+      syncScaleInputs();
+      refreshLayer(true);
+    });
+  }
+  const btnMergeToggle = document.getElementById("btnMergeToggle");
+  if (btnMergeToggle) {
+    btnMergeToggle.addEventListener("click", () => {
+      if (state.compareActive && state.compareMapMode === "merge") {
+        state.compareActive = false;
+      } else {
+        state.compareActive = true;
+        state.compareMapMode = "merge";
+        if (state.meta && !state.compareRuns.length) {
+          const others = (state.meta.available_runs || []).map(r => r.run_id).filter(r => r !== state.meta.run_id);
+          if (others.length) state.compareRuns = [others[0]];
+        }
+      }
+      syncCompareRunsWithMeta();
+      state.lastContourKey = ""; state.lastIsobarKey = "";
+      renderCompareBar();
+      syncScaleInputs();
+      refreshLayer(true);
+    });
+  }
+  document.querySelectorAll("#compareMapMode button").forEach(b => {
+    b.addEventListener("click", () => {
+      state.compareMapMode = b.dataset.cmap;
+      if (state.compareMapMode === "mean" && state.meta && state.compareRuns.length < 2) {
+        const others = (state.meta.available_runs || []).map(r => r.run_id).filter(r => r !== state.meta.run_id);
+        if (others.length >= 2) state.compareRuns = others.slice(0, 2);
+      } else if (state.compareMapMode === "merge" && state.meta && !state.compareRuns.length) {
+        const others = (state.meta.available_runs || []).map(r => r.run_id).filter(r => r !== state.meta.run_id);
+        if (others.length) state.compareRuns = [others[0]];
+      }
+      state.lastContourKey = ""; state.lastIsobarKey = "";
+      renderCompareBar();
+      syncScaleInputs();
+      refreshLayer(true);
+    });
+  });
+
+  const regionCtrl = window.RegionStats ? window.RegionStats.mount({
+    apiPrefix: "/api/ifs",
+    detailHeaderEl: document.querySelector(".detail-header"),
+    detailBodyEl: document.getElementById("detailBody"),
+    mapStageEl: mapStage,
+    getQueryContext: () => ({
+      run: state.meta?.run_id || "",
+      param: state.param,
+      hour: state.hour,
+      mode: state.mode,
+      threshold: state.threshold,
+      op: state.op,
+      gustFast: false,
+      refRun: getActiveRefRun(),
+      meanRuns: getActiveMeanRuns(),
+      mergeRuns: getActiveMergeRuns(),
+      compareActive: Boolean(state.compareActive),
+      compareRuns: Array.isArray(state.compareRuns) ? state.compareRuns.slice(0, 4) : [],
+      compareMapMode: state.compareMapMode || "diff",
+      comparePrimaryRef: state.comparePrimaryRef || "",
+      hasOtherRuns: Boolean(state.meta && (state.meta.available_runs || []).some(r => r.run_id !== state.meta.run_id)),
+      cacheVersion: state.cacheVersion,
+      visibleBounds: state.meta ? getVisibleBounds() : null,
+    }),
+    onToggleCompare: () => { const b = document.getElementById("btnCompareToggle"); if (b) b.click(); },
+    onRegionHighlight: rings => renderRegionHighlight(rings),
+    onTabChange: tab => {
+      const bt = document.getElementById("btnRegionToggle");
+      if (bt) bt.classList.toggle("active", tab === "region");
+    },
+    onSwitchToPoint: () => { if (state.lastPointData) renderPointDetails(state.lastPointData); },
+    onRequestLoadEps: () => { state.mode = "eps_mean"; syncModeButtons(); refreshLayer(true); },
+    onOpenLargeChart: (title, sub, html) => {
+      const bd = document.getElementById("chartModalBackdrop");
+      if (!bd) return;
+      document.getElementById("chartModalTitle").textContent = title;
+      document.getElementById("chartModalSub").textContent = sub;
+      document.getElementById("chartModalBody").innerHTML = html;
+      const mBtn = document.getElementById("btnModalMembers"); if (mBtn) mBtn.style.display = "none";
+      const cSeg = document.getElementById("modalCompareSeg"); if (cSeg) cSeg.style.display = "none";
+      bd.classList.add("open");
+      bd.setAttribute("aria-hidden", "false");
+    },
+  }) : null;
+  const btnRegionToggle = document.getElementById("btnRegionToggle");
+  if (btnRegionToggle && regionCtrl) {
+    btnRegionToggle.addEventListener("click", () => {
+      const next = regionCtrl.isActive() ? "point" : "region";
+      regionCtrl.setTab(next);
+      if (next === "region") document.querySelector(".detail-header")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    });
+  }
+  const btnMultiDiff = document.getElementById("btnOpenMultiDiff");
+  if (btnMultiDiff) btnMultiDiff.addEventListener("click", openMultiDiffView);
+  document.querySelectorAll("#modalCompareSeg button[data-modal-rc]").forEach(b => {
+    b.addEventListener("click", () => {
+      state.compareChartStyle = b.dataset.modalRc;
+      if (state.lastPointData) renderPointDetails(state.lastPointData);
+      renderChartModal();
+    });
+  });
+
+  window.addEventListener("portal-cache-updated", ev => {
+    state.cacheVersion += 1;
+    const isRunning = Boolean(ev?.detail?.running);
+    syncCacheStatusFromServer(!isRunning);
+  });
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) {
+      if (state.playTimer) { clearTimeout(state.playTimer); state.playTimer = null; }
+      if (state.pollTimer) { stopPolling(false); }
+    } else {
+      syncCacheStatusFromServer(false);
+      if (state.pollWanted && !state.pollTimer) startPolling();
+      if (state.playing && !state.playTimer) schedulePlayStep();
+    }
+  });
+  window.addEventListener("focus", () => syncCacheStatusFromServer(false));
+
+  document.getElementById("btnRefreshRun").addEventListener("click", async () => {
+    const btn = document.getElementById("btnRefreshRun"); btn.disabled = true;
+    try {
+      const resp = await fetch("/api/ifs/refresh-runs", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      });
+      const res = await resp.json();
+      if (!resp.ok || !res.ok) throw new Error(res.error || `HTTP ${resp.status}`);
+      const oldRun = state.meta?.run_id; state.meta = res.meta;
+      renderRunSelect();
+      renderCompareBar();
+      document.getElementById("metaLine").textContent =
+        `Lauf: ${state.meta.run_local} (${state.meta.run_id}Z) · Det 0,1° & ${EPS_MEMBERS} EPS-Member 0,25° · Horizont: +${state.meta.max_hour}h (Böen ≤+${state.meta.gust_max_hour || 180}h) · Cache: ${state.meta.max_cache_mb} MB`;
+      showBanner(oldRun !== state.meta.run_id ? `✅ Neuer vollständiger IFS-Lauf: <strong>${escHtml(state.meta.run_local)}</strong>` : `ℹ️ Bereits auf dem neuesten IFS-Lauf (<strong>${escHtml(state.meta.run_local)}</strong>).`, oldRun !== state.meta.run_id ? "ok" : "");
+      syncModeButtons();
+      updateTimeLabel(); refreshLayer();
+    } catch (err) { showBanner(`❌ Laufprüfung fehlgeschlagen: ${escHtml(err.message || String(err))}`, "err"); }
+    finally { btn.disabled = false; }
+  });
+
+  init();
+})();
+</script>
+</body>
+</html>
