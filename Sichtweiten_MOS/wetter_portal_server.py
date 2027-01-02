@@ -23,8 +23,10 @@ import gzip
 import hashlib
 import http.server
 import json
+import math
 import os
 import pathlib
+import re
 import selectors
 import sys
 import threading
@@ -56,9 +58,11 @@ def _compute_code_sig(base_dir: pathlib.Path) -> str:
         "aifs_engine.py",
         "ifs_engine.py",
         "aicon_engine.py",
+        "ecmwf_http.py",
         "region_stats.py",
         "grib_mp_worker.py",
         "cloud_sync.py",
+        "update_mosmix_visibility.py",
     ):
         p = base_dir / name
         try:
@@ -81,17 +85,21 @@ class PortalState:
         self.server_start_id = f"{int(time.time())}-{os.getpid()}"
         self.mosmix_lock = threading.Lock()
         self.mosmix_updating = False
+        self._mosmix_cancel_event = threading.Event()
         self.notes_lock = threading.Lock()
         self.notes_path = self.base_dir / "data" / "portal_notes.json"
         self._static_cache_lock = threading.Lock()
         self._static_cache: Dict[str, Tuple[int, int, bytes, Optional[bytes], str]] = {}
         self._regions_cache: Optional[Tuple[bytes, Optional[bytes], str]] = None
-        self.icon_engine = icon_d2_engine.IconD2Engine(self.base_dir)
-        self.icon_ruc_engine = icon_ruc_engine.IconRucEngine(self.base_dir)
-        self.icon_eu_engine = icon_eu_engine.IconEuEngine(self.base_dir)
-        self.aifs_engine = aifs_engine.AifsEngine(self.base_dir, eu_engine=self.icon_eu_engine)
-        self.ifs_engine = ifs_engine.IfsEngine(self.base_dir, eu_engine=self.icon_eu_engine)
-        self.aicon_engine = aicon_engine.AiconEngine(self.base_dir, eu_engine=self.icon_eu_engine)
+        self._inv_cache_lock = threading.Lock()
+        self._inv_cache: Dict[str, Tuple[float, Dict[str, Any]]] = {}
+        self._shared_pool = concurrent.futures.ThreadPoolExecutor(max_workers=8)
+        self.icon_engine = icon_d2_engine.IconD2Engine(self.base_dir, skip_init_cache_check=True)
+        self.icon_ruc_engine = icon_ruc_engine.IconRucEngine(self.base_dir, skip_init_cache_check=True)
+        self.icon_eu_engine = icon_eu_engine.IconEuEngine(self.base_dir, skip_init_cache_check=True)
+        self.aifs_engine = aifs_engine.AifsEngine(self.base_dir, eu_engine=self.icon_eu_engine, skip_init_cache_check=True)
+        self.ifs_engine = ifs_engine.IfsEngine(self.base_dir, eu_engine=self.icon_eu_engine, skip_init_cache_check=True)
+        self.aicon_engine = aicon_engine.AiconEngine(self.base_dir, eu_engine=self.icon_eu_engine, skip_init_cache_check=True)
         self.region_catalog = region_stats.RegionCatalog(self.base_dir)
         self.bind_host = "0.0.0.0"
         self.bind_port = 8765
@@ -100,6 +108,7 @@ class PortalState:
             on_sync_complete=self._on_cloud_sync_complete,
         )
         self.portal_preload_lock = threading.Lock()
+        self._preload_status_lock = threading.Lock()
         self.portal_preload_cancel = threading.Event()
         self.portal_preload_status: Dict[str, Any] = {
             "running": False,
@@ -118,6 +127,59 @@ class PortalState:
             "error": "",
         }
 
+    def _get_preload_status_snapshot(self) -> Dict[str, Any]:
+        with self._preload_status_lock:
+            out = dict(self.portal_preload_status)
+            if isinstance(out.get("results"), list):
+                out["results"] = list(out["results"])
+            return out
+
+    def _update_preload_status(self, updates: Dict[str, Any]) -> None:
+        with self._preload_status_lock:
+            self.portal_preload_status.update(updates)
+
+    def _get_inventory_cached(self, key: str, fn: Callable[[], Dict[str, Any]], ttl_s: float = 5.0) -> Dict[str, Any]:
+        now = time.monotonic()
+        with self._inv_cache_lock:
+            hit = self._inv_cache.get(key)
+            if hit is not None and (now - hit[0]) < ttl_s:
+                return hit[1]
+        data = fn()
+        with self._inv_cache_lock:
+            self._inv_cache[key] = (time.monotonic(), data)
+        return data
+
+    def _invalidate_inventory_cache(self) -> None:
+        with self._inv_cache_lock:
+            self._inv_cache.clear()
+
+    def _get_engine_preload_status(self, engine: Any) -> Dict[str, Any]:
+        fn = getattr(engine, "_get_status_snapshot", None)
+        if callable(fn):
+            return fn()
+        return dict(engine.preload_status)
+
+    def get_status_lite(self) -> Dict[str, Any]:
+        cs_st = self.cloud_sync.get_status() if hasattr(self.cloud_sync, "get_status") else dict(self.cloud_sync.status)
+        cache_mb = self.icon_engine.get_cache_mb()
+        cs_st["cache_mb"] = cache_mb
+        cs_st["max_cache_mb"] = icon_d2_engine.MAX_CACHE_MB
+        return {
+            "ok": True,
+            "server_start_id": self.server_start_id,
+            "updating": self.mosmix_updating,
+            "cache_mb": cache_mb,
+            "max_cache_mb": icon_d2_engine.MAX_CACHE_MB,
+            "preload": self._get_preload_status_snapshot(),
+            "cloud_sync": cs_st,
+        }
+
+    def shutdown_resources(self) -> None:
+        try:
+            self._shared_pool.shutdown(wait=False, cancel_futures=True)
+        except Exception:
+            pass
+
     def get_static_asset(
         self,
         path: pathlib.Path,
@@ -127,7 +189,8 @@ class PortalState:
     ) -> Tuple[bytes, Optional[bytes], str]:
         """Liefert (raw, gz_or_none, etag) aus einem mtime_ns+size-gesicherten RAM-Cache."""
         st = path.stat()
-        key = f"{path}|t={1 if transform else 0}|z={1 if compress else 0}|v={cache_variant}"
+        t_key = getattr(transform, "__qualname__", "1") if transform else "0"
+        key = f"{path}|t={t_key}|z={1 if compress else 0}|v={cache_variant}"
         with self._static_cache_lock:
             hit = self._static_cache.get(key)
             if hit is not None and hit[0] == st.st_mtime_ns and hit[1] == st.st_size:
@@ -191,7 +254,7 @@ class PortalState:
             "params": list(aicon_engine.AICON_PARAM_CONFIG.keys()),
             "only_params": list(aicon_engine.AICON_ONLY_PARAMS),
             "cached": aicon_cached,
-            "preload": dict(self.aicon_engine.preload_status),
+            "preload": self._get_engine_preload_status(self.aicon_engine),
         }
         return meta
 
@@ -249,14 +312,14 @@ class PortalState:
                     any_stale = True
             return results[0], results[1], results[2], results[3], results[4], results[5], any_stale
 
-        with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
-            fd = pool.submit(self._safe_runs_for_engine, self.icon_engine, icon_d2_engine.MAX_AVAILABLE_RUNS, d2_inv, force)
-            fr = pool.submit(self._safe_runs_for_engine, self.icon_ruc_engine, icon_ruc_engine.RUC_MAX_AVAILABLE_RUNS, ruc_inv, force)
-            fe = pool.submit(self._safe_runs_for_engine, self.icon_eu_engine, icon_eu_engine.EU_MAX_AVAILABLE_RUNS, eu_inv, force)
-            fa = pool.submit(self._safe_runs_for_engine, self.aifs_engine, aifs_engine.AIFS_MAX_AVAILABLE_RUNS, aifs_inv, force)
-            fc = pool.submit(self._safe_runs_for_engine, self.aicon_engine, aicon_engine.AICON_MAX_AVAILABLE_RUNS, aicon_inv, force)
-            fi = pool.submit(self._safe_runs_for_engine, self.ifs_engine, ifs_engine.IFS_MAX_AVAILABLE_RUNS, ifs_inv_d, force)
-            return fd.result(), fr.result(), fe.result(), fa.result(), fc.result(), fi.result(), False
+        pool = self._shared_pool
+        fd = pool.submit(self._safe_runs_for_engine, self.icon_engine, icon_d2_engine.MAX_AVAILABLE_RUNS, d2_inv, force)
+        fr = pool.submit(self._safe_runs_for_engine, self.icon_ruc_engine, icon_ruc_engine.RUC_MAX_AVAILABLE_RUNS, ruc_inv, force)
+        fe = pool.submit(self._safe_runs_for_engine, self.icon_eu_engine, icon_eu_engine.EU_MAX_AVAILABLE_RUNS, eu_inv, force)
+        fa = pool.submit(self._safe_runs_for_engine, self.aifs_engine, aifs_engine.AIFS_MAX_AVAILABLE_RUNS, aifs_inv, force)
+        fc = pool.submit(self._safe_runs_for_engine, self.aicon_engine, aicon_engine.AICON_MAX_AVAILABLE_RUNS, aicon_inv, force)
+        fi = pool.submit(self._safe_runs_for_engine, self.ifs_engine, ifs_engine.IFS_MAX_AVAILABLE_RUNS, ifs_inv_d, force)
+        return fd.result(), fr.result(), fe.result(), fa.result(), fc.result(), fi.result(), False
 
     def _format_available_runs(
         self,
@@ -309,12 +372,13 @@ class PortalState:
         return d2_avail, ruc_avail, eu_avail, aifs_avail, aicon_avail, ifs_avail
 
     def get_startup_runs(self, force: bool = False) -> Dict[str, Any]:
-        d2_inv = self.icon_engine.get_cache_inventory()
-        ruc_inv = self.icon_ruc_engine.get_cache_inventory()
-        eu_inv = self.icon_eu_engine.get_cache_inventory()
-        aifs_inv = self.aifs_engine.get_cache_inventory()
-        aicon_inv = self.aicon_engine.get_cache_inventory()
-        ifs_inv = self.ifs_engine.get_cache_inventory()
+        ttl = 0.0 if force else 5.0
+        d2_inv = self._get_inventory_cached("d2", self.icon_engine.get_cache_inventory, ttl)
+        ruc_inv = self._get_inventory_cached("ruc", self.icon_ruc_engine.get_cache_inventory, ttl)
+        eu_inv = self._get_inventory_cached("eu", self.icon_eu_engine.get_cache_inventory, ttl)
+        aifs_inv = self._get_inventory_cached("aifs", self.aifs_engine.get_cache_inventory, ttl)
+        aicon_inv = self._get_inventory_cached("aicon", self.aicon_engine.get_cache_inventory, ttl)
+        ifs_inv = self._get_inventory_cached("ifs", self.ifs_engine.get_cache_inventory, ttl)
         d2_sizes = {r["slug"]: r["size_mb"] for r in d2_inv.get("runs", [])}
         ruc_sizes = {r["slug"]: r["size_mb"] for r in ruc_inv.get("runs", [])}
         eu_sizes = {r["slug"]: r["size_mb"] for r in eu_inv.get("runs", [])}
@@ -340,12 +404,13 @@ class PortalState:
         }
 
     def get_startup_info(self, fast: bool = False) -> Dict[str, Any]:
-        d2_inv = self.icon_engine.get_cache_inventory()
-        ruc_inv = self.icon_ruc_engine.get_cache_inventory()
-        eu_inv = self.icon_eu_engine.get_cache_inventory()
-        aifs_inv = self.aifs_engine.get_cache_inventory()
-        aicon_inv = self.aicon_engine.get_cache_inventory()
-        ifs_inv = self.ifs_engine.get_cache_inventory()
+        ttl = 5.0 if fast else 2.0
+        d2_inv = self._get_inventory_cached("d2", self.icon_engine.get_cache_inventory, ttl)
+        ruc_inv = self._get_inventory_cached("ruc", self.icon_ruc_engine.get_cache_inventory, ttl)
+        eu_inv = self._get_inventory_cached("eu", self.icon_eu_engine.get_cache_inventory, ttl)
+        aifs_inv = self._get_inventory_cached("aifs", self.aifs_engine.get_cache_inventory, ttl)
+        aicon_inv = self._get_inventory_cached("aicon", self.aicon_engine.get_cache_inventory, ttl)
+        ifs_inv = self._get_inventory_cached("ifs", self.ifs_engine.get_cache_inventory, ttl)
         d2_sizes = {r["slug"]: r["size_mb"] for r in d2_inv.get("runs", [])}
         ruc_sizes = {r["slug"]: r["size_mb"] for r in ruc_inv.get("runs", [])}
         eu_sizes = {r["slug"]: r["size_mb"] for r in eu_inv.get("runs", [])}
@@ -359,21 +424,21 @@ class PortalState:
             )
             cs_info = self.cloud_sync.get_info(include_manifest=True, force_manifest=False, cached_only=True)
         else:
-            with concurrent.futures.ThreadPoolExecutor(max_workers=7) as pool:
-                fd = pool.submit(self._safe_runs_for_engine, self.icon_engine, icon_d2_engine.MAX_AVAILABLE_RUNS, d2_inv, False)
-                fr = pool.submit(self._safe_runs_for_engine, self.icon_ruc_engine, icon_ruc_engine.RUC_MAX_AVAILABLE_RUNS, ruc_inv, False)
-                fe = pool.submit(self._safe_runs_for_engine, self.icon_eu_engine, icon_eu_engine.EU_MAX_AVAILABLE_RUNS, eu_inv, False)
-                fa = pool.submit(self._safe_runs_for_engine, self.aifs_engine, aifs_engine.AIFS_MAX_AVAILABLE_RUNS, aifs_inv, False)
-                fc = pool.submit(self._safe_runs_for_engine, self.aicon_engine, aicon_engine.AICON_MAX_AVAILABLE_RUNS, aicon_inv, False)
-                fi = pool.submit(self._safe_runs_for_engine, self.ifs_engine, ifs_engine.IFS_MAX_AVAILABLE_RUNS, ifs_inv, False)
-                fcs = pool.submit(self.cloud_sync.get_info, True, False, False)
-                d2_raw_runs = fd.result()
-                ruc_raw_runs = fr.result()
-                eu_raw_runs = fe.result()
-                aifs_raw_runs = fa.result()
-                aicon_raw_runs = fc.result()
-                ifs_raw_runs = fi.result()
-                cs_info = fcs.result()
+            pool = self._shared_pool
+            fd = pool.submit(self._safe_runs_for_engine, self.icon_engine, icon_d2_engine.MAX_AVAILABLE_RUNS, d2_inv, False)
+            fr = pool.submit(self._safe_runs_for_engine, self.icon_ruc_engine, icon_ruc_engine.RUC_MAX_AVAILABLE_RUNS, ruc_inv, False)
+            fe = pool.submit(self._safe_runs_for_engine, self.icon_eu_engine, icon_eu_engine.EU_MAX_AVAILABLE_RUNS, eu_inv, False)
+            fa = pool.submit(self._safe_runs_for_engine, self.aifs_engine, aifs_engine.AIFS_MAX_AVAILABLE_RUNS, aifs_inv, False)
+            fc = pool.submit(self._safe_runs_for_engine, self.aicon_engine, aicon_engine.AICON_MAX_AVAILABLE_RUNS, aicon_inv, False)
+            fi = pool.submit(self._safe_runs_for_engine, self.ifs_engine, ifs_engine.IFS_MAX_AVAILABLE_RUNS, ifs_inv, False)
+            fcs = pool.submit(self.cloud_sync.get_info, True, False, False)
+            d2_raw_runs = fd.result()
+            ruc_raw_runs = fr.result()
+            eu_raw_runs = fe.result()
+            aifs_raw_runs = fa.result()
+            aicon_raw_runs = fc.result()
+            ifs_raw_runs = fi.result()
+            cs_info = fcs.result()
             runs_stale = False
 
         d2_avail, ruc_avail, eu_avail, aifs_avail, aicon_avail, ifs_avail = self._format_available_runs(
@@ -489,7 +554,7 @@ class PortalState:
                 "size_kb": mos_size_kb,
                 "hours": self.mosmix_hours,
             },
-            "preload": dict(self.portal_preload_status),
+            "preload": self._get_preload_status_snapshot(),
             "runs_stale": runs_stale,
             "cloud_stale": bool(cs_info.get("manifest_stale")),
             "cache_config": icon_d2_engine.load_cache_config(self.base_dir),
@@ -521,13 +586,16 @@ class PortalState:
                     except Exception:
                         pass
             icon_d2_engine.invalidate_cache_size(self.base_dir / "cache")
+            self._invalidate_inventory_cache()
         return res
 
     def _on_cloud_sync_complete(self) -> None:
         self.apply_auto_prune()
         icon_d2_engine.invalidate_cache_size(self.base_dir / "cache")
+        self._invalidate_inventory_cache()
 
     def clear_portal_cache(self, body: Dict[str, Any]) -> Dict[str, Any]:
+        icon_d2_engine.invalidate_cache_size(self.base_dir / "cache")
         before_mb = self.icon_engine.get_cache_mb()
         d2_res = None
         eu_res = None
@@ -572,6 +640,8 @@ class PortalState:
                 include_current=bool(body.get("ruc_all")),
                 only_slugs=ruc_runs if (isinstance(ruc_runs, list) and ruc_runs) else None,
             )
+        icon_d2_engine.invalidate_cache_size(self.base_dir / "cache")
+        self._invalidate_inventory_cache()
         after_mb = self.icon_engine.get_cache_mb()
         return {
             "ok": True,
@@ -588,145 +658,149 @@ class PortalState:
         }
 
     def start_portal_preload(self, body: Dict[str, Any]) -> Dict[str, Any]:
-        do_mosmix = bool(body.get("mosmix"))
-        do_radar = bool(body.get("radar"))
-        d2_cfg = body.get("icon_d2") if isinstance(body.get("icon_d2"), dict) else None
-        ruc_cfg = body.get("icon_ruc") if isinstance(body.get("icon_ruc"), dict) else None
-        eu_cfg = body.get("icon_eu") if isinstance(body.get("icon_eu"), dict) else None
-        aifs_cfg = body.get("aifs") if isinstance(body.get("aifs"), dict) else None
-        ifs_cfg = body.get("ifs") if isinstance(body.get("ifs"), dict) else None
-        aicon_cfg = body.get("aicon") if isinstance(body.get("aicon"), dict) else None
-
-        dwd_stages: List[Tuple[str, Optional[str], Any]] = []
-        ecmwf_stages: List[Tuple[str, Optional[str], Any]] = []
-        if do_mosmix:
-            dwd_stages.append(("MOSMIX Sichtweiten", None, None))
-        if do_radar:
-            dwd_stages.append(("DWD Live-Radar", None, None))
-        model_order = self.cloud_sync.load_config().get("model_order", list(cloud_sync.ALL_MODELS))
-        for m_key in model_order:
-            if m_key == "icon_d2" and d2_cfg and d2_cfg.get("enabled") and d2_cfg.get("scope"):
-                raw_rids = d2_cfg.get("run_ids")
-                if isinstance(raw_rids, list) and raw_rids:
-                    rids = list(dict.fromkeys([str(r) for r in raw_rids if isinstance(r, str) and r]))
-                else:
-                    rids = [self.icon_engine.find_latest_complete_run()]
-                for rid in rids:
-                    dwd_stages.append((f"ICON-D2 ({rid}Z)", rid, d2_cfg))
-            elif m_key == "icon_eu" and eu_cfg and eu_cfg.get("enabled") and eu_cfg.get("scope"):
-                raw_rids = eu_cfg.get("run_ids")
-                if isinstance(raw_rids, list) and raw_rids:
-                    rids = list(dict.fromkeys([str(r) for r in raw_rids if isinstance(r, str) and r]))
-                else:
-                    rids = [self.icon_eu_engine.find_latest_complete_run()]
-                for rid in rids:
-                    dwd_stages.append((f"ICON-EU ({rid}Z)", rid, eu_cfg))
-            elif m_key == "aicon" and aicon_cfg and aicon_cfg.get("enabled") and aicon_cfg.get("scope"):
-                raw_rids = aicon_cfg.get("run_ids")
-                if isinstance(raw_rids, list) and raw_rids:
-                    rids = list(dict.fromkeys([str(r) for r in raw_rids if isinstance(r, str) and r]))
-                else:
-                    rids = [self.aicon_engine.find_latest_complete_run()]
-                for rid in rids:
-                    dwd_stages.append((f"DWD AICON ({rid}Z)", rid, aicon_cfg))
-            elif m_key == "aifs" and aifs_cfg and aifs_cfg.get("enabled") and aifs_cfg.get("scope"):
-                raw_rids = aifs_cfg.get("run_ids")
-                if isinstance(raw_rids, list) and raw_rids:
-                    rids = list(dict.fromkeys([str(r) for r in raw_rids if isinstance(r, str) and r]))
-                else:
-                    rids = [self.aifs_engine.find_latest_complete_run()]
-                for rid in rids:
-                    ecmwf_stages.append((f"ECMWF AIFS ({rid}Z)", rid, aifs_cfg))
-            elif m_key == "ifs" and ifs_cfg and ifs_cfg.get("enabled") and ifs_cfg.get("scope"):
-                raw_rids = ifs_cfg.get("run_ids")
-                if isinstance(raw_rids, list) and raw_rids:
-                    rids = list(dict.fromkeys([str(r) for r in raw_rids if isinstance(r, str) and r]))
-                else:
-                    rids = [self.ifs_engine.find_latest_complete_run()]
-                for rid in rids:
-                    ecmwf_stages.append((f"ECMWF IFS ({rid}Z)", rid, ifs_cfg))
-
-        # ICON-D2-RUC (nur lokal, bewusst nicht Teil der Cloud-/model_order-Liste)
-        if ruc_cfg and ruc_cfg.get("enabled") and ruc_cfg.get("scope"):
-            raw_rids = ruc_cfg.get("run_ids")
-            if isinstance(raw_rids, list) and raw_rids:
-                rids = list(dict.fromkeys([str(r) for r in raw_rids if isinstance(r, str) and r]))
-            else:
-                rids = [self.icon_ruc_engine.find_latest_complete_run()]
-            for rid in rids:
-                dwd_stages.append((f"ICON-RUC ({rid}Z)", rid, ruc_cfg))
-
-        total_stages = len(dwd_stages) + len(ecmwf_stages)
-        if total_stages == 0:
-            return {"ok": False, "error": "Keine Datenquellen zum Abrufen ausgewählt."}
-
         if not self.portal_preload_lock.acquire(blocking=False):
             return {
                 "ok": False,
                 "error": "Es läuft bereits ein Portal-Vorladevorgang.",
-                "status": dict(self.portal_preload_status),
+                "status": self._get_preload_status_snapshot(),
             }
 
-        self.portal_preload_cancel.clear()
-        self.portal_preload_status = {
-            "running": True,
-            "cancelled": False,
-            "finished_ok": False,
-            "stage": "Starte…",
-            "stage_idx": 0,
-            "stage_total": total_stages,
-            "detail": "",
-            "sub_done": 0,
-            "sub_total": 0,
-            "elapsed_s": 0.0,
-            "cache_mb": self.icon_engine.get_cache_mb(),
-            "max_cache_mb": icon_d2_engine.MAX_CACHE_MB,
-            "results": [],
-            "error": "",
-        }
+        lock_handed_off = False
+        try:
+            do_mosmix = bool(body.get("mosmix"))
+            do_radar = bool(body.get("radar"))
+            d2_cfg = body.get("icon_d2") if isinstance(body.get("icon_d2"), dict) else None
+            ruc_cfg = body.get("icon_ruc") if isinstance(body.get("icon_ruc"), dict) else None
+            eu_cfg = body.get("icon_eu") if isinstance(body.get("icon_eu"), dict) else None
+            aifs_cfg = body.get("aifs") if isinstance(body.get("aifs"), dict) else None
+            ifs_cfg = body.get("ifs") if isinstance(body.get("ifs"), dict) else None
+            aicon_cfg = body.get("aicon") if isinstance(body.get("aicon"), dict) else None
 
-        def coordinator() -> None:
-            t0 = time.time()
-            state_lock = threading.Lock()
-            results: List[str] = []
-            errors: List[str] = []
-            completed_stages = 0
-            # Track-Zustände für parallele Ausführung (DWD-Server || ECMWF-Server)
-            track_state: Dict[str, Dict[str, Any]] = {}
-
-            def _sync_portal_status() -> None:
-                with state_lock:
-                    active = [
-                        (tname, st)
-                        for tname, st in track_state.items()
-                        if st.get("active")
-                    ]
-                    if len(active) > 1:
-                        stage_txt = " + ".join(st["label"] for _, st in active) + " (parallel)"
-                        detail_parts = []
-                        for tname, st in active:
-                            d = st.get("detail") or "läuft…"
-                            s_tot = int(st.get("sub_total", 0))
-                            s_done = int(st.get("sub_done", 0))
-                            prog = f" ({s_done}/{s_tot})" if s_tot > 0 else ""
-                            detail_parts.append(f"{tname}: {d}{prog}")
-                        detail_txt = " | ".join(detail_parts)
-                        sub_done = sum(int(st.get("sub_done", 0)) for _, st in active)
-                        sub_total = sum(int(st.get("sub_total", 0)) for _, st in active)
-                    elif len(active) == 1:
-                        _, st = active[0]
-                        stage_txt = str(st.get("label", "Läuft…"))
-                        detail_txt = str(st.get("detail", ""))
-                        sub_done = int(st.get("sub_done", 0))
-                        sub_total = int(st.get("sub_total", 0))
+            dwd_stages: List[Tuple[str, Optional[str], Any]] = []
+            ecmwf_stages: List[Tuple[str, Optional[str], Any]] = []
+            if do_mosmix:
+                dwd_stages.append(("MOSMIX Sichtweiten", None, None))
+            if do_radar:
+                dwd_stages.append(("DWD Live-Radar", None, None))
+            model_order = self.cloud_sync.load_config().get("model_order", list(cloud_sync.ALL_MODELS))
+            for m_key in model_order:
+                if m_key == "icon_d2" and d2_cfg and d2_cfg.get("enabled") and d2_cfg.get("scope"):
+                    raw_rids = d2_cfg.get("run_ids")
+                    if isinstance(raw_rids, list) and raw_rids:
+                        rids = list(dict.fromkeys([str(r) for r in raw_rids if isinstance(r, str) and r]))
                     else:
-                        stage_txt = self.portal_preload_status.get("stage", "Läuft…")
-                        detail_txt = self.portal_preload_status.get("detail", "")
-                        sub_done = 0
-                        sub_total = 0
+                        rids = [self.icon_engine.find_latest_complete_run()]
+                    for rid in rids:
+                        dwd_stages.append((f"ICON-D2 ({rid}Z)", rid, d2_cfg))
+                elif m_key == "icon_eu" and eu_cfg and eu_cfg.get("enabled") and eu_cfg.get("scope"):
+                    raw_rids = eu_cfg.get("run_ids")
+                    if isinstance(raw_rids, list) and raw_rids:
+                        rids = list(dict.fromkeys([str(r) for r in raw_rids if isinstance(r, str) and r]))
+                    else:
+                        rids = [self.icon_eu_engine.find_latest_complete_run()]
+                    for rid in rids:
+                        dwd_stages.append((f"ICON-EU ({rid}Z)", rid, eu_cfg))
+                elif m_key == "aicon" and aicon_cfg and aicon_cfg.get("enabled") and aicon_cfg.get("scope"):
+                    raw_rids = aicon_cfg.get("run_ids")
+                    if isinstance(raw_rids, list) and raw_rids:
+                        rids = list(dict.fromkeys([str(r) for r in raw_rids if isinstance(r, str) and r]))
+                    else:
+                        rids = [self.aicon_engine.find_latest_complete_run()]
+                    for rid in rids:
+                        dwd_stages.append((f"DWD AICON ({rid}Z)", rid, aicon_cfg))
+                elif m_key == "aifs" and aifs_cfg and aifs_cfg.get("enabled") and aifs_cfg.get("scope"):
+                    raw_rids = aifs_cfg.get("run_ids")
+                    if isinstance(raw_rids, list) and raw_rids:
+                        rids = list(dict.fromkeys([str(r) for r in raw_rids if isinstance(r, str) and r]))
+                    else:
+                        rids = [self.aifs_engine.find_latest_complete_run()]
+                    for rid in rids:
+                        ecmwf_stages.append((f"ECMWF AIFS ({rid}Z)", rid, aifs_cfg))
+                elif m_key == "ifs" and ifs_cfg and ifs_cfg.get("enabled") and ifs_cfg.get("scope"):
+                    raw_rids = ifs_cfg.get("run_ids")
+                    if isinstance(raw_rids, list) and raw_rids:
+                        rids = list(dict.fromkeys([str(r) for r in raw_rids if isinstance(r, str) and r]))
+                    else:
+                        rids = [self.ifs_engine.find_latest_complete_run()]
+                    for rid in rids:
+                        ecmwf_stages.append((f"ECMWF IFS ({rid}Z)", rid, ifs_cfg))
 
-                    stage_idx = min(total_stages, completed_stages + (1 if active else 0))
-                    self.portal_preload_status.update(
+            # ICON-D2-RUC (nur lokal, bewusst nicht Teil der Cloud-/model_order-Liste)
+            if ruc_cfg and ruc_cfg.get("enabled") and ruc_cfg.get("scope"):
+                raw_rids = ruc_cfg.get("run_ids")
+                if isinstance(raw_rids, list) and raw_rids:
+                    rids = list(dict.fromkeys([str(r) for r in raw_rids if isinstance(r, str) and r]))
+                else:
+                    rids = [self.icon_ruc_engine.find_latest_complete_run()]
+                for rid in rids:
+                    dwd_stages.append((f"ICON-RUC ({rid}Z)", rid, ruc_cfg))
+
+            total_stages = len(dwd_stages) + len(ecmwf_stages)
+            if total_stages == 0:
+                return {"ok": False, "error": "Keine Datenquellen zum Abrufen ausgewählt."}
+
+            self.portal_preload_cancel.clear()
+            self._mosmix_cancel_event.clear()
+            with self._preload_status_lock:
+                self.portal_preload_status = {
+                    "running": True,
+                    "cancelled": False,
+                    "finished_ok": False,
+                    "stage": "Starte…",
+                    "stage_idx": 0,
+                    "stage_total": total_stages,
+                    "detail": "",
+                    "sub_done": 0,
+                    "sub_total": 0,
+                    "elapsed_s": 0.0,
+                    "cache_mb": self.icon_engine.get_cache_mb(),
+                    "max_cache_mb": icon_d2_engine.MAX_CACHE_MB,
+                    "results": [],
+                    "error": "",
+                }
+
+            def coordinator() -> None:
+                t0 = time.time()
+                state_lock = threading.Lock()
+                results: List[str] = []
+                errors: List[str] = []
+                completed_stages = 0
+                track_state: Dict[str, Dict[str, Any]] = {}
+
+                def _sync_portal_status() -> None:
+                    with state_lock:
+                        active = [
+                            (tname, st)
+                            for tname, st in track_state.items()
+                            if st.get("active")
+                        ]
+                        if len(active) > 1:
+                            stage_txt = " + ".join(st["label"] for _, st in active) + " (parallel)"
+                            detail_parts = []
+                            for tname, st in active:
+                                d = st.get("detail") or "läuft…"
+                                s_tot = int(st.get("sub_total", 0))
+                                s_done = int(st.get("sub_done", 0))
+                                prog = f" ({s_done}/{s_tot})" if s_tot > 0 else ""
+                                detail_parts.append(f"{tname}: {d}{prog}")
+                            detail_txt = " | ".join(detail_parts)
+                            sub_done = sum(int(st.get("sub_done", 0)) for _, st in active)
+                            sub_total = sum(int(st.get("sub_total", 0)) for _, st in active)
+                        elif len(active) == 1:
+                            _, st = active[0]
+                            stage_txt = str(st.get("label", "Läuft…"))
+                            detail_txt = str(st.get("detail", ""))
+                            sub_done = int(st.get("sub_done", 0))
+                            sub_total = int(st.get("sub_total", 0))
+                        else:
+                            snap = self._get_preload_status_snapshot()
+                            stage_txt = str(snap.get("stage", "Läuft…"))
+                            detail_txt = str(snap.get("detail", ""))
+                            sub_done = 0
+                            sub_total = 0
+
+                        stage_idx = min(total_stages, completed_stages + (1 if active else 0))
+                    self._update_preload_status(
                         {
                             "stage": stage_txt,
                             "stage_idx": stage_idx,
@@ -738,339 +812,258 @@ class PortalState:
                         }
                     )
 
-            def _set_track(track_name: str, **kwargs: Any) -> None:
-                with state_lock:
-                    cur = track_state.setdefault(
-                        track_name,
-                        {"active": False, "label": "", "detail": "", "sub_done": 0, "sub_total": 0},
-                    )
-                    cur.update(kwargs)
-                _sync_portal_status()
-
-            def _run_stage(track_name: str, label: str, stage_run_id: Optional[str], cfg: Any) -> None:
-                nonlocal completed_stages
-                _set_track(track_name, active=True, label=label, detail="Wird vorbereitet…", sub_done=0, sub_total=0)
-                try:
-                    if label == "MOSMIX Sichtweiten":
-                        with self.mosmix_lock:
-                            self.mosmix_updating = True
-                            try:
-                                _set_track(track_name, detail="Aktualisiere Stationen vom DWD…")
-                                res = mosmix.run_update(
-                                    script_dir=self.base_dir,
-                                    output_dir=self.output_dir,
-                                    hours=self.mosmix_hours,
-                                    workers=self.workers,
-                                    refresh_stations=False,
-                                )
-                                with state_lock:
-                                    results.append(
-                                        f"MOSMIX: {res['ok_count']}/{res['total_count']} Stationen ({res['elapsed_s']} s)"
-                                    )
-                            finally:
-                                self.mosmix_updating = False
-
-                    elif label == "DWD Live-Radar":
-                        _set_track(track_name, detail="Lade HymecNG-Radarkomposit…")
-                        rmeta = self.icon_engine.get_radar_hymecng_meta(force_refresh=True)
-                        t_str = rmeta.get("time_short") or rmeta.get("timestamp") or "aktualisiert"
-                        with state_lock:
-                            results.append(f"Live-Radar: {t_str}")
-
-                    elif label.startswith("ICON-D2") and stage_run_id:
-                        run_id = stage_run_id
-                        scope = str(cfg.get("scope"))
-                        res = self.icon_engine.start_preload_job(
-                            run_id=run_id,
-                            scope=scope,
-                            custom_det=cfg.get("custom_det"),
-                            custom_eps=cfg.get("custom_eps"),
-                            det_step_h=int(cfg.get("det_step_h") or 3),
-                            eps_step_h=int(cfg.get("eps_step_h") or 6),
-                            gust_fast=bool(cfg.get("gust_fast")),
-                        )
-                        if not res.get("ok"):
-                            raise RuntimeError(f"ICON-D2: {res.get('error', 'Preload konnte nicht starten.')}")
-                        while True:
-                            st = dict(self.icon_engine.preload_status)
-                            _set_track(
-                                track_name,
-                                detail=st.get("current_item", ""),
-                                sub_done=int(st.get("done", 0)),
-                                sub_total=int(st.get("total", 0)),
-                            )
-                            if self.portal_preload_cancel.is_set() and st.get("running"):
-                                self.icon_engine.cancel_preload_job()
-                            if not st.get("running"):
-                                if st.get("error"):
-                                    raise RuntimeError(f"ICON-D2: {st['error']}")
-                                with state_lock:
-                                    if st.get("cancelled"):
-                                        results.append("ICON-D2: abgebrochen")
-                                    else:
-                                        results.append(f"ICON-D2 ({run_id}Z): {st.get('done', 0)}/{st.get('total', 0)} fertig")
-                                break
-                            self.portal_preload_cancel.wait(0.75)
-
-                    elif label.startswith("ICON-RUC") and stage_run_id:
-                        run_id = stage_run_id
-                        scope = str(cfg.get("scope"))
-                        res = self.icon_ruc_engine.start_preload_job(
-                            run_id=run_id,
-                            scope=scope,
-                            custom_det=cfg.get("custom_det"),
-                            custom_eps=cfg.get("custom_eps"),
-                            det_step_h=int(cfg.get("det_step_h") or 1),
-                            eps_step_h=int(cfg.get("eps_step_h") or 3),
-                            gust_fast=bool(cfg.get("gust_fast")),
-                        )
-                        if not res.get("ok"):
-                            raise RuntimeError(f"ICON-D2-RUC: {res.get('error', 'Preload konnte nicht starten.')}")
-                        while True:
-                            st = dict(self.icon_ruc_engine.preload_status)
-                            _set_track(
-                                track_name,
-                                detail=st.get("current_item", ""),
-                                sub_done=int(st.get("done", 0)),
-                                sub_total=int(st.get("total", 0)),
-                            )
-                            if self.portal_preload_cancel.is_set() and st.get("running"):
-                                self.icon_ruc_engine.cancel_preload_job()
-                            if not st.get("running"):
-                                if st.get("error"):
-                                    raise RuntimeError(f"ICON-D2-RUC: {st['error']}")
-                                with state_lock:
-                                    if st.get("cancelled"):
-                                        results.append("ICON-D2-RUC: abgebrochen")
-                                    else:
-                                        results.append(f"ICON-D2-RUC ({run_id}Z): {st.get('done', 0)}/{st.get('total', 0)} fertig")
-                                break
-                            self.portal_preload_cancel.wait(0.75)
-
-                    elif label.startswith("ICON-EU") and stage_run_id:
-                        run_id = stage_run_id
-                        scope = str(cfg.get("scope"))
-                        res = self.icon_eu_engine.start_preload_job(
-                            run_id=run_id,
-                            scope=scope,
-                            custom_det=cfg.get("custom_det"),
-                            custom_eps=cfg.get("custom_eps"),
-                            det_step_h=int(cfg.get("det_step_h") or 3),
-                            eps_step_h=int(cfg.get("eps_step_h") or 6),
-                            eps_horizon=str(cfg.get("eps_horizon") or "120h"),
-                            gust_fast=bool(cfg.get("gust_fast")),
-                        )
-                        if not res.get("ok"):
-                            raise RuntimeError(f"ICON-EU: {res.get('error', 'Preload konnte nicht starten.')}")
-                        while True:
-                            st = dict(self.icon_eu_engine.preload_status)
-                            _set_track(
-                                track_name,
-                                detail=st.get("current_item", ""),
-                                sub_done=int(st.get("done", 0)),
-                                sub_total=int(st.get("total", 0)),
-                            )
-                            if self.portal_preload_cancel.is_set() and st.get("running"):
-                                self.icon_eu_engine.cancel_preload_job()
-                            if not st.get("running"):
-                                if st.get("error"):
-                                    raise RuntimeError(f"ICON-EU: {st['error']}")
-                                with state_lock:
-                                    if st.get("cancelled"):
-                                        results.append("ICON-EU: abgebrochen")
-                                    else:
-                                        results.append(f"ICON-EU ({run_id}Z): {st.get('done', 0)}/{st.get('total', 0)} fertig")
-                                break
-                            self.portal_preload_cancel.wait(0.75)
-
-                    elif label.startswith("ECMWF IFS") and stage_run_id:
-                        run_id = stage_run_id
-                        scope = str(cfg.get("scope"))
-                        res = self.ifs_engine.start_preload_job(
-                            run_id=run_id,
-                            scope=scope,
-                            custom_det=cfg.get("custom_det"),
-                            custom_eps=cfg.get("custom_eps"),
-                            det_step_h=int(cfg.get("det_step_h") or 3),
-                            eps_step_h=int(cfg.get("eps_step_h") or 6),
-                            eps_horizon=str(cfg.get("eps_horizon") or "240h"),
-                            gust_horizon=str(cfg.get("gust_horizon") or "180h"),
-                            gust_fast=bool(cfg.get("gust_fast", True)),
-                        )
-                        if not res.get("ok"):
-                            raise RuntimeError(f"ECMWF IFS: {res.get('error', 'Preload konnte nicht starten.')}")
-                        while True:
-                            st = dict(self.ifs_engine.preload_status)
-                            _set_track(
-                                track_name,
-                                detail=st.get("current_item", ""),
-                                sub_done=int(st.get("done", 0)),
-                                sub_total=int(st.get("total", 0)),
-                            )
-                            if self.portal_preload_cancel.is_set() and st.get("running"):
-                                self.ifs_engine.cancel_preload_job()
-                            if not st.get("running"):
-                                if st.get("error"):
-                                    raise RuntimeError(f"ECMWF IFS: {st['error']}")
-                                with state_lock:
-                                    if st.get("cancelled"):
-                                        results.append("ECMWF IFS: abgebrochen")
-                                    else:
-                                        results.append(f"ECMWF IFS ({run_id}Z): {st.get('done', 0)}/{st.get('total', 0)} fertig")
-                                break
-                            self.portal_preload_cancel.wait(0.75)
-
-                    elif label.startswith("ECMWF AIFS") and stage_run_id:
-                        run_id = stage_run_id
-                        scope = str(cfg.get("scope"))
-                        res = self.aifs_engine.start_preload_job(
-                            run_id=run_id,
-                            scope=scope,
-                            custom_det=cfg.get("custom_det"),
-                            custom_eps=cfg.get("custom_eps"),
-                            det_step_h=int(cfg.get("det_step_h") or 6),
-                            eps_step_h=int(cfg.get("eps_step_h") or 6),
-                            eps_horizon=str(cfg.get("eps_horizon") or "180h"),
-                        )
-                        if not res.get("ok"):
-                            raise RuntimeError(f"ECMWF AIFS: {res.get('error', 'Preload konnte nicht starten.')}")
-                        while True:
-                            st = dict(self.aifs_engine.preload_status)
-                            _set_track(
-                                track_name,
-                                detail=st.get("current_item", ""),
-                                sub_done=int(st.get("done", 0)),
-                                sub_total=int(st.get("total", 0)),
-                            )
-                            if self.portal_preload_cancel.is_set() and st.get("running"):
-                                self.aifs_engine.cancel_preload_job()
-                            if not st.get("running"):
-                                if st.get("error"):
-                                    raise RuntimeError(f"ECMWF AIFS: {st['error']}")
-                                with state_lock:
-                                    if st.get("cancelled"):
-                                        results.append("ECMWF AIFS: abgebrochen")
-                                    else:
-                                        results.append(f"ECMWF AIFS ({run_id}Z): {st.get('done', 0)}/{st.get('total', 0)} fertig")
-                                break
-                            self.portal_preload_cancel.wait(0.75)
-
-                    elif label.startswith("DWD AICON") and stage_run_id:
-                        run_id = stage_run_id
-                        scope = str(cfg.get("scope"))
-                        res = self.aicon_engine.start_preload_job(
-                            run_id=run_id,
-                            scope=scope,
-                            custom_det=cfg.get("custom_det"),
-                            det_step_h=int(cfg.get("det_step_h") or 3),
-                        )
-                        if not res.get("ok"):
-                            raise RuntimeError(f"DWD AICON: {res.get('error', 'Preload konnte nicht starten.')}")
-                        while True:
-                            st = dict(self.aicon_engine.preload_status)
-                            _set_track(
-                                track_name,
-                                detail=st.get("current_item", ""),
-                                sub_done=int(st.get("done", 0)),
-                                sub_total=int(st.get("total", 0)),
-                            )
-                            if self.portal_preload_cancel.is_set() and st.get("running"):
-                                self.aicon_engine.cancel_preload_job()
-                            if not st.get("running"):
-                                if st.get("error"):
-                                    raise RuntimeError(f"DWD AICON: {st['error']}")
-                                with state_lock:
-                                    if st.get("cancelled"):
-                                        results.append("DWD AICON: abgebrochen")
-                                    else:
-                                        results.append(f"DWD AICON ({run_id}Z): {st.get('done', 0)}/{st.get('total', 0)} fertig")
-                                break
-                            self.portal_preload_cancel.wait(0.75)
-                finally:
+                def _set_track(track_name: str, **kwargs: Any) -> None:
                     with state_lock:
-                        completed_stages += 1
-                        if track_name in track_state:
-                            track_state[track_name]["active"] = False
-                            track_state[track_name]["sub_done"] = 0
-                            track_state[track_name]["sub_total"] = 0
+                        cur = track_state.setdefault(
+                            track_name,
+                            {"active": False, "label": "", "detail": "", "sub_done": 0, "sub_total": 0},
+                        )
+                        cur.update(kwargs)
                     _sync_portal_status()
 
-            def _run_track(track_name: str, track_stages: List[Tuple[str, Optional[str], Any]]) -> None:
-                try:
+                def _wait_engine_stage(track_name: str, engine: Any, nice_name: str, run_id: str) -> None:
+                    while True:
+                        st = self._get_engine_preload_status(engine)
+                        _set_track(
+                            track_name,
+                            detail=st.get("current_item", ""),
+                            sub_done=int(st.get("done", 0)),
+                            sub_total=int(st.get("total", 0)),
+                        )
+                        if self.portal_preload_cancel.is_set() and st.get("running"):
+                            engine.cancel_preload_job()
+                        if not st.get("running"):
+                            if st.get("error"):
+                                raise RuntimeError(f"{nice_name}: {st['error']}")
+                            with state_lock:
+                                if st.get("cancelled"):
+                                    results.append(f"{nice_name}: abgebrochen")
+                                else:
+                                    results.append(f"{nice_name} ({run_id}Z): {st.get('done', 0)}/{st.get('total', 0)} fertig")
+                            break
+                        self.portal_preload_cancel.wait(0.75)
+
+                def _run_stage(track_name: str, label: str, stage_run_id: Optional[str], cfg: Any) -> None:
+                    nonlocal completed_stages
+                    _set_track(track_name, active=True, label=label, detail="Wird vorbereitet…", sub_done=0, sub_total=0)
+                    try:
+                        if label == "MOSMIX Sichtweiten":
+                            with self.mosmix_lock:
+                                self.mosmix_updating = True
+                                try:
+                                    _set_track(track_name, detail="Aktualisiere Stationen vom DWD…")
+                                    res = mosmix.run_update(
+                                        script_dir=self.base_dir,
+                                        output_dir=self.output_dir,
+                                        hours=self.mosmix_hours,
+                                        workers=self.workers,
+                                        refresh_stations=False,
+                                        cancel_event=self._mosmix_cancel_event,
+                                    )
+                                    with state_lock:
+                                        results.append(
+                                            f"MOSMIX: {res['ok_count']}/{res['total_count']} Stationen ({res['elapsed_s']} s)"
+                                        )
+                                except InterruptedError:
+                                    with state_lock:
+                                        results.append("MOSMIX: abgebrochen")
+                                finally:
+                                    self.mosmix_updating = False
+
+                        elif label == "DWD Live-Radar":
+                            _set_track(track_name, detail="Lade HymecNG-Radarkomposit…")
+                            rmeta = self.icon_engine.get_radar_hymecng_meta(force_refresh=True)
+                            t_str = rmeta.get("time_short") or rmeta.get("timestamp") or "aktualisiert"
+                            with state_lock:
+                                results.append(f"Live-Radar: {t_str}")
+
+                        elif label.startswith("ICON-D2") and stage_run_id:
+                            res = self.icon_engine.start_preload_job(
+                                run_id=stage_run_id,
+                                scope=str(cfg.get("scope")),
+                                custom_det=cfg.get("custom_det"),
+                                custom_eps=cfg.get("custom_eps"),
+                                det_step_h=int(cfg.get("det_step_h") or 3),
+                                eps_step_h=int(cfg.get("eps_step_h") or 6),
+                                gust_fast=bool(cfg.get("gust_fast")),
+                            )
+                            if not res.get("ok"):
+                                raise RuntimeError(f"ICON-D2: {res.get('error', 'Preload konnte nicht starten.')}")
+                            _wait_engine_stage(track_name, self.icon_engine, "ICON-D2", stage_run_id)
+
+                        elif label.startswith("ICON-RUC") and stage_run_id:
+                            res = self.icon_ruc_engine.start_preload_job(
+                                run_id=stage_run_id,
+                                scope=str(cfg.get("scope")),
+                                custom_det=cfg.get("custom_det"),
+                                custom_eps=cfg.get("custom_eps"),
+                                det_step_h=int(cfg.get("det_step_h") or 1),
+                                eps_step_h=int(cfg.get("eps_step_h") or 3),
+                                gust_fast=bool(cfg.get("gust_fast")),
+                            )
+                            if not res.get("ok"):
+                                raise RuntimeError(f"ICON-D2-RUC: {res.get('error', 'Preload konnte nicht starten.')}")
+                            _wait_engine_stage(track_name, self.icon_ruc_engine, "ICON-D2-RUC", stage_run_id)
+
+                        elif label.startswith("ICON-EU") and stage_run_id:
+                            res = self.icon_eu_engine.start_preload_job(
+                                run_id=stage_run_id,
+                                scope=str(cfg.get("scope")),
+                                custom_det=cfg.get("custom_det"),
+                                custom_eps=cfg.get("custom_eps"),
+                                det_step_h=int(cfg.get("det_step_h") or 3),
+                                eps_step_h=int(cfg.get("eps_step_h") or 6),
+                                eps_horizon=str(cfg.get("eps_horizon") or "120h"),
+                                gust_fast=bool(cfg.get("gust_fast")),
+                            )
+                            if not res.get("ok"):
+                                raise RuntimeError(f"ICON-EU: {res.get('error', 'Preload konnte nicht starten.')}")
+                            _wait_engine_stage(track_name, self.icon_eu_engine, "ICON-EU", stage_run_id)
+
+                        elif label.startswith("ECMWF IFS") and stage_run_id:
+                            res = self.ifs_engine.start_preload_job(
+                                run_id=stage_run_id,
+                                scope=str(cfg.get("scope")),
+                                custom_det=cfg.get("custom_det"),
+                                custom_eps=cfg.get("custom_eps"),
+                                det_step_h=int(cfg.get("det_step_h") or 3),
+                                eps_step_h=int(cfg.get("eps_step_h") or 6),
+                                eps_horizon=str(cfg.get("eps_horizon") or "240h"),
+                                gust_horizon=str(cfg.get("gust_horizon") or "180h"),
+                                gust_fast=bool(cfg.get("gust_fast", True)),
+                            )
+                            if not res.get("ok"):
+                                raise RuntimeError(f"ECMWF IFS: {res.get('error', 'Preload konnte nicht starten.')}")
+                            _wait_engine_stage(track_name, self.ifs_engine, "ECMWF IFS", stage_run_id)
+
+                        elif label.startswith("ECMWF AIFS") and stage_run_id:
+                            res = self.aifs_engine.start_preload_job(
+                                run_id=stage_run_id,
+                                scope=str(cfg.get("scope")),
+                                custom_det=cfg.get("custom_det"),
+                                custom_eps=cfg.get("custom_eps"),
+                                det_step_h=int(cfg.get("det_step_h") or 6),
+                                eps_step_h=int(cfg.get("eps_step_h") or 6),
+                                eps_horizon=str(cfg.get("eps_horizon") or "180h"),
+                            )
+                            if not res.get("ok"):
+                                raise RuntimeError(f"ECMWF AIFS: {res.get('error', 'Preload konnte nicht starten.')}")
+                            _wait_engine_stage(track_name, self.aifs_engine, "ECMWF AIFS", stage_run_id)
+
+                        elif label.startswith("DWD AICON") and stage_run_id:
+                            res = self.aicon_engine.start_preload_job(
+                                run_id=stage_run_id,
+                                scope=str(cfg.get("scope")),
+                                custom_det=cfg.get("custom_det"),
+                                det_step_h=int(cfg.get("det_step_h") or 3),
+                            )
+                            if not res.get("ok"):
+                                raise RuntimeError(f"DWD AICON: {res.get('error', 'Preload konnte nicht starten.')}")
+                            _wait_engine_stage(track_name, self.aicon_engine, "DWD AICON", stage_run_id)
+                    finally:
+                        with state_lock:
+                            completed_stages += 1
+                            if track_name in track_state:
+                                track_state[track_name]["active"] = False
+                                track_state[track_name]["sub_done"] = 0
+                                track_state[track_name]["sub_total"] = 0
+                        _sync_portal_status()
+
+                def _run_track(track_name: str, track_stages: List[Tuple[str, Optional[str], Any]]) -> None:
                     for label, stage_run_id, cfg in track_stages:
                         if self.portal_preload_cancel.is_set():
                             break
-                        _run_stage(track_name, label, stage_run_id, cfg)
+                        try:
+                            _run_stage(track_name, label, stage_run_id, cfg)
+                        except Exception as exc:
+                            with state_lock:
+                                errors.append(str(exc))
+                            print(f"[Portal Preload/{track_name}] Fehler in {label}: {exc}", file=sys.stderr, flush=True)
+
+                try:
+                    tracks: List[Tuple[str, List[Tuple[str, Optional[str], Any]]]] = []
+                    if dwd_stages:
+                        tracks.append(("DWD", dwd_stages))
+                    if ecmwf_stages:
+                        tracks.append(("ECMWF", ecmwf_stages))
+
+                    if len(tracks) == 1:
+                        _run_track(tracks[0][0], tracks[0][1])
+                    else:
+                        print(
+                            f"[Portal Preload] Starte DWD ({len(dwd_stages)} Jobs) & ECMWF ({len(ecmwf_stages)} Jobs) parallel",
+                            flush=True,
+                        )
+                        threads = [
+                            threading.Thread(target=_run_track, args=(tname, tstages), daemon=True)
+                            for tname, tstages in tracks
+                        ]
+                        for th in threads:
+                            th.start()
+                        for th in threads:
+                            th.join()
+
+                    self._invalidate_inventory_cache()
+                    if self.portal_preload_cancel.is_set():
+                        self._update_preload_status({
+                            "results": results,
+                            "cancelled": True,
+                            "stage": "Abgebrochen",
+                            "detail": "Vorgang wurde abgebrochen.",
+                        })
+                    elif errors:
+                        err_msg = " · ".join(errors)
+                        self._update_preload_status({
+                            "results": results,
+                            "error": err_msg,
+                            "stage": "Fehler",
+                            "detail": err_msg,
+                        })
+                    else:
+                        self._update_preload_status({
+                            "results": results,
+                            "finished_ok": True,
+                            "stage": "Fertig",
+                            "detail": " · ".join(results),
+                        })
                 except Exception as exc:
-                    with state_lock:
-                        errors.append(str(exc))
-                    print(f"[Portal Preload/{track_name}] Fehler: {exc}", file=sys.stderr, flush=True)
+                    self._update_preload_status({
+                        "error": str(exc),
+                        "stage": "Fehler",
+                        "detail": str(exc),
+                        "results": results,
+                    })
+                    print(f"[Portal Preload] Fehler: {exc}", file=sys.stderr, flush=True)
+                finally:
+                    self._update_preload_status({
+                        "elapsed_s": round(time.time() - t0, 1),
+                        "cache_mb": self.icon_engine.get_cache_mb(),
+                        "running": False,
+                    })
+                    self.portal_preload_lock.release()
 
-            try:
-                tracks: List[Tuple[str, List[Tuple[str, Optional[str], Any]]]] = []
-                if dwd_stages:
-                    tracks.append(("DWD", dwd_stages))
-                if ecmwf_stages:
-                    tracks.append(("ECMWF", ecmwf_stages))
-
-                if len(tracks) == 1:
-                    _run_track(tracks[0][0], tracks[0][1])
-                else:
-                    print(
-                        f"[Portal Preload] Starte DWD ({len(dwd_stages)} Jobs) & ECMWF ({len(ecmwf_stages)} Jobs) parallel",
-                        flush=True,
-                    )
-                    threads = [
-                        threading.Thread(target=_run_track, args=(tname, tstages), daemon=True)
-                        for tname, tstages in tracks
-                    ]
-                    for th in threads:
-                        th.start()
-                    for th in threads:
-                        th.join()
-
-                self.portal_preload_status["results"] = results
-                if self.portal_preload_cancel.is_set():
-                    self.portal_preload_status["cancelled"] = True
-                    self.portal_preload_status["stage"] = "Abgebrochen"
-                    self.portal_preload_status["detail"] = "Vorgang wurde abgebrochen."
-                elif errors:
-                    err_msg = " · ".join(errors)
-                    self.portal_preload_status["error"] = err_msg
-                    self.portal_preload_status["stage"] = "Fehler"
-                    self.portal_preload_status["detail"] = err_msg
-                else:
-                    self.portal_preload_status["finished_ok"] = True
-                    self.portal_preload_status["stage"] = "Fertig"
-                    self.portal_preload_status["detail"] = " · ".join(results)
-            except Exception as exc:
-                self.portal_preload_status["error"] = str(exc)
-                self.portal_preload_status["stage"] = "Fehler"
-                self.portal_preload_status["detail"] = str(exc)
-                self.portal_preload_status["results"] = results
-                print(f"[Portal Preload] Fehler: {exc}", file=sys.stderr, flush=True)
-            finally:
-                self.portal_preload_status["elapsed_s"] = round(time.time() - t0, 1)
-                self.portal_preload_status["cache_mb"] = self.icon_engine.get_cache_mb()
-                self.portal_preload_status["running"] = False
+            t = threading.Thread(target=coordinator, daemon=True)
+            t.start()
+            lock_handed_off = True
+            return {"ok": True, "status": self._get_preload_status_snapshot()}
+        finally:
+            if not lock_handed_off:
                 self.portal_preload_lock.release()
-
-        threading.Thread(target=coordinator, daemon=True).start()
-        return {"ok": True, "status": dict(self.portal_preload_status)}
 
     def cancel_portal_preload(self) -> Dict[str, Any]:
         self.portal_preload_cancel.set()
-        if self.icon_engine.preload_status.get("running"):
-            self.icon_engine.cancel_preload_job()
-        if self.icon_ruc_engine.preload_status.get("running"):
-            self.icon_ruc_engine.cancel_preload_job()
-        if self.icon_eu_engine.preload_status.get("running"):
-            self.icon_eu_engine.cancel_preload_job()
-        if self.aifs_engine.preload_status.get("running"):
-            self.aifs_engine.cancel_preload_job()
-        if self.aicon_engine.preload_status.get("running"):
-            self.aicon_engine.cancel_preload_job()
-        return {"ok": True, "status": dict(self.portal_preload_status)}
+        self._mosmix_cancel_event.set()
+        for eng in (
+            self.icon_engine,
+            self.icon_ruc_engine,
+            self.icon_eu_engine,
+            self.aifs_engine,
+            self.ifs_engine,
+            self.aicon_engine,
+        ):
+            if self._get_engine_preload_status(eng).get("running"):
+                eng.cancel_preload_job()
+        return {"ok": True, "status": self._get_preload_status_snapshot()}
 
     def load_notes(self) -> List[Dict[str, Any]]:
         with self.notes_lock:
@@ -1098,16 +1091,91 @@ class PortalState:
                         "id": nid,
                         "title": str(item.get("title") or "")[:300],
                         "content": str(item.get("content") or "")[:100000],
-                        "createdAt": str(item.get("createdAt") or ""),
-                        "updatedAt": str(item.get("updatedAt") or ""),
+                        "createdAt": str(item.get("createdAt") or "")[:64],
+                        "updatedAt": str(item.get("updatedAt") or "")[:64],
                     }
                 )
         with self.notes_lock:
             self.notes_path.parent.mkdir(parents=True, exist_ok=True)
-            tmp = self.notes_path.with_suffix(".json.tmp")
-            tmp.write_text(json.dumps(cleaned, ensure_ascii=False, indent=2), encoding="utf-8")
-            os.replace(tmp, self.notes_path)
+            tmp = self.notes_path.with_name(f"{self.notes_path.name}.tmp.{os.getpid()}.{threading.get_ident()}")
+            try:
+                tmp.write_text(json.dumps(cleaned, ensure_ascii=False, indent=2), encoding="utf-8")
+                os.replace(tmp, self.notes_path)
+            except Exception:
+                try:
+                    tmp.unlink(missing_ok=True)
+                except OSError:
+                    pass
+                raise
         return cleaned
+
+
+_MAX_JSON_BODY_BYTES = 4 * 1024 * 1024
+_LOOPBACK_ADDRS = ("127.0.0.1", "::1", "::ffff:127.0.0.1")
+_LOOPBACK_HOSTS = ("127.0.0.1", "localhost", "::1")
+
+
+def _accepts_gzip(header_val: str) -> bool:
+    if not header_val:
+        return False
+    for part in header_val.lower().split(","):
+        tok = part.strip()
+        if tok == "gzip":
+            return True
+        if tok.startswith("gzip;"):
+            m = re.search(r"q\s*=\s*([0-9.]+)", tok)
+            if m:
+                try:
+                    return float(m.group(1)) > 0.0
+                except ValueError:
+                    return False
+            return True
+    return False
+
+
+def _etag_matches(inm_header: str, etag: str) -> bool:
+    if not inm_header or not etag:
+        return False
+    norm = etag[2:].strip() if etag.startswith("W/") else etag.strip()
+    for raw_tok in inm_header.split(","):
+        tok = raw_tok.strip()
+        if tok == "*":
+            return True
+        t_norm = tok[2:].strip() if tok.startswith("W/") else tok
+        if t_norm == norm:
+            return True
+    return False
+
+
+def _json_sanitize_finite(obj: Any) -> Any:
+    if isinstance(obj, float):
+        return obj if math.isfinite(obj) else None
+    if isinstance(obj, dict):
+        return {k: _json_sanitize_finite(v) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [_json_sanitize_finite(v) for v in obj]
+    if isinstance(obj, tuple):
+        return [_json_sanitize_finite(v) for v in obj]
+    return obj
+
+
+def _parse_finite_float(raw: str, name: str = "Wert") -> float:
+    try:
+        v = float(raw)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"Ungültige Zahl für {name}: {raw!r}") from exc
+    if not math.isfinite(v):
+        raise ValueError(f"Nicht-endlicher Wert für {name}: {raw!r}")
+    return v
+
+
+def _make_png_etag(png_bytes: bytes, extra: str = "") -> str:
+    h = hashlib.blake2b(digest_size=8)
+    h.update(png_bytes)
+    if extra:
+        h.update(b"|")
+        h.update(extra.encode("utf-8"))
+    return '"' + h.hexdigest() + '"'
 
 
 class PortalRequestHandler(http.server.BaseHTTPRequestHandler):
@@ -1117,20 +1185,24 @@ class PortalRequestHandler(http.server.BaseHTTPRequestHandler):
     def __init__(self, *args: Any, portal_state: PortalState, **kwargs: Any) -> None:
         self.state = portal_state
         self._in_keepalive_idle = False
+        self._body_consumed = False
         super().__init__(*args, **kwargs)
 
     def handle(self) -> None:
         try:
             super().handle()
-        except (ConnectionResetError, BrokenPipeError, TimeoutError):
+        except (ConnectionResetError, BrokenPipeError, TimeoutError, OSError):
             pass
 
     def handle_one_request(self) -> None:
         self._in_keepalive_idle = True
+        self._body_consumed = False
+        self._cached_json_body = None
         try:
             super().handle_one_request()
         finally:
             self._in_keepalive_idle = False
+            self._cached_json_body = None
 
     def parse_request(self) -> bool:
         self._in_keepalive_idle = False
@@ -1140,6 +1212,57 @@ class PortalRequestHandler(http.server.BaseHTTPRequestHandler):
         if getattr(self, "_in_keepalive_idle", False) and "timed out" in fmt.lower():
             return
         super().log_error(fmt, *args)
+
+    def _is_loopback_client(self) -> bool:
+        addr = self.client_address[0] if self.client_address else ""
+        return addr in _LOOPBACK_ADDRS
+
+    def _check_csrf(self, require_loopback: bool = False) -> Optional[Tuple[int, str]]:
+        if require_loopback and not self._is_loopback_client():
+            return 403, "Dieser Endpunkt ist aus Sicherheitsgründen nur lokal (127.0.0.1/::1) erlaubt."
+        sfs = (self.headers.get("Sec-Fetch-Site") or "").strip().lower()
+        if sfs == "cross-site":
+            return 403, "Cross-Site-Anfrage abgelehnt (Sec-Fetch-Site)."
+        origin = (self.headers.get("Origin") or "").strip()
+        if origin:
+            if origin.lower() == "null":
+                return 403, "Anfrage mit leerer Origin abgelehnt."
+            o_parsed = urllib.parse.urlsplit(origin)
+            o_host = (o_parsed.hostname or "").lower()
+            host_hdr = (self.headers.get("Host") or "").strip()
+            h_parsed = urllib.parse.urlsplit(f"http://{host_hdr}") if host_hdr else None
+            h_host = (h_parsed.hostname or "").lower() if h_parsed else ""
+            same_host = bool(o_host and h_host and o_host == h_host)
+            both_loopback = (o_host in _LOOPBACK_HOSTS and h_host in _LOOPBACK_HOSTS)
+            if not (same_host or both_loopback):
+                return 403, f"Fremde Origin abgelehnt: {o_host or origin}"
+        ct = (self.headers.get("Content-Type") or "").strip().lower()
+        if not ct.startswith("application/json"):
+            return 403, "Content-Type: application/json erforderlich."
+        return None
+
+    def _drain_request_body(self) -> None:
+        if self._body_consumed:
+            return
+        self._body_consumed = True
+        raw_len = self.headers.get("Content-Length")
+        if not raw_len:
+            return
+        try:
+            remaining = int(raw_len)
+        except ValueError:
+            self.close_connection = True
+            return
+        if remaining <= 0:
+            return
+        if remaining > _MAX_JSON_BODY_BYTES:
+            self.close_connection = True
+            return
+        while remaining > 0:
+            chunk = self.rfile.read(min(65536, remaining))
+            if not chunk:
+                break
+            remaining -= len(chunk)
 
     def _send_bytes(
         self,
@@ -1151,30 +1274,29 @@ class PortalRequestHandler(http.server.BaseHTTPRequestHandler):
         etag: Optional[str] = None,
         compressible: bool = False,
         precompressed_gz: Optional[bytes] = None,
+        gz_level: int = 5,
+        head_only: Optional[bool] = None,
     ) -> None:
+        is_head = bool(getattr(self, "_head_only", False)) if head_only is None else bool(head_only)
         if etag and status == 200:
             inm = self.headers.get("If-None-Match", "")
-            if inm:
-                tokens = [t.strip() for t in inm.split(",")]
-                if etag in tokens or "*" in tokens:
-                    self.send_response(304)
-                    self.send_header("Cache-Control", cache_control)
-                    self.send_header("ETag", etag)
-                    if compressible:
-                        self.send_header("Vary", "Accept-Encoding")
-                    if extra_headers:
-                        for k, v in extra_headers.items():
-                            self.send_header(k, v)
-                    self.end_headers()
-                    return
+            if inm and _etag_matches(inm, etag):
+                self.send_response(304)
+                self.send_header("Cache-Control", cache_control)
+                self.send_header("ETag", etag)
+                if compressible:
+                    self.send_header("Vary", "Accept-Encoding")
+                if extra_headers:
+                    for k, v in extra_headers.items():
+                        self.send_header(k, v)
+                self.end_headers()
+                return
 
         payload = raw
         use_gz = False
-        if compressible and len(raw) >= 1536:
-            ae = self.headers.get("Accept-Encoding", "")
-            if "gzip" in ae.lower():
-                payload = precompressed_gz if precompressed_gz is not None else gzip.compress(raw, compresslevel=5)
-                use_gz = True
+        if compressible and len(raw) >= 1536 and _accepts_gzip(self.headers.get("Accept-Encoding", "")):
+            payload = precompressed_gz if precompressed_gz is not None else gzip.compress(raw, compresslevel=gz_level)
+            use_gz = True
 
         self.send_response(status)
         self.send_header("Content-Type", content_type)
@@ -1190,34 +1312,70 @@ class PortalRequestHandler(http.server.BaseHTTPRequestHandler):
             for k, v in extra_headers.items():
                 self.send_header(k, v)
         self.end_headers()
-        try:
-            self.wfile.write(payload)
-        except (BrokenPipeError, ConnectionResetError):
-            pass
+        if not is_head:
+            try:
+                self.wfile.write(payload)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
 
     def _send_json(
         self,
         status: int,
         data: Dict[str, Any],
         cache_control: str = "no-store",
+        head_only: Optional[bool] = None,
     ) -> None:
-        raw = json.dumps(data, ensure_ascii=False).encode("utf-8")
+        safe = _json_sanitize_finite(data)
+        raw = json.dumps(safe, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8")
         self._send_bytes(
             status,
             raw,
             "application/json; charset=utf-8",
             cache_control=cache_control,
             compressible=True,
+            gz_level=1,
+            head_only=head_only,
         )
 
     def _read_json_body(self) -> Dict[str, Any]:
-        length = int(self.headers.get("Content-Length") or "0")
-        if length <= 0:
+        cached = getattr(self, "_cached_json_body", None)
+        if cached is not None:
+            return cached
+        self._body_consumed = True
+        raw_len = self.headers.get("Content-Length") or "0"
+        try:
+            length = int(raw_len)
+        except ValueError as exc:
+            self.close_connection = True
+            raise ValueError("Ungültige Content-Length.") from exc
+        if length < 0:
+            self.close_connection = True
+            raise ValueError("Ungültige Content-Length.")
+        if length > _MAX_JSON_BODY_BYTES:
+            self.close_connection = True
+            raise ValueError("Request-Body überschreitet das Limit von 4 MB.")
+        if length == 0:
             return {}
         raw = self.rfile.read(length)
-        return json.loads(raw.decode("utf-8"))
+        if len(raw) < length:
+            raise ValueError("Unvollständiger Request-Body.")
+        try:
+            obj = json.loads(raw.decode("utf-8"))
+        except Exception as exc:
+            raise ValueError("Ungültiger JSON-Body.") from exc
+        if not isinstance(obj, dict):
+            raise ValueError("JSON-Body muss ein Objekt ({...}) sein.")
+        return obj
+
+    def do_HEAD(self) -> None:
+        self._head_only = True
+        try:
+            self.do_GET()
+        finally:
+            self._head_only = False
 
     def do_GET(self) -> None:
+        head_only = bool(getattr(self, "_head_only", False))
         parsed = urllib.parse.urlsplit(self.path)
         path = parsed.path
         qs = urllib.parse.parse_qs(parsed.query)
@@ -1228,14 +1386,20 @@ class PortalRequestHandler(http.server.BaseHTTPRequestHandler):
 
         def _inject_startup_script(raw: bytes) -> bytes:
             out = raw
+            theme_css_link = b'<link rel="stylesheet" href="/api/portal/theme.css">'
             theme_script = (
                 b'<script>(function(){try{if(localStorage.getItem("portal_theme")==="dark")'
                 b'document.documentElement.classList.add("dark-mode");}catch(e){}})();</script>'
             )
+            inject_head = b""
+            if b"/api/portal/theme.css" not in out:
+                inject_head += theme_css_link + b"\n"
             if b"portal_theme" not in out:
+                inject_head += theme_script + b"\n"
+            if inject_head:
                 h_idx = out.lower().find(b"</head>")
                 if h_idx != -1:
-                    out = out[:h_idx] + theme_script + b"\n" + out[h_idx:]
+                    out = out[:h_idx] + inject_head + out[h_idx:]
             tag = b'<script src="/api/portal/startup-assistant.js" defer></script>'
             if tag not in out:
                 idx = out.lower().rfind(b"</body>")
@@ -1244,6 +1408,19 @@ class PortalRequestHandler(http.server.BaseHTTPRequestHandler):
                 else:
                     out = out + b"\n" + tag
             return out
+
+        def _send_relief(eng: Any, bbox: Optional[Tuple[float, float, float, float]], out_w: int) -> None:
+            r_etag = eng.relief_etag(bbox=bbox, out_w=out_w)
+            inm = self.headers.get("If-None-Match", "")
+            if inm and _etag_matches(inm, r_etag):
+                self._send_bytes(
+                    200, b"", "image/png", cache_control="public, max-age=86400", etag=r_etag, head_only=head_only
+                )
+                return
+            png_bytes, r_etag = eng.render_relief_png_with_etag(bbox=bbox, out_w=out_w)
+            self._send_bytes(
+                200, png_bytes, "image/png", cache_control="public, max-age=86400", etag=r_etag, head_only=head_only
+            )
 
         # --- HTML-Seiten ---
         if path in ("/", "/icon-d2", "/icon-d2/"):
@@ -1351,13 +1528,29 @@ class PortalRequestHandler(http.server.BaseHTTPRequestHandler):
             return
 
         # --- Portal Start-Assistent API ---
+        if path == "/api/portal/theme.css":
+            css_file = self.state.templates_dir / "theme.css"
+            if not css_file.exists():
+                self._send_bytes(200, b"", "text/css; charset=utf-8", cache_control="no-cache", head_only=head_only)
+                return
+            raw, gz, etag = self.state.get_static_asset(css_file, compress=True)
+            self._send_bytes(
+                200, raw, "text/css; charset=utf-8",
+                cache_control="no-cache", etag=etag, compressible=True, precompressed_gz=gz, head_only=head_only,
+            )
+            return
+
+        if path == "/api/portal/status-lite":
+            self._send_json(200, self.state.get_status_lite(), head_only=head_only)
+            return
+
         if path == "/api/portal/startup-assistant.js":
             js_file = self.state.templates_dir / "startup_assistant.js"
             if not js_file.exists():
-                self._send_json(404, {"ok": False, "error": "templates/startup_assistant.js fehlt."})
+                self._send_json(404, {"ok": False, "error": "templates/startup_assistant.js fehlt."}, head_only=head_only)
                 return
             raw, gz, etag = self.state.get_static_asset(js_file, compress=True)
-            self._send_bytes(200, raw, "application/javascript; charset=utf-8", cache_control="no-cache", etag=etag, compressible=True, precompressed_gz=gz)
+            self._send_bytes(200, raw, "application/javascript; charset=utf-8", cache_control="no-cache", etag=etag, compressible=True, precompressed_gz=gz, head_only=head_only)
             return
 
         if path == "/api/portal/run-compare.js":
@@ -1394,14 +1587,14 @@ class PortalRequestHandler(http.server.BaseHTTPRequestHandler):
             return
 
         if path == "/api/portal/preload-status":
-            self._send_json(200, dict(self.state.portal_preload_status))
+            self._send_json(200, self.state._get_preload_status_snapshot(), head_only=head_only)
             return
 
         if path == "/api/portal/cloud-sync/status":
-            st = dict(self.state.cloud_sync.status)
+            st = self.state.cloud_sync.get_status() if hasattr(self.state.cloud_sync, "get_status") else dict(self.state.cloud_sync.status)
             st["cache_mb"] = self.state.icon_engine.get_cache_mb()
             st["max_cache_mb"] = icon_d2_engine.MAX_CACHE_MB
-            self._send_json(200, {"ok": True, "status": st})
+            self._send_json(200, {"ok": True, "status": st}, head_only=head_only)
             return
 
         if path == "/api/portal/cloud-sync/info":
@@ -1498,7 +1691,12 @@ class PortalRequestHandler(http.server.BaseHTTPRequestHandler):
                 w_raw = q("w", "")
                 out_w = int(w_raw) if w_raw != "" else 1000
                 if lat_lo != "" and lat_hi != "" and lon_lo != "" and lon_hi != "":
-                    return (float(lat_lo), float(lat_hi), float(lon_lo), float(lon_hi)), out_w
+                    return (
+                        _parse_finite_float(lat_lo, "lat_min"),
+                        _parse_finite_float(lat_hi, "lat_max"),
+                        _parse_finite_float(lon_lo, "lon_min"),
+                        _parse_finite_float(lon_hi, "lon_max"),
+                    ), out_w
                 return None, out_w
 
             def _parse_mean_runs(base_rid: str) -> List[str]:
@@ -1526,20 +1724,19 @@ class PortalRequestHandler(http.server.BaseHTTPRequestHandler):
             def _parse_contour_scale() -> float:
                 raw = q("cscale", "1.0").strip()
                 try:
-                    return max(0.5, min(2.5, float(raw)))
+                    val = float(raw)
+                    return max(0.5, min(2.5, val)) if math.isfinite(val) else 1.0
                 except (TypeError, ValueError):
                     return 1.0
 
             if d2_path == "/api/icon-d2/base-relief.png":
                 bbox, out_w = _parse_bbox_query()
-                png_bytes = d2_eng.render_relief_png(bbox=bbox, out_w=out_w)
-                etag = '"' + hashlib.blake2b(png_bytes, digest_size=8).hexdigest() + '"'
-                self._send_bytes(200, png_bytes, "image/png", cache_control="public, max-age=86400", etag=etag)
+                _send_relief(d2_eng, bbox, out_w)
                 return
 
             if d2_path == "/api/icon-d2/radar-hymecng/meta":
                 force = q("refresh") in ("1", "true", "yes")
-                self._send_json(200, d2_eng.get_radar_hymecng_meta(force_refresh=force))
+                self._send_json(200, d2_eng.get_radar_hymecng_meta(force_refresh=force), head_only=head_only)
                 return
 
             if d2_path == "/api/icon-d2/radar-hymecng.png":
@@ -1549,11 +1746,15 @@ class PortalRequestHandler(http.server.BaseHTTPRequestHandler):
                     bbox=bbox, out_w=out_w, force_refresh=force
                 )
                 rmeta_enc = urllib.parse.quote(json.dumps(rmeta, ensure_ascii=False))
+                r_etag = _make_png_etag(png_bytes, str(rmeta.get("timestamp") or ""))
                 self._send_bytes(
                     200,
                     png_bytes,
                     "image/png",
                     extra_headers={"X-Radar-Meta-JSON": rmeta_enc},
+                    cache_control=("no-store" if force else "private, max-age=60"),
+                    etag=r_etag,
+                    head_only=head_only,
                 )
                 return
 
@@ -1576,7 +1777,7 @@ class PortalRequestHandler(http.server.BaseHTTPRequestHandler):
                 bbox, out_w = _parse_bbox_query()
                 if merge_runs:
                     thr_raw = q("threshold", "")
-                    threshold = float(thr_raw) if thr_raw != "" else None
+                    threshold = _parse_finite_float(thr_raw, "threshold") if thr_raw != "" else None
                     op = q("op", "ge")
                     png_bytes = d2_eng.render_merged_contours_png(
                         run_id=run_id,
@@ -1593,7 +1794,7 @@ class PortalRequestHandler(http.server.BaseHTTPRequestHandler):
                     )
                 elif mean_runs:
                     thr_raw = q("threshold", "")
-                    threshold = float(thr_raw) if thr_raw != "" else None
+                    threshold = _parse_finite_float(thr_raw, "threshold") if thr_raw != "" else None
                     op = q("op", "ge")
                     png_bytes = d2_eng.render_mean_contours_png(
                         run_id=run_id,
@@ -1610,7 +1811,7 @@ class PortalRequestHandler(http.server.BaseHTTPRequestHandler):
                     )
                 elif ref_run and ref_run != run_id:
                     thr_raw = q("threshold", "")
-                    threshold = float(thr_raw) if thr_raw != "" else None
+                    threshold = _parse_finite_float(thr_raw, "threshold") if thr_raw != "" else None
                     op = q("op", "ge")
                     png_bytes = d2_eng.render_diff_contours_png(
                         run_id=run_id,
@@ -1637,8 +1838,8 @@ class PortalRequestHandler(http.server.BaseHTTPRequestHandler):
                         scale=cscale,
                     )
                 is_gust_eps = (param.startswith("gust") or param.startswith("vmax")) and mode.startswith("eps")
-                cc_contours = "private, max-age=600" if (q("run") and not is_gust_eps) else "no-store"
-                self._send_bytes(200, png_bytes, "image/png", cache_control=cc_contours)
+                cc_contours = "private, max-age=3600" if (q("run") and not is_gust_eps) else "no-store"
+                self._send_bytes(200, png_bytes, "image/png", cache_control=cc_contours, etag=_make_png_etag(png_bytes), head_only=head_only)
                 return
 
             if d2_path == "/api/icon-d2/layer.png":
@@ -1651,16 +1852,16 @@ class PortalRequestHandler(http.server.BaseHTTPRequestHandler):
                 mode = q("mode", "det")
                 gust_fast = q("gust_fast") in ("1", "true", "yes")
                 thr_raw = q("threshold", "")
-                threshold = float(thr_raw) if thr_raw != "" else None
+                threshold = _parse_finite_float(thr_raw, "threshold") if thr_raw != "" else None
                 op = q("op", "ge")
                 vmin_raw = q("vmin", "")
                 vmax_raw = q("vmax", "")
                 cutoff_raw = q("cutoff", "")
                 step_raw = q("step", "")
-                vmin = float(vmin_raw) if vmin_raw != "" else None
-                vmax = float(vmax_raw) if vmax_raw != "" else None
-                cutoff = float(cutoff_raw) if cutoff_raw != "" else None
-                step = float(step_raw) if step_raw not in ("", "0") else None
+                vmin = _parse_finite_float(vmin_raw, "vmin") if vmin_raw != "" else None
+                vmax = _parse_finite_float(vmax_raw, "vmax") if vmax_raw != "" else None
+                cutoff = _parse_finite_float(cutoff_raw, "cutoff") if cutoff_raw != "" else None
+                step = _parse_finite_float(step_raw, "step") if step_raw not in ("", "0") else None
                 palette = q("palette", "default") or "default"
                 bbox, out_w = _parse_bbox_query()
                 if merge_runs:
@@ -1734,13 +1935,15 @@ class PortalRequestHandler(http.server.BaseHTTPRequestHandler):
                         gust_fast=gust_fast,
                     )
                 leg_enc = urllib.parse.quote(json.dumps(legend, ensure_ascii=False))
-                cc_layer = "private, max-age=600" if (q("run") and not legend.get("gust_fast_used")) else "no-store"
+                cc_layer = "private, max-age=3600" if (q("run") and not legend.get("gust_fast_used")) else "no-store"
                 self._send_bytes(
                     200,
                     png_bytes,
                     "image/png",
                     extra_headers={"X-Legend-JSON": leg_enc},
                     cache_control=cc_layer,
+                    etag=_make_png_etag(png_bytes, leg_enc),
+                    head_only=head_only,
                 )
                 return
 
@@ -1751,7 +1954,7 @@ class PortalRequestHandler(http.server.BaseHTTPRequestHandler):
                 mode = q("mode", "det")
                 region_id = q("region", "DE-ST") or "DE-ST"
                 thr_raw = q("threshold", "")
-                threshold = float(thr_raw) if thr_raw != "" else None
+                threshold = _parse_finite_float(thr_raw, "threshold") if thr_raw != "" else None
                 op = q("op", "ge")
                 gust_fast = q("gust_fast") in ("1", "true", "yes")
                 skip_ts = q("skip_ts") in ("1", "true", "yes")
@@ -1788,7 +1991,7 @@ class PortalRequestHandler(http.server.BaseHTTPRequestHandler):
                 hour = int(q("hour", d2_def_hour))
                 region_id = q("region", "DE-ST") or "DE-ST"
                 thr_raw = q("threshold", "")
-                threshold = float(thr_raw) if thr_raw != "" else None
+                threshold = _parse_finite_float(thr_raw, "threshold") if thr_raw != "" else None
                 op = q("op", "ge")
                 gust_fast = q("gust_fast") in ("1", "true", "yes")
                 include_prob = q("prob", "1") not in ("0", "false", "no")
@@ -1840,9 +2043,7 @@ class PortalRequestHandler(http.server.BaseHTTPRequestHandler):
 
             if path == "/api/icon-eu/base-relief.png":
                 bbox, out_w = _parse_bbox_query()
-                png_bytes = self.state.icon_eu_engine.render_relief_png(bbox=bbox, out_w=out_w)
-                etag = '"' + hashlib.blake2b(png_bytes, digest_size=8).hexdigest() + '"'
-                self._send_bytes(200, png_bytes, "image/png", cache_control="public, max-age=86400", etag=etag)
+                _send_relief(self.state.icon_eu_engine, bbox, out_w)
                 return
 
             if path == "/api/icon-eu/preload-status":
@@ -1854,10 +2055,11 @@ class PortalRequestHandler(http.server.BaseHTTPRequestHandler):
                 for p in aicon_engine.AICON_ONLY_PARAMS:
                     st["cached"][p] = {"det": aicon_cached.get(p, []), "eps": []}
                 st["aicon_cached"] = aicon_cached
-                st["aicon_status"] = dict(self.state.aicon_engine.preload_status)
-                if self.state.aicon_engine.preload_status.get("running") and not st["status"].get("running"):
-                    st["status"] = dict(self.state.aicon_engine.preload_status)
-                self._send_json(200, st)
+                aicon_pst = self.state._get_engine_preload_status(self.state.aicon_engine)
+                st["aicon_status"] = aicon_pst
+                if aicon_pst.get("running") and not st["status"].get("running"):
+                    st["status"] = aicon_pst
+                self._send_json(200, st, head_only=head_only)
                 return
 
             if path == "/api/icon-eu/contours.png":
@@ -1888,11 +2090,15 @@ class PortalRequestHandler(http.server.BaseHTTPRequestHandler):
                         png_bytes = self.state.aicon_engine.render_contours_png(
                             run_id=run_id, param=param, hour=hour, bbox=bbox, out_w=out_w, scale=cscale
                         )
-                    self._send_bytes(200, png_bytes, "image/png", cache_control=("private, max-age=600" if q("run") else "no-store"))
+                    self._send_bytes(
+                        200, png_bytes, "image/png",
+                        cache_control=("private, max-age=3600" if q("run") else "no-store"),
+                        etag=_make_png_etag(png_bytes),
+                    )
                     return
                 if merge_runs:
                     thr_raw = q("threshold", "")
-                    threshold = float(thr_raw) if thr_raw != "" else None
+                    threshold = _parse_finite_float(thr_raw, "threshold") if thr_raw != "" else None
                     op = q("op", "ge")
                     png_bytes = self.state.icon_eu_engine.render_merged_contours_png(
                         run_id=run_id,
@@ -1909,7 +2115,7 @@ class PortalRequestHandler(http.server.BaseHTTPRequestHandler):
                     )
                 elif mean_runs:
                     thr_raw = q("threshold", "")
-                    threshold = float(thr_raw) if thr_raw != "" else None
+                    threshold = _parse_finite_float(thr_raw, "threshold") if thr_raw != "" else None
                     op = q("op", "ge")
                     png_bytes = self.state.icon_eu_engine.render_mean_contours_png(
                         run_id=run_id,
@@ -1926,7 +2132,7 @@ class PortalRequestHandler(http.server.BaseHTTPRequestHandler):
                     )
                 elif ref_run and ref_run != run_id:
                     thr_raw = q("threshold", "")
-                    threshold = float(thr_raw) if thr_raw != "" else None
+                    threshold = _parse_finite_float(thr_raw, "threshold") if thr_raw != "" else None
                     op = q("op", "ge")
                     png_bytes = self.state.icon_eu_engine.render_diff_contours_png(
                         run_id=run_id,
@@ -1946,7 +2152,11 @@ class PortalRequestHandler(http.server.BaseHTTPRequestHandler):
                         run_id=run_id, param=param, hour=hour, mode=mode, bbox=bbox, out_w=out_w, gust_fast=gust_fast, scale=cscale
                     )
                 is_gust_eps = (param.startswith("gust") or param.startswith("vmax")) and mode.startswith("eps")
-                self._send_bytes(200, png_bytes, "image/png", cache_control=("private, max-age=600" if (q("run") and not is_gust_eps) else "no-store"))
+                self._send_bytes(
+                    200, png_bytes, "image/png",
+                    cache_control=("private, max-age=3600" if (q("run") and not is_gust_eps) else "no-store"),
+                    etag=_make_png_etag(png_bytes),
+                )
                 return
 
             if path == "/api/icon-eu/layer.png":
@@ -1959,13 +2169,13 @@ class PortalRequestHandler(http.server.BaseHTTPRequestHandler):
                 mode = q("mode", "det")
                 gust_fast = q("gust_fast") in ("1", "true", "yes")
                 thr_raw = q("threshold", "")
-                threshold = float(thr_raw) if thr_raw != "" else None
+                threshold = _parse_finite_float(thr_raw, "threshold") if thr_raw != "" else None
                 op = q("op", "ge")
                 vmin_raw, vmax_raw, cutoff_raw, step_raw = q("vmin", ""), q("vmax", ""), q("cutoff", ""), q("step", "")
-                vmin = float(vmin_raw) if vmin_raw != "" else None
-                vmax = float(vmax_raw) if vmax_raw != "" else None
-                cutoff = float(cutoff_raw) if cutoff_raw != "" else None
-                step = float(step_raw) if step_raw not in ("", "0") else None
+                vmin = _parse_finite_float(vmin_raw, "vmin") if vmin_raw != "" else None
+                vmax = _parse_finite_float(vmax_raw, "vmax") if vmax_raw != "" else None
+                cutoff = _parse_finite_float(cutoff_raw, "cutoff") if cutoff_raw != "" else None
+                step = _parse_finite_float(step_raw, "step") if step_raw not in ("", "0") else None
                 palette = q("palette", "default") or "default"
                 bbox, out_w = _parse_bbox_query()
                 if mode == "aicon" or param in aicon_engine.AICON_ONLY_PARAMS:
@@ -2027,7 +2237,8 @@ class PortalRequestHandler(http.server.BaseHTTPRequestHandler):
                     self._send_bytes(
                         200, png_bytes, "image/png",
                         extra_headers={"X-Legend-JSON": leg_enc},
-                        cache_control=("private, max-age=600" if q("run") else "no-store"),
+                        cache_control=("private, max-age=3600" if q("run") else "no-store"),
+                        etag=_make_png_etag(png_bytes, leg_enc),
                     )
                     return
                 if merge_runs:
@@ -2101,8 +2312,13 @@ class PortalRequestHandler(http.server.BaseHTTPRequestHandler):
                         gust_fast=gust_fast,
                     )
                 leg_enc = urllib.parse.quote(json.dumps(legend, ensure_ascii=False))
-                cc_layer = "private, max-age=600" if (q("run") and not legend.get("gust_fast_used")) else "no-store"
-                self._send_bytes(200, png_bytes, "image/png", extra_headers={"X-Legend-JSON": leg_enc}, cache_control=cc_layer)
+                cc_layer = "private, max-age=3600" if (q("run") and not legend.get("gust_fast_used")) else "no-store"
+                self._send_bytes(
+                    200, png_bytes, "image/png",
+                    extra_headers={"X-Legend-JSON": leg_enc},
+                    cache_control=cc_layer,
+                    etag=_make_png_etag(png_bytes, leg_enc),
+                )
                 return
 
             if path == "/api/icon-eu/region-stats":
@@ -2112,7 +2328,7 @@ class PortalRequestHandler(http.server.BaseHTTPRequestHandler):
                 mode = q("mode", "det")
                 region_id = q("region", "DE-ST") or "DE-ST"
                 thr_raw = q("threshold", "")
-                threshold = float(thr_raw) if thr_raw != "" else None
+                threshold = _parse_finite_float(thr_raw, "threshold") if thr_raw != "" else None
                 op = q("op", "ge")
                 gust_fast = q("gust_fast") in ("1", "true", "yes")
                 skip_ts = q("skip_ts") in ("1", "true", "yes")
@@ -2170,7 +2386,7 @@ class PortalRequestHandler(http.server.BaseHTTPRequestHandler):
                 mode = q("mode", "det")
                 region_id = q("region", "DE-ST") or "DE-ST"
                 thr_raw = q("threshold", "")
-                threshold = float(thr_raw) if thr_raw != "" else None
+                threshold = _parse_finite_float(thr_raw, "threshold") if thr_raw != "" else None
                 op = q("op", "ge")
                 gust_fast = q("gust_fast") in ("1", "true", "yes")
                 include_prob = q("prob", "1") not in ("0", "false", "no")
@@ -2213,10 +2429,10 @@ class PortalRequestHandler(http.server.BaseHTTPRequestHandler):
                 run_id = q("run") or self.state.icon_eu_engine.find_latest_complete_run()
                 param = q("param", "t2m")
                 hour = int(q("hour", "24"))
-                lat = float(q("lat", "51.0504"))
-                lon = float(q("lon", "13.7373"))
+                lat = _parse_finite_float(q("lat", "51.0504"), "lat")
+                lon = _parse_finite_float(q("lon", "13.7373"), "lon")
                 thr_raw = q("threshold", "")
-                threshold = float(thr_raw) if thr_raw != "" else None
+                threshold = _parse_finite_float(thr_raw, "threshold") if thr_raw != "" else None
                 op = q("op", "ge")
                 mode_q = q("mode", "")
                 merge_runs = _parse_merge_runs(run_id)
@@ -2260,11 +2476,21 @@ class PortalRequestHandler(http.server.BaseHTTPRequestHandler):
                     data["aicon"] = None
                     self._send_json(200, data)
                     return
-                eu_hour = min(120, max(0, hour))
+                if hour > 120:
+                    data = self.state.aicon_engine.query_point(
+                        run_id=run_id, param=param, hour=hour, lat=lat, lon=lon, skip_ts=skip_ts
+                    )
+                    data["aicon_only"] = True
+                    data["hour"] = hour
+                    data["aicon"] = self.state.aicon_engine.get_point_overlay_series(
+                        run_id=run_id, param=param, hour=hour, lat=lat, lon=lon, skip_ts=skip_ts
+                    )
+                    self._send_json(200, data, head_only=head_only)
+                    return
                 data = self.state.icon_eu_engine.query_point(
                     run_id=run_id,
                     param=param,
-                    hour=eu_hour,
+                    hour=max(0, hour),
                     lat=lat,
                     lon=lon,
                     threshold=threshold,
@@ -2274,10 +2500,6 @@ class PortalRequestHandler(http.server.BaseHTTPRequestHandler):
                     gust_fast=gust_fast,
                     skip_ts=skip_ts,
                 )
-                if hour > 120:
-                    data["hour"] = hour
-                    data["det"] = None
-                    data["eps"] = None
                 if param in aicon_engine.AICON_PARAM_CONFIG:
                     data["aicon"] = self.state.aicon_engine.get_point_overlay_series(
                         run_id=run_id, param=param, hour=hour, lat=lat, lon=lon, skip_ts=skip_ts
@@ -2294,8 +2516,8 @@ class PortalRequestHandler(http.server.BaseHTTPRequestHandler):
                 param = q("param", "t2m")
                 hour = int(q("hour", "24"))
                 mode = q("mode", "det")
-                lat = float(q("lat", "51.0504"))
-                lon = float(q("lon", "13.7373"))
+                lat = _parse_finite_float(q("lat", "51.0504"), "lat")
+                lon = _parse_finite_float(q("lon", "13.7373"), "lon")
                 if mode == "aicon" or param in aicon_engine.AICON_ONLY_PARAMS:
                     data = self.state.aicon_engine.query_point_compare(
                         run_id=run_id, compare_runs=compare_runs, param=param, hour=hour, lat=lat, lon=lon
@@ -2303,7 +2525,7 @@ class PortalRequestHandler(http.server.BaseHTTPRequestHandler):
                     self._send_json(200, data)
                     return
                 thr_raw = q("threshold", "")
-                threshold = float(thr_raw) if thr_raw != "" else None
+                threshold = _parse_finite_float(thr_raw, "threshold") if thr_raw != "" else None
                 op = q("op", "ge")
                 gust_fast = q("gust_fast") in ("1", "true", "yes")
                 include_prob = q("prob", "1") not in ("0", "false", "no")
@@ -2352,9 +2574,7 @@ class PortalRequestHandler(http.server.BaseHTTPRequestHandler):
 
             if path == "/api/aifs/base-relief.png":
                 bbox, out_w = _parse_bbox_query()
-                png_bytes = self.state.aifs_engine.render_relief_png(bbox=bbox, out_w=out_w)
-                etag = '"' + hashlib.blake2b(png_bytes, digest_size=8).hexdigest() + '"'
-                self._send_bytes(200, png_bytes, "image/png", cache_control="public, max-age=86400", etag=etag)
+                _send_relief(self.state.aifs_engine, bbox, out_w)
                 return
 
             if path == "/api/aifs/preload-status":
@@ -2374,7 +2594,7 @@ class PortalRequestHandler(http.server.BaseHTTPRequestHandler):
                 bbox, out_w = _parse_bbox_query()
                 if merge_runs:
                     thr_raw = q("threshold", "")
-                    threshold = float(thr_raw) if thr_raw != "" else None
+                    threshold = _parse_finite_float(thr_raw, "threshold") if thr_raw != "" else None
                     op = q("op", "ge")
                     png_bytes = self.state.aifs_engine.render_merged_contours_png(
                         run_id=run_id,
@@ -2390,7 +2610,7 @@ class PortalRequestHandler(http.server.BaseHTTPRequestHandler):
                     )
                 elif mean_runs:
                     thr_raw = q("threshold", "")
-                    threshold = float(thr_raw) if thr_raw != "" else None
+                    threshold = _parse_finite_float(thr_raw, "threshold") if thr_raw != "" else None
                     op = q("op", "ge")
                     png_bytes = self.state.aifs_engine.render_mean_contours_png(
                         run_id=run_id,
@@ -2406,7 +2626,7 @@ class PortalRequestHandler(http.server.BaseHTTPRequestHandler):
                     )
                 elif ref_run and ref_run != run_id:
                     thr_raw = q("threshold", "")
-                    threshold = float(thr_raw) if thr_raw != "" else None
+                    threshold = _parse_finite_float(thr_raw, "threshold") if thr_raw != "" else None
                     op = q("op", "ge")
                     png_bytes = self.state.aifs_engine.render_diff_contours_png(
                         run_id=run_id,
@@ -2425,7 +2645,11 @@ class PortalRequestHandler(http.server.BaseHTTPRequestHandler):
                         run_id=run_id, param=param, hour=hour, mode=mode, bbox=bbox, out_w=out_w, scale=cscale
                     )
                 is_gust_eps = (param.startswith("gust") or param.startswith("vmax")) and mode.startswith("eps")
-                self._send_bytes(200, png_bytes, "image/png", cache_control=("private, max-age=600" if (q("run") and not is_gust_eps) else "no-store"))
+                self._send_bytes(
+                    200, png_bytes, "image/png",
+                    cache_control=("private, max-age=3600" if (q("run") and not is_gust_eps) else "no-store"),
+                    etag=_make_png_etag(png_bytes),
+                )
                 return
 
             if path == "/api/aifs/layer.png":
@@ -2437,13 +2661,13 @@ class PortalRequestHandler(http.server.BaseHTTPRequestHandler):
                 hour = int(q("hour", "24"))
                 mode = q("mode", "det")
                 thr_raw = q("threshold", "")
-                threshold = float(thr_raw) if thr_raw != "" else None
+                threshold = _parse_finite_float(thr_raw, "threshold") if thr_raw != "" else None
                 op = q("op", "ge")
                 vmin_raw, vmax_raw, cutoff_raw, step_raw = q("vmin", ""), q("vmax", ""), q("cutoff", ""), q("step", "")
-                vmin = float(vmin_raw) if vmin_raw != "" else None
-                vmax = float(vmax_raw) if vmax_raw != "" else None
-                cutoff = float(cutoff_raw) if cutoff_raw != "" else None
-                step = float(step_raw) if step_raw not in ("", "0") else None
+                vmin = _parse_finite_float(vmin_raw, "vmin") if vmin_raw != "" else None
+                vmax = _parse_finite_float(vmax_raw, "vmax") if vmax_raw != "" else None
+                cutoff = _parse_finite_float(cutoff_raw, "cutoff") if cutoff_raw != "" else None
+                step = _parse_finite_float(step_raw, "step") if step_raw not in ("", "0") else None
                 palette = q("palette", "default") or "default"
                 bbox, out_w = _parse_bbox_query()
                 if merge_runs:
@@ -2513,8 +2737,13 @@ class PortalRequestHandler(http.server.BaseHTTPRequestHandler):
                         out_w=out_w,
                     )
                 leg_enc = urllib.parse.quote(json.dumps(legend, ensure_ascii=False))
-                cc_layer = "private, max-age=600" if (q("run") and not legend.get("gust_fast_used")) else "no-store"
-                self._send_bytes(200, png_bytes, "image/png", extra_headers={"X-Legend-JSON": leg_enc}, cache_control=cc_layer)
+                cc_layer = "private, max-age=3600" if (q("run") and not legend.get("gust_fast_used")) else "no-store"
+                self._send_bytes(
+                    200, png_bytes, "image/png",
+                    extra_headers={"X-Legend-JSON": leg_enc},
+                    cache_control=cc_layer,
+                    etag=_make_png_etag(png_bytes, leg_enc),
+                )
                 return
 
             if path == "/api/aifs/region-stats":
@@ -2524,7 +2753,7 @@ class PortalRequestHandler(http.server.BaseHTTPRequestHandler):
                 mode = q("mode", "det")
                 region_id = q("region", "DE-ST") or "DE-ST"
                 thr_raw = q("threshold", "")
-                threshold = float(thr_raw) if thr_raw != "" else None
+                threshold = _parse_finite_float(thr_raw, "threshold") if thr_raw != "" else None
                 op = q("op", "ge")
                 skip_ts = q("skip_ts") in ("1", "true", "yes")
                 ref_run = q("ref_run", "").strip()
@@ -2559,7 +2788,7 @@ class PortalRequestHandler(http.server.BaseHTTPRequestHandler):
                 hour = int(q("hour", "24"))
                 region_id = q("region", "DE-ST") or "DE-ST"
                 thr_raw = q("threshold", "")
-                threshold = float(thr_raw) if thr_raw != "" else None
+                threshold = _parse_finite_float(thr_raw, "threshold") if thr_raw != "" else None
                 op = q("op", "ge")
                 include_prob = q("prob", "1") not in ("0", "false", "no")
                 bbox, _ow = _parse_bbox_query()
@@ -2584,10 +2813,10 @@ class PortalRequestHandler(http.server.BaseHTTPRequestHandler):
                 run_id = q("run") or self.state.aifs_engine.find_latest_complete_run()
                 param = q("param", "t2m")
                 hour = int(q("hour", "24"))
-                lat = float(q("lat", "51.0504"))
-                lon = float(q("lon", "13.7373"))
+                lat = _parse_finite_float(q("lat", "51.0504"), "lat")
+                lon = _parse_finite_float(q("lon", "13.7373"), "lon")
                 thr_raw = q("threshold", "")
-                threshold = float(thr_raw) if thr_raw != "" else None
+                threshold = _parse_finite_float(thr_raw, "threshold") if thr_raw != "" else None
                 op = q("op", "ge")
                 merge_runs = _parse_merge_runs(run_id)
                 include_members = q("members") in ("1", "true", "yes")
@@ -2629,10 +2858,10 @@ class PortalRequestHandler(http.server.BaseHTTPRequestHandler):
                 compare_runs = [x.strip() for x in compare_raw.split(",") if x.strip()][:4]
                 param = q("param", "t2m")
                 hour = int(q("hour", "24"))
-                lat = float(q("lat", "51.0504"))
-                lon = float(q("lon", "13.7373"))
+                lat = _parse_finite_float(q("lat", "51.0504"), "lat")
+                lon = _parse_finite_float(q("lon", "13.7373"), "lon")
                 thr_raw = q("threshold", "")
-                threshold = float(thr_raw) if thr_raw != "" else None
+                threshold = _parse_finite_float(thr_raw, "threshold") if thr_raw != "" else None
                 op = q("op", "ge")
                 include_prob = q("prob", "1") not in ("0", "false", "no")
                 data = self.state.aifs_engine.query_point_compare(
@@ -2677,14 +2906,13 @@ class PortalRequestHandler(http.server.BaseHTTPRequestHandler):
 
             if path == "/api/ifs/base-relief.png":
                 bbox, out_w = _parse_bbox_query()
-                png_bytes = self.state.ifs_engine.render_relief_png(bbox=bbox, out_w=out_w)
-                etag = '"' + hashlib.blake2b(png_bytes, digest_size=8).hexdigest() + '"'
-                self._send_bytes(200, png_bytes, "image/png", cache_control="public, max-age=86400", etag=etag)
+                _send_relief(self.state.ifs_engine, bbox, out_w)
                 return
 
             if path == "/api/ifs/preload-status":
                 run_id = q("run") or self.state.ifs_engine.find_latest_complete_run()
-                self._send_json(200, self.state.ifs_engine.get_preload_status(run_id))
+                gust_fast = q("gust_fast") in ("1", "true", "yes")
+                self._send_json(200, self.state.ifs_engine.get_preload_status(run_id, gust_fast=gust_fast), head_only=head_only)
                 return
 
             if path == "/api/ifs/isobars.png":
@@ -2700,7 +2928,11 @@ class PortalRequestHandler(http.server.BaseHTTPRequestHandler):
                     mean_runs=mean_runs, merge_runs=merge_runs,
                     bbox=bbox, out_w=out_w, scale=cscale,
                 )
-                self._send_bytes(200, png_bytes, "image/png", cache_control=("private, max-age=600" if q("run") else "no-store"))
+                self._send_bytes(
+                    200, png_bytes, "image/png",
+                    cache_control=("private, max-age=3600" if q("run") else "no-store"),
+                    etag=_make_png_etag(png_bytes), head_only=head_only,
+                )
                 return
 
             if path == "/api/ifs/contours.png":
@@ -2712,30 +2944,36 @@ class PortalRequestHandler(http.server.BaseHTTPRequestHandler):
                 param = q("param", "t2m")
                 hour = int(q("hour", "24"))
                 mode = q("mode", "det")
+                gust_fast = q("gust_fast") in ("1", "true", "yes")
                 thr_raw = q("threshold", "")
-                threshold = float(thr_raw) if thr_raw != "" else None
+                threshold = _parse_finite_float(thr_raw, "threshold") if thr_raw != "" else None
                 op = q("op", "ge")
                 bbox, out_w = _parse_bbox_query()
                 if merge_runs:
                     png_bytes = self.state.ifs_engine.render_merged_contours_png(
                         run_id=run_id, merge_run_ids=merge_runs, param=param, hour=hour, mode=mode,
-                        threshold=threshold, op=op, bbox=bbox, out_w=out_w, scale=cscale,
+                        threshold=threshold, op=op, bbox=bbox, out_w=out_w, scale=cscale, gust_fast=gust_fast,
                     )
                 elif mean_runs:
                     png_bytes = self.state.ifs_engine.render_mean_contours_png(
                         run_id=run_id, ref_run_ids=mean_runs, param=param, hour=hour, mode=mode,
-                        threshold=threshold, op=op, bbox=bbox, out_w=out_w, scale=cscale,
+                        threshold=threshold, op=op, bbox=bbox, out_w=out_w, scale=cscale, gust_fast=gust_fast,
                     )
                 elif ref_run and ref_run != run_id:
                     png_bytes = self.state.ifs_engine.render_diff_contours_png(
                         run_id=run_id, ref_run_id=ref_run, param=param, hour=hour, mode=mode,
-                        threshold=threshold, op=op, bbox=bbox, out_w=out_w, scale=cscale,
+                        threshold=threshold, op=op, bbox=bbox, out_w=out_w, scale=cscale, gust_fast=gust_fast,
                     )
                 else:
                     png_bytes = self.state.ifs_engine.render_contours_png(
-                        run_id=run_id, param=param, hour=hour, mode=mode, bbox=bbox, out_w=out_w, scale=cscale,
+                        run_id=run_id, param=param, hour=hour, mode=mode, bbox=bbox, out_w=out_w, scale=cscale, gust_fast=gust_fast,
                     )
-                self._send_bytes(200, png_bytes, "image/png", cache_control=("private, max-age=600" if q("run") else "no-store"))
+                is_gust_eps = (param.startswith("gust") or param.startswith("vmax")) and mode.startswith("eps")
+                self._send_bytes(
+                    200, png_bytes, "image/png",
+                    cache_control=("private, max-age=3600" if (q("run") and not is_gust_eps) else "no-store"),
+                    etag=_make_png_etag(png_bytes), head_only=head_only,
+                )
                 return
 
             if path == "/api/ifs/layer.png":
@@ -2746,45 +2984,49 @@ class PortalRequestHandler(http.server.BaseHTTPRequestHandler):
                 param = q("param", "t2m")
                 hour = int(q("hour", "24"))
                 mode = q("mode", "det")
+                gust_fast = q("gust_fast") in ("1", "true", "yes")
                 thr_raw = q("threshold", "")
-                threshold = float(thr_raw) if thr_raw != "" else None
+                threshold = _parse_finite_float(thr_raw, "threshold") if thr_raw != "" else None
                 op = q("op", "ge")
                 vmin_raw, vmax_raw, cutoff_raw, step_raw = q("vmin", ""), q("vmax", ""), q("cutoff", ""), q("step", "")
-                vmin = float(vmin_raw) if vmin_raw != "" else None
-                vmax = float(vmax_raw) if vmax_raw != "" else None
-                cutoff = float(cutoff_raw) if cutoff_raw != "" else None
-                step = float(step_raw) if step_raw not in ("", "0") else None
+                vmin = _parse_finite_float(vmin_raw, "vmin") if vmin_raw != "" else None
+                vmax = _parse_finite_float(vmax_raw, "vmax") if vmax_raw != "" else None
+                cutoff = _parse_finite_float(cutoff_raw, "cutoff") if cutoff_raw != "" else None
+                step = _parse_finite_float(step_raw, "step") if step_raw not in ("", "0") else None
                 palette = q("palette", "default") or "default"
                 bbox, out_w = _parse_bbox_query()
                 if merge_runs:
                     png_bytes, legend = self.state.ifs_engine.render_merged_overlay_png(
                         run_id=run_id, merge_run_ids=merge_runs, param=param, hour=hour, mode=mode,
                         threshold=threshold, op=op, vmin=vmin, vmax=vmax, cutoff=cutoff,
-                        palette=palette, step=step, bbox=bbox, out_w=out_w,
+                        palette=palette, step=step, bbox=bbox, out_w=out_w, gust_fast=gust_fast,
                     )
                 elif mean_runs:
                     png_bytes, legend = self.state.ifs_engine.render_mean_overlay_png(
                         run_id=run_id, ref_run_ids=mean_runs, param=param, hour=hour, mode=mode,
                         threshold=threshold, op=op, vmin=vmin, vmax=vmax, cutoff=cutoff,
-                        palette=palette, step=step, bbox=bbox, out_w=out_w,
+                        palette=palette, step=step, bbox=bbox, out_w=out_w, gust_fast=gust_fast,
                     )
                 elif ref_run and ref_run != run_id:
                     png_bytes, legend = self.state.ifs_engine.render_diff_overlay_png(
                         run_id=run_id, ref_run_id=ref_run, param=param, hour=hour, mode=mode,
                         threshold=threshold, op=op, vmin=vmin, vmax=vmax, cutoff=cutoff,
-                        palette=palette, bbox=bbox, out_w=out_w,
+                        palette=palette, bbox=bbox, out_w=out_w, gust_fast=gust_fast,
                     )
                 else:
                     png_bytes, legend = self.state.ifs_engine.render_overlay_png(
                         run_id=run_id, param=param, hour=hour, mode=mode,
                         threshold=threshold, op=op, vmin=vmin, vmax=vmax, cutoff=cutoff,
-                        palette=palette, step=step, bbox=bbox, out_w=out_w,
+                        palette=palette, step=step, bbox=bbox, out_w=out_w, gust_fast=gust_fast,
                     )
                 leg_enc = urllib.parse.quote(json.dumps(legend, ensure_ascii=False))
+                cc_layer = "private, max-age=3600" if (q("run") and not legend.get("gust_fast_used")) else "no-store"
                 self._send_bytes(
                     200, png_bytes, "image/png",
                     extra_headers={"X-Legend-JSON": leg_enc},
-                    cache_control=("private, max-age=600" if q("run") else "no-store"),
+                    cache_control=cc_layer,
+                    etag=_make_png_etag(png_bytes, leg_enc),
+                    head_only=head_only,
                 )
                 return
 
@@ -2794,9 +3036,10 @@ class PortalRequestHandler(http.server.BaseHTTPRequestHandler):
                 hour = int(q("hour", "24"))
                 mode = q("mode", "det")
                 region_id = q("region", "DE-ST") or "DE-ST"
+                gust_fast = q("gust_fast") in ("1", "true", "yes")
                 thr_raw = q("threshold", "")
-                threshold = float(thr_raw) if thr_raw != "" else None
-                op = q("op", "ge")
+                threshold = _parse_finite_float(thr_raw, "threshold") if thr_raw != "" else None
+                op = q("op", "") or None
                 skip_ts = q("skip_ts") in ("1", "true", "yes")
                 ref_run = q("ref_run", "").strip()
                 mean_runs = _parse_mean_runs(run_id)
@@ -2807,10 +3050,10 @@ class PortalRequestHandler(http.server.BaseHTTPRequestHandler):
                     model="ifs",
                     engine=self.state.ifs_engine,
                     run_id=run_id, param=param, hour=hour, mode=mode, region_id=region_id,
-                    threshold=threshold, op=op, ref_run=ref_run,
+                    threshold=threshold, op=op, gust_fast=gust_fast, ref_run=ref_run,
                     mean_runs=mean_runs, merge_runs=merge_runs, custom_bbox=bbox, skip_ts=skip_ts,
                 )
-                self._send_json(200, data)
+                self._send_json(200, data, head_only=head_only)
                 return
 
             if path == "/api/ifs/region-compare":
@@ -2820,9 +3063,10 @@ class PortalRequestHandler(http.server.BaseHTTPRequestHandler):
                 param = q("param", "t2m")
                 hour = int(q("hour", "24"))
                 region_id = q("region", "DE-ST") or "DE-ST"
+                gust_fast = q("gust_fast") in ("1", "true", "yes")
                 thr_raw = q("threshold", "")
-                threshold = float(thr_raw) if thr_raw != "" else None
-                op = q("op", "ge")
+                threshold = _parse_finite_float(thr_raw, "threshold") if thr_raw != "" else None
+                op = q("op", "") or None
                 include_prob = q("prob", "1") not in ("0", "false", "no")
                 bbox, _ow = _parse_bbox_query()
                 data = region_stats.compute_region_compare(
@@ -2830,20 +3074,21 @@ class PortalRequestHandler(http.server.BaseHTTPRequestHandler):
                     model="ifs",
                     engine=self.state.ifs_engine,
                     run_id=run_id, compare_runs=compare_runs, param=param, hour=hour,
-                    region_id=region_id, threshold=threshold, op=op,
+                    region_id=region_id, threshold=threshold, op=op, gust_fast=gust_fast,
                     include_prob=include_prob, custom_bbox=bbox,
                 )
-                self._send_json(200, data)
+                self._send_json(200, data, head_only=head_only)
                 return
 
             if path == "/api/ifs/point":
                 run_id = q("run") or self.state.ifs_engine.find_latest_complete_run()
                 param = q("param", "t2m")
                 hour = int(q("hour", "24"))
-                lat = float(q("lat", "51.0504"))
-                lon = float(q("lon", "13.7373"))
+                lat = _parse_finite_float(q("lat", "51.0504"), "lat")
+                lon = _parse_finite_float(q("lon", "13.7373"), "lon")
+                gust_fast = q("gust_fast") in ("1", "true", "yes")
                 thr_raw = q("threshold", "")
-                threshold = float(thr_raw) if thr_raw != "" else None
+                threshold = _parse_finite_float(thr_raw, "threshold") if thr_raw != "" else None
                 op = q("op", "ge")
                 include_members = q("members") in ("1", "true", "yes")
                 include_prob_ts = q("prob_ts") in ("1", "true", "yes")
@@ -2853,15 +3098,17 @@ class PortalRequestHandler(http.server.BaseHTTPRequestHandler):
                     data = self.state.ifs_engine.query_point_merged(
                         run_id=run_id, merge_run_ids=merge_runs, param=param, hour=hour,
                         lat=lat, lon=lon, threshold=threshold, op=op,
-                        include_members=include_members, include_prob_ts=include_prob_ts, skip_ts=skip_ts,
+                        include_members=include_members, include_prob_ts=include_prob_ts,
+                        gust_fast=gust_fast, skip_ts=skip_ts,
                     )
                 else:
                     data = self.state.ifs_engine.query_point(
                         run_id=run_id, param=param, hour=hour,
                         lat=lat, lon=lon, threshold=threshold, op=op,
-                        include_members=include_members, include_prob_ts=include_prob_ts, skip_ts=skip_ts,
+                        include_members=include_members, include_prob_ts=include_prob_ts,
+                        gust_fast=gust_fast, skip_ts=skip_ts,
                     )
-                self._send_json(200, data)
+                self._send_json(200, data, head_only=head_only)
                 return
 
             if path == "/api/ifs/point-compare":
@@ -2870,17 +3117,19 @@ class PortalRequestHandler(http.server.BaseHTTPRequestHandler):
                 compare_runs = [x.strip() for x in compare_raw.split(",") if x.strip()][:4]
                 param = q("param", "t2m")
                 hour = int(q("hour", "24"))
-                lat = float(q("lat", "51.0504"))
-                lon = float(q("lon", "13.7373"))
+                lat = _parse_finite_float(q("lat", "51.0504"), "lat")
+                lon = _parse_finite_float(q("lon", "13.7373"), "lon")
+                gust_fast = q("gust_fast") in ("1", "true", "yes")
                 thr_raw = q("threshold", "")
-                threshold = float(thr_raw) if thr_raw != "" else None
+                threshold = _parse_finite_float(thr_raw, "threshold") if thr_raw != "" else None
                 op = q("op", "ge")
                 include_prob = q("prob", "1") not in ("0", "false", "no")
                 data = self.state.ifs_engine.query_point_compare(
                     run_id=run_id, compare_runs=compare_runs, param=param, hour=hour,
-                    lat=lat, lon=lon, threshold=threshold, op=op, include_prob=include_prob,
+                    lat=lat, lon=lon, threshold=threshold, op=op,
+                    gust_fast=gust_fast, include_prob=include_prob,
                 )
-                self._send_json(200, data)
+                self._send_json(200, data, head_only=head_only)
                 return
 
             # --- DWD AICON API ---
@@ -2910,9 +3159,7 @@ class PortalRequestHandler(http.server.BaseHTTPRequestHandler):
 
             if path == "/api/aicon/base-relief.png":
                 bbox, out_w = _parse_bbox_query()
-                png_bytes = self.state.aicon_engine.render_relief_png(bbox=bbox, out_w=out_w)
-                etag = '"' + hashlib.blake2b(png_bytes, digest_size=8).hexdigest() + '"'
-                self._send_bytes(200, png_bytes, "image/png", cache_control="public, max-age=86400", etag=etag)
+                _send_relief(self.state.aicon_engine, bbox, out_w)
                 return
 
             if path == "/api/aicon/preload-status":
@@ -2945,7 +3192,11 @@ class PortalRequestHandler(http.server.BaseHTTPRequestHandler):
                     png_bytes = self.state.aicon_engine.render_contours_png(
                         run_id=run_id, param=param, hour=hour, bbox=bbox, out_w=out_w, scale=cscale
                     )
-                self._send_bytes(200, png_bytes, "image/png", cache_control=("private, max-age=600" if q("run") else "no-store"))
+                self._send_bytes(
+                    200, png_bytes, "image/png",
+                    cache_control=("private, max-age=3600" if q("run") else "no-store"),
+                    etag=_make_png_etag(png_bytes),
+                )
                 return
 
             if path == "/api/aicon/layer.png":
@@ -2956,10 +3207,10 @@ class PortalRequestHandler(http.server.BaseHTTPRequestHandler):
                 param = q("param", "t2m")
                 hour = int(q("hour", "24"))
                 vmin_raw, vmax_raw, cutoff_raw, step_raw = q("vmin", ""), q("vmax", ""), q("cutoff", ""), q("step", "")
-                vmin = float(vmin_raw) if vmin_raw != "" else None
-                vmax = float(vmax_raw) if vmax_raw != "" else None
-                cutoff = float(cutoff_raw) if cutoff_raw != "" else None
-                step = float(step_raw) if step_raw not in ("", "0") else None
+                vmin = _parse_finite_float(vmin_raw, "vmin") if vmin_raw != "" else None
+                vmax = _parse_finite_float(vmax_raw, "vmax") if vmax_raw != "" else None
+                cutoff = _parse_finite_float(cutoff_raw, "cutoff") if cutoff_raw != "" else None
+                step = _parse_finite_float(step_raw, "step") if step_raw not in ("", "0") else None
                 palette = q("palette", "default") or "default"
                 bbox, out_w = _parse_bbox_query()
                 if merge_runs:
@@ -3020,7 +3271,8 @@ class PortalRequestHandler(http.server.BaseHTTPRequestHandler):
                 self._send_bytes(
                     200, png_bytes, "image/png",
                     extra_headers={"X-Legend-JSON": leg_enc},
-                    cache_control=("private, max-age=600" if q("run") else "no-store"),
+                    cache_control=("private, max-age=3600" if q("run") else "no-store"),
+                    etag=_make_png_etag(png_bytes, leg_enc),
                 )
                 return
 
@@ -3029,6 +3281,9 @@ class PortalRequestHandler(http.server.BaseHTTPRequestHandler):
                 param = q("param", "t2m")
                 hour = int(q("hour", "24"))
                 region_id = q("region", "DE-ST") or "DE-ST"
+                thr_raw = q("threshold", "")
+                threshold = _parse_finite_float(thr_raw, "threshold") if thr_raw != "" else None
+                op = q("op", "") or None
                 skip_ts = q("skip_ts") in ("1", "true", "yes")
                 ref_run = q("ref_run", "").strip()
                 mean_runs = _parse_mean_runs(run_id)
@@ -3043,13 +3298,15 @@ class PortalRequestHandler(http.server.BaseHTTPRequestHandler):
                     hour=hour,
                     mode="det",
                     region_id=region_id,
+                    threshold=threshold,
+                    op=op,
                     ref_run=ref_run,
                     mean_runs=mean_runs,
                     merge_runs=merge_runs,
                     custom_bbox=bbox,
                     skip_ts=skip_ts,
                 )
-                self._send_json(200, data)
+                self._send_json(200, data, head_only=head_only)
                 return
 
             if path == "/api/aicon/region-compare":
@@ -3059,6 +3316,9 @@ class PortalRequestHandler(http.server.BaseHTTPRequestHandler):
                 param = q("param", "t2m")
                 hour = int(q("hour", "24"))
                 region_id = q("region", "DE-ST") or "DE-ST"
+                thr_raw = q("threshold", "")
+                threshold = _parse_finite_float(thr_raw, "threshold") if thr_raw != "" else None
+                op = q("op", "") or None
                 bbox, _ow = _parse_bbox_query()
                 data = region_stats.compute_region_compare(
                     catalog=self.state.region_catalog,
@@ -3069,6 +3329,8 @@ class PortalRequestHandler(http.server.BaseHTTPRequestHandler):
                     param=param,
                     hour=hour,
                     region_id=region_id,
+                    threshold=threshold,
+                    op=op,
                     include_prob=False,
                     custom_bbox=bbox,
                 )
@@ -3079,8 +3341,8 @@ class PortalRequestHandler(http.server.BaseHTTPRequestHandler):
                 run_id = q("run") or self.state.aicon_engine.find_latest_complete_run()
                 param = q("param", "t2m")
                 hour = int(q("hour", "24"))
-                lat = float(q("lat", "51.0504"))
-                lon = float(q("lon", "13.7373"))
+                lat = _parse_finite_float(q("lat", "51.0504"), "lat")
+                lon = _parse_finite_float(q("lon", "13.7373"), "lon")
                 skip_ts = q("skip_ts") in ("1", "true", "yes")
                 merge_runs = _parse_merge_runs(run_id)
                 if merge_runs:
@@ -3100,8 +3362,8 @@ class PortalRequestHandler(http.server.BaseHTTPRequestHandler):
                 compare_runs = [x.strip() for x in compare_raw.split(",") if x.strip()][:4]
                 param = q("param", "t2m")
                 hour = int(q("hour", "24"))
-                lat = float(q("lat", "51.0504"))
-                lon = float(q("lon", "13.7373"))
+                lat = _parse_finite_float(q("lat", "51.0504"), "lat")
+                lon = _parse_finite_float(q("lon", "13.7373"), "lon")
                 data = self.state.aicon_engine.query_point_compare(
                     run_id=run_id, compare_runs=compare_runs, param=param, hour=hour, lat=lat, lon=lon
                 )
@@ -3114,10 +3376,10 @@ class PortalRequestHandler(http.server.BaseHTTPRequestHandler):
                 compare_runs = [x.strip() for x in compare_raw.split(",") if x.strip()][:4]
                 param = q("param", d2_def_param)
                 hour = int(q("hour", d2_def_hour))
-                lat = float(q("lat", "51.0504"))
-                lon = float(q("lon", "13.7373"))
+                lat = _parse_finite_float(q("lat", "51.0504"), "lat")
+                lon = _parse_finite_float(q("lon", "13.7373"), "lon")
                 thr_raw = q("threshold", "")
-                threshold = float(thr_raw) if thr_raw != "" else None
+                threshold = _parse_finite_float(thr_raw, "threshold") if thr_raw != "" else None
                 op = q("op", "ge")
                 gust_fast = q("gust_fast") in ("1", "true", "yes")
                 include_prob = q("prob", "1") not in ("0", "false", "no")
@@ -3140,10 +3402,10 @@ class PortalRequestHandler(http.server.BaseHTTPRequestHandler):
                 run_id = q("run") or d2_eng.find_latest_complete_run()
                 param = q("param", d2_def_param)
                 hour = int(q("hour", d2_def_hour))
-                lat = float(q("lat", "51.0504"))
-                lon = float(q("lon", "13.7373"))
+                lat = _parse_finite_float(q("lat", "51.0504"), "lat")
+                lon = _parse_finite_float(q("lon", "13.7373"), "lon")
                 thr_raw = q("threshold", "")
-                threshold = float(thr_raw) if thr_raw != "" else None
+                threshold = _parse_finite_float(thr_raw, "threshold") if thr_raw != "" else None
                 op = q("op", "ge")
                 include_radar = q("radar") in ("1", "true", "yes")
                 include_members = q("members") in ("1", "true", "yes")
@@ -3188,14 +3450,63 @@ class PortalRequestHandler(http.server.BaseHTTPRequestHandler):
             self._send_json(400, {"ok": False, "error": str(exc)})
             return
         except Exception as exc:
-            print(f"[ICON-D2 API] Fehler bei {self.path}: {exc}", file=sys.stderr, flush=True)
-            self._send_json(500, {"ok": False, "error": str(exc)})
+            print(f"[Portal API] Fehler bei {self.path}: {exc}", file=sys.stderr, flush=True)
+            self._send_json(500, {"ok": False, "error": str(exc)}, head_only=head_only)
             return
 
-        self._send_json(404, {"ok": False, "error": f"Unbekannter Pfad: {path}"})
+        self._send_json(404, {"ok": False, "error": f"Unbekannter Pfad: {path}"}, head_only=head_only)
 
     def do_POST(self) -> None:
+        try:
+            self._handle_post()
+        finally:
+            self._drain_request_body()
+
+    def _handle_post(self) -> None:
         path = urllib.parse.urlsplit(self.path).path
+        require_loopback = path in (
+            "/api/shutdown",
+            "/api/portal/cloud-sync/config",
+            "/api/portal/cloud-sync/github-trigger",
+        )
+        csrf_err = self._check_csrf(require_loopback=require_loopback)
+        if csrf_err is not None:
+            self._drain_request_body()
+            self._send_json(csrf_err[0], {"ok": False, "error": csrf_err[1]})
+            return
+
+        if path in (
+            "/api/portal/cache/clear",
+            "/api/portal/preload",
+            "/api/portal/cache/config",
+            "/api/portal/cloud-sync/config",
+            "/api/portal/cloud-sync/start",
+            "/api/portal/cloud-sync/github-trigger",
+            "/api/portal/notes",
+            "/api/icon-eu/refresh-runs",
+            "/api/icon-eu/preload",
+            "/api/icon-eu/clear-old-cache",
+            "/api/aifs/preload",
+            "/api/aifs/clear-old-cache",
+            "/api/ifs/refresh-runs",
+            "/api/ifs/preload",
+            "/api/ifs/clear-old-cache",
+            "/api/aicon/preload",
+            "/api/aicon/clear-old-cache",
+            "/api/icon-d2/refresh-runs",
+            "/api/icon-d2/preload",
+            "/api/icon-d2/clear-old-cache",
+            "/api/icon-ruc/refresh-runs",
+            "/api/icon-ruc/preload",
+            "/api/icon-ruc/clear-old-cache",
+        ):
+            try:
+                self._cached_json_body = self._read_json_body()
+            except ValueError as exc:
+                self._send_json(400, {"ok": False, "error": str(exc)})
+                return
+        else:
+            self._cached_json_body = None
 
         if path == "/api/shutdown":
             self.close_connection = True
@@ -3386,9 +3697,14 @@ class PortalRequestHandler(http.server.BaseHTTPRequestHandler):
             return
 
         if path == "/api/icon-eu/preload-cancel":
-            if self.state.aicon_engine.preload_status.get("running"):
-                self.state.aicon_engine.cancel_preload_job()
-            self._send_json(200, self.state.icon_eu_engine.cancel_preload_job())
+            aicon_res = None
+            if self.state._get_engine_preload_status(self.state.aicon_engine).get("running"):
+                aicon_res = self.state.aicon_engine.cancel_preload_job()
+            eu_res = self.state.icon_eu_engine.cancel_preload_job()
+            out_res = dict(eu_res) if isinstance(eu_res, dict) else {"ok": True}
+            if aicon_res is not None:
+                out_res["aicon"] = aicon_res
+            self._send_json(200, out_res)
             return
 
         if path == "/api/icon-eu/clear-old-cache":
@@ -3444,8 +3760,12 @@ class PortalRequestHandler(http.server.BaseHTTPRequestHandler):
 
         if path == "/api/ifs/refresh-runs":
             try:
-                meta = self.state.ifs_engine.get_meta(force_run_refresh=True)
+                body = self._read_json_body()
+                gust_fast = bool(body.get("gust_fast"))
+                meta = self.state.ifs_engine.get_meta(force_run_refresh=True, gust_fast=gust_fast)
                 self._send_json(200, {"ok": True, "meta": meta})
+            except ValueError as exc:
+                self._send_json(400, {"ok": False, "error": str(exc)})
             except Exception as exc:
                 self._send_json(500, {"ok": False, "error": str(exc)})
             return
@@ -3579,12 +3899,14 @@ class PortalRequestHandler(http.server.BaseHTTPRequestHandler):
 
     _QUIET_POLL_PATHS = (
         "/api/portal/preload-status",
+        "/api/portal/status-lite",
         "/api/portal/cloud-sync/status",
         "/api/portal/cloud-sync/github-status",
         "/api/icon-d2/preload-status",
         "/api/icon-ruc/preload-status",
         "/api/icon-eu/preload-status",
         "/api/aifs/preload-status",
+        "/api/ifs/preload-status",
         "/api/aicon/preload-status",
         "/api/health",
     )
@@ -3602,6 +3924,7 @@ class PortalRequestHandler(http.server.BaseHTTPRequestHandler):
 class ReusableThreadingHTTPServer(http.server.ThreadingHTTPServer):
     allow_reuse_address = True
     daemon_threads = True
+    request_queue_size = 64
 
     def __init__(self, server_address: Any, RequestHandlerClass: Any) -> None:
         super().__init__(server_address, RequestHandlerClass)
@@ -3675,7 +3998,12 @@ def _probe_portal(port: int) -> Tuple[bool, str]:
 
 def _request_shutdown(port: int) -> None:
     try:
-        req = urllib.request.Request(f"http://127.0.0.1:{port}/api/shutdown", data=b"{}", method="POST")
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{port}/api/shutdown",
+            data=b"{}",
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
         with urllib.request.urlopen(req, timeout=2.0):
             pass
     except Exception:
@@ -3735,6 +4063,13 @@ def main() -> int:
     parser.add_argument("--workers", type=int, default=12, help="Download-Threads (Standard: 12).")
     parser.add_argument("--no-open", action="store_true", help="Browser nicht automatisch öffnen.")
     args = parser.parse_args()
+    url_early = f"http://127.0.0.1:{args.port}/"
+    is_portal_early, sig_early = _probe_portal(args.port)
+    if is_portal_early and sig_early == SERVER_CODE_SIG:
+        print(f"\nℹ️  Das Wetter-Prognose-Portal läuft bereits unter: {url_early}", flush=True)
+        if not args.no_open:
+            webbrowser.open(url_early)
+        return 0
 
     state = PortalState(base_dir=base_dir, mosmix_hours=args.hours, workers=args.workers)
     handler = functools.partial(PortalRequestHandler, portal_state=state)
@@ -3744,6 +4079,7 @@ def main() -> int:
     url = f"http://127.0.0.1:{port}/"
 
     if httpd is None:
+        state.shutdown_resources()
         print(f"\nℹ️  Das Wetter-Prognose-Portal läuft bereits unter: {url}", flush=True)
         if not args.no_open:
             webbrowser.open(url)
@@ -3769,18 +4105,23 @@ def main() -> int:
     cs_info = state.cloud_sync.get_info(include_manifest=False)
     if cs_info.get("configured") and cs_info.get("config", {}).get("auto_sync_on_start"):
         print("   ☁️  Auto-Cloud-Sync aktiv – synchronisiere Google-Drive-Cache im Hintergrund…", flush=True)
-        threading.Timer(1.2, state.cloud_sync.start_sync).start()
+        _sync_timer = threading.Timer(1.2, state.cloud_sync.start_sync)
+        _sync_timer.daemon = True
+        _sync_timer.start()
 
     print("   Zum Beenden dieses Terminal-Fenster schließen oder Strg+C drücken.\n", flush=True)
 
     if not args.no_open:
-        threading.Timer(0.5, lambda: webbrowser.open(url)).start()
+        _open_timer = threading.Timer(0.5, lambda: webbrowser.open(url))
+        _open_timer.daemon = True
+        _open_timer.start()
 
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:
         print("\nPortal wird beendet...", flush=True)
     finally:
+        state.shutdown_resources()
         grib_mp_worker.shutdown_decode_pool()
         httpd.server_close()
     return 0

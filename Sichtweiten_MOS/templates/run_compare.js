@@ -710,6 +710,7 @@
   let _mdiffDrag = { active: false, startX: 0, startY: 0, startFx0: 0, startFy0: 0, stageW: 1, stageH: 1 };
   let _mdiffZoomReqId = 0;
   let _mdiffPanelsLoaded = [];
+  let _mdiffLastVecZoom = 0;
 
   const MDIFF_MIN_ZOOM = 1;
   const MDIFF_MAX_ZOOM = 6;
@@ -766,12 +767,24 @@
     const svgW = Number(_mdiffCfg.svgW || 1000);
     const svgH = Number(_mdiffCfg.svgH || 1000);
     const vbStr = `${(fx0 * svgW).toFixed(2)} ${(fy0 * svgH).toFixed(2)} ${(span * svgW).toFixed(2)} ${(span * svgH).toFixed(2)}`;
-    const vecHtml = (rerenderVectors && typeof _mdiffCfg.buildVectorsHtml === "function")
-      ? _mdiffCfg.buildVectorsHtml(z)
-      : null;
+    const shouldRebuildVec =
+      rerenderVectors &&
+      typeof _mdiffCfg.buildVectorsHtml === "function" &&
+      (!_mdiffLastVecZoom || Math.abs(z - _mdiffLastVecZoom) / _mdiffLastVecZoom >= 0.08);
+    const vecHtml = shouldRebuildVec ? _mdiffCfg.buildVectorsHtml(z) : null;
+    if (shouldRebuildVec) _mdiffLastVecZoom = z;
 
-    _mdiffEl.querySelectorAll(".mdiff-stage").forEach(stage => {
-      const rect = stage.getBoundingClientRect();
+    const stages = Array.from(_mdiffEl.querySelectorAll(".mdiff-stage"));
+    // Pass 1: Layout-Messungen (kein Reflow durch gemischtes Lesen/Schreiben)
+    const rects = stages.map(stage => stage.getBoundingClientRect());
+    const hintText = isZoomed
+      ? `${z.toFixed(1).replace(".", ",")}× · Ziehen: synchron verschieben`
+      : "Mausrad / Doppelklick: synchron zoomen";
+
+    // Pass 2: DOM-Schreibvorgänge
+    for (let i = 0; i < stages.length; i++) {
+      const stage = stages[i];
+      const rect = rects[i];
       const tx = -fx0 * z * rect.width;
       const ty = -fy0 * z * rect.height;
       const rw = stage.querySelector(".mdiff-raster-wrap");
@@ -783,12 +796,8 @@
         if (vecHtml !== null) svg.innerHTML = vecHtml;
       }
       const hint = stage.querySelector(".mdiff-zoom-hint");
-      if (hint) {
-        hint.textContent = isZoomed
-          ? `${z.toFixed(1).replace(".", ",")}× · Ziehen: synchron verschieben`
-          : "Mausrad / Doppelklick: synchron zoomen";
-      }
-    });
+      if (hint && hint.textContent !== hintText) hint.textContent = hintText;
+    }
 
     const lbl = _mdiffEl.querySelector("#mdiffZoomVal");
     if (lbl) lbl.textContent = `${z.toFixed(1).replace(".", ",")}×`;
@@ -856,6 +865,18 @@
   function _isPanelHourValid(cfg, p, targetHour) {
     if (targetHour < 0 || targetHour > p.maxHour) return false;
     if (cfg.noZeroHour && targetHour <= 0) return false;
+    if (cfg.stepMod === 24) {
+      if (targetHour <= 0) return false;
+      const m = String(p.run_id || "").match(/T(\d{2}):/);
+      if (m) {
+        const runHourUtc = Number(m[1]);
+        if (Number.isFinite(runHourUtc)) return ((runHourUtc + targetHour) % 24) === 0;
+      }
+      return targetHour % 24 === 0;
+    }
+    if (cfg.stepMod === 3 && Number(p.maxHour) > 144) {
+      return targetHour <= 144 ? (targetHour % 3 === 0) : (targetHour % 6 === 0);
+    }
     if (cfg.stepMod > 1 && targetHour % cfg.stepMod !== 0) return false;
     return true;
   }
@@ -880,7 +901,7 @@
     const baseCP = viewType === "normal" ? (cfg.normalContourParams || cfg.baseContourParams) : (cfg.diffContourParams || cfg.baseContourParams);
 
     try {
-      let sharedReliefUrl = "";
+      let sharedReliefBlob = null;
       if (showRelief && cfg.apiPrefix) {
         const rqs = new URLSearchParams({
           lat_min: vb.lat_min.toFixed(5),
@@ -892,27 +913,25 @@
         const rResp = await fetch(`${cfg.apiPrefix}/base-relief.png?${rqs.toString()}`, { signal });
         if (signal.aborted || reqId !== _mdiffZoomReqId) return;
         if (rResp.ok) {
-          const rBlob = await rResp.blob();
+          sharedReliefBlob = await rResp.blob();
           if (signal.aborted || reqId !== _mdiffZoomReqId) return;
-          sharedReliefUrl = URL.createObjectURL(rBlob);
-          newUrls.push(sharedReliefUrl);
         }
       }
 
-      await Promise.all(panels.map(async (p, idx) => {
-        if (!_mdiffPanelsLoaded[idx]) return;
+      const fetched = await Promise.all(panels.map(async (p, idx) => {
+        if (!_mdiffPanelsLoaded[idx]) return null;
         const zWrap = _mdiffEl.querySelector(`#mdiffZoomWrap_${idx}`);
         const zRel = _mdiffEl.querySelector(`#mdiffZRel_${idx}`);
         const zOv = _mdiffEl.querySelector(`#mdiffZOv_${idx}`);
         const zCt = _mdiffEl.querySelector(`#mdiffZCt_${idx}`);
-        if (!zWrap || !zOv) return;
+        if (!zWrap || !zOv) return null;
         const lqs = new URLSearchParams(baseLP);
         lqs.delete("ref_run");
         lqs.delete("mean_runs");
         lqs.delete("merge_runs");
         if (viewType === "normal") {
           const th = Number(cfg.hour) + Number(p.deltaH || 0);
-          if (!_isPanelHourValid(cfg, p, th)) return;
+          if (!_isPanelHourValid(cfg, p, th)) return null;
           lqs.set("run", p.run_id);
           lqs.set("hour", String(th));
         } else {
@@ -945,34 +964,42 @@
           promises.push(fetch(`${cfg.apiPrefix}/contours.png?${cqs.toString()}`, { signal }));
         }
         const resps = await Promise.all(promises);
-        if (signal.aborted || reqId !== _mdiffZoomReqId || !resps[0].ok) return;
+        if (signal.aborted || reqId !== _mdiffZoomReqId || !resps[0].ok) return null;
         const ovBlob = await resps[0].blob();
         const ctBlob = (showContours && resps[1] && resps[1].ok) ? await resps[1].blob() : null;
-        if (signal.aborted || reqId !== _mdiffZoomReqId || _mdiffZoom.zoom <= 1.15) return;
-
-        const ovUrl = URL.createObjectURL(ovBlob);
-        newUrls.push(ovUrl);
-        if (zRel && sharedReliefUrl) zRel.src = sharedReliefUrl;
-        zOv.src = ovUrl;
-        if (zCt) {
-          if (ctBlob) {
-            const ctUrl = URL.createObjectURL(ctBlob);
-            newUrls.push(ctUrl);
-            zCt.src = ctUrl;
-            zCt.style.display = "block";
-          } else {
-            zCt.style.display = "none";
-          }
-        }
-        zWrap.classList.add("show");
+        if (signal.aborted || reqId !== _mdiffZoomReqId || _mdiffZoom.zoom <= 1.15) return null;
+        return { zWrap, zRel, zOv, zCt, ovBlob, ctBlob };
       }));
 
-      if (reqId === _mdiffZoomReqId && !signal.aborted) {
-        _revokeUrls(_mdiffZoomUrls);
-        _mdiffZoomUrls.push(...newUrls);
-      } else {
-        _revokeUrls(newUrls);
+      if (reqId !== _mdiffZoomReqId || signal.aborted || _mdiffZoom.zoom <= 1.15) return;
+
+      let sharedReliefUrl = "";
+      if (sharedReliefBlob) {
+        sharedReliefUrl = URL.createObjectURL(sharedReliefBlob);
+        newUrls.push(sharedReliefUrl);
       }
+      const prevUrls = _mdiffZoomUrls.slice();
+      for (const item of fetched) {
+        if (!item) continue;
+        const ovUrl = URL.createObjectURL(item.ovBlob);
+        newUrls.push(ovUrl);
+        if (item.zRel && sharedReliefUrl) item.zRel.src = sharedReliefUrl;
+        item.zOv.src = ovUrl;
+        if (item.zCt) {
+          if (item.ctBlob) {
+            const ctUrl = URL.createObjectURL(item.ctBlob);
+            newUrls.push(ctUrl);
+            item.zCt.src = ctUrl;
+            item.zCt.style.display = "block";
+          } else {
+            item.zCt.style.display = "none";
+          }
+        }
+        item.zWrap.classList.add("show");
+      }
+      _mdiffZoomUrls.length = 0;
+      _mdiffZoomUrls.push(...newUrls);
+      _revokeUrls(prevUrls);
     } catch (_e) {
       _revokeUrls(newUrls);
     }

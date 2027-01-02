@@ -561,7 +561,6 @@
     }
 
     function needsProbForCompare(ctx, metricOverride) {
-      if (opts.apiPrefix !== "/api/icon-d2" && opts.apiPrefix !== "/api/icon-ruc") return true;
       const m = metricOverride && metricOverride !== "auto"
         ? metricOverride
         : (rState.compareMetric !== "auto" ? rState.compareMetric : ctx?.mode);
@@ -1160,7 +1159,10 @@
       }
 
       const tsKey = [
-        ctx.run, ctx.param, ctx.mode, rState.selectedRegion || "DE-ST",
+        ctx.run, ctx.param, ctx.mode,
+        ctx.mode === "aicon" ? "aicon" : "",
+        (opts.apiPrefix === "/api/icon-eu" && ctx.hour > 120) ? "gt120" : "",
+        rState.selectedRegion || "DE-ST",
         ctx.gustFast ? 1 : 0, (ctx.mergeRuns || []).join(","), (ctx.meanRuns || []).join(","),
         ctx.refRun || "", rState.customBbox ? JSON.stringify(rState.customBbox) : "",
         ctx.threshold ?? 0, ctx.op || "ge", rState.cacheVersion, ctx.cacheVersion ?? 0,
@@ -1189,12 +1191,21 @@
           cmpPromise = fetch(`${opts.apiPrefix}/region-compare?${cqs.toString()}`, { cache: "no-store", signal: cSignal })
             .then(async cResp => {
               const cj = await cResp.json();
-              if (cResp.ok && cj.ok && cmpReqId === rState.cmpReqId && !cSignal.aborted) {
+              if (cmpReqId !== rState.cmpReqId || cSignal.aborted) return;
+              if (cResp.ok && cj.ok) {
                 rState.lastCompareData = cj;
                 rState.lastCmpKey = cmpKey;
+              } else {
+                rState.lastCompareData = null;
+                rState.lastCmpKey = "";
               }
             })
-            .catch(() => {});
+            .catch(err => {
+              if (err && err.name === "AbortError") return;
+              if (cmpReqId !== rState.cmpReqId) return;
+              rState.lastCompareData = null;
+              rState.lastCmpKey = "";
+            });
         }
       } else {
         if (rState.cmpAbort) { try { rState.cmpAbort.abort(); } catch (_e) {} }

@@ -18,10 +18,16 @@ import concurrent.futures
 import csv
 import datetime as dt
 import functools
+import gzip
+import hashlib
 import http.server
 import io
 import json
+import math
+import os
 import pathlib
+import random
+import re
 import sys
 import threading
 import time
@@ -67,48 +73,138 @@ STATION_CATALOG_URL = (
 TARGET_STATE_IDS = {"DE-ST", "DE-SN", "DE-TH"}
 USER_AGENT = "Sichtweiten-MOS/1.0 (DWD Open Data Client; Python urllib)"
 
-_HTTP_POOL = (
-    urllib3.PoolManager(
-        num_pools=4,
-        maxsize=20,
-        retries=False,
-        headers={"User-Agent": USER_AGENT},
-    )
-    if _HAS_URLLIB3 and urllib3 is not None
-    else None
-)
+_HTTP_POOL_LOCK = threading.Lock()
+_HTTP_POOL: Any = None
+_HTTP_POOL_MAXSIZE = 0
 
 
-def http_get_bytes(url: str, timeout: int = 20, retries: int = 3) -> bytes:
-    """Lädt eine URL mit HTTP Keep-Alive (urllib3) und exponentiellem Backoff bei Fehlern."""
+def _get_http_pool(maxsize: int = 20) -> Any:
+    global _HTTP_POOL, _HTTP_POOL_MAXSIZE
+    if not (_HAS_URLLIB3 and urllib3 is not None):
+        return None
+    target = max(20, int(maxsize))
+    with _HTTP_POOL_LOCK:
+        if _HTTP_POOL is None or target > _HTTP_POOL_MAXSIZE:
+            _HTTP_POOL_MAXSIZE = target
+            retry_cfg = urllib3.Retry(total=0, redirect=5, raise_on_redirect=False)
+            _HTTP_POOL = urllib3.PoolManager(
+                num_pools=4,
+                maxsize=_HTTP_POOL_MAXSIZE,
+                retries=retry_cfg,
+                headers={"User-Agent": USER_AGENT},
+            )
+        return _HTTP_POOL
+
+
+def _atomic_write_text(path: pathlib.Path, content: str, encoding: str = "utf-8") -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f"{path.name}.tmp.{os.getpid()}.{threading.get_ident()}")
+    try:
+        tmp.write_text(content, encoding=encoding)
+        os.replace(tmp, path)
+    except Exception:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+
+
+def _parse_retry_after(val: Optional[str]) -> Optional[float]:
+    if not val:
+        return None
+    s = val.strip()
+    try:
+        sec = float(s)
+        if math.isfinite(sec) and sec >= 0:
+            return min(sec, 10.0)
+    except ValueError:
+        pass
+    return None
+
+
+def http_get_conditional(
+    url: str,
+    timeout: int = 20,
+    retries: int = 3,
+    accept_identity: bool = False,
+    etag: Optional[str] = None,
+    last_modified: Optional[str] = None,
+    cancel_event: Optional[threading.Event] = None,
+    pool_maxsize: int = 20,
+) -> Tuple[int, bytes, Optional[str], Optional[str]]:
+    """Lädt eine URL mit Keep-Alive, optionalem Conditional GET, Retry-After und Jitter-Backoff."""
     delays = [0.5, 1.5, 3.0]
+    req_headers: Dict[str, str] = {"User-Agent": USER_AGENT}
+    if accept_identity:
+        req_headers["Accept-Encoding"] = "identity"
+    if etag:
+        req_headers["If-None-Match"] = etag
+    if last_modified:
+        req_headers["If-Modified-Since"] = last_modified
+
+    pool = _get_http_pool(pool_maxsize)
     last_err: Optional[Exception] = None
     for attempt in range(retries):
+        if cancel_event is not None and cancel_event.is_set():
+            raise InterruptedError("MOSMIX-Download abgebrochen.")
+        retry_after_s: Optional[float] = None
         try:
-            if _HTTP_POOL is not None:
+            if pool is not None:
                 req_timeout = (
                     urllib3.Timeout(connect=6.0, read=float(timeout))
                     if urllib3 is not None
                     else float(timeout)
                 )
-                resp = _HTTP_POOL.request("GET", url, timeout=req_timeout, decode_content=True)
-                if resp.status == 404:
+                resp = pool.request(
+                    "GET",
+                    url,
+                    headers=req_headers,
+                    timeout=req_timeout,
+                    decode_content=not accept_identity,
+                )
+                st = int(resp.status)
+                if st == 304:
+                    return 304, b"", resp.headers.get("ETag") or etag, resp.headers.get("Last-Modified") or last_modified
+                if st == 404:
                     raise urllib.error.HTTPError(url, 404, "Not Found", resp.headers, None)  # type: ignore[arg-type]
-                if resp.status >= 400:
-                    raise RuntimeError(f"HTTP {resp.status} für {url}")
-                return bytes(resp.data)
-            req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+                if st >= 300:
+                    retry_after_s = _parse_retry_after(resp.headers.get("Retry-After"))
+                    raise RuntimeError(f"HTTP {st} für {url}")
+                return st, bytes(resp.data), resp.headers.get("ETag"), resp.headers.get("Last-Modified")
+
+            req = urllib.request.Request(url, headers=req_headers)
             with urllib.request.urlopen(req, timeout=timeout) as resp:
-                return resp.read()
+                st = int(getattr(resp, "status", 200))
+                if st >= 300:
+                    raise RuntimeError(f"HTTP {st} für {url}")
+                return st, resp.read(), resp.headers.get("ETag"), resp.headers.get("Last-Modified")
         except urllib.error.HTTPError as exc:
             last_err = exc
+            if exc.code == 304:
+                return 304, b"", etag, last_modified
             if exc.code == 404:
                 raise
+            retry_after_s = _parse_retry_after(exc.headers.get("Retry-After") if exc.headers else None)
+        except InterruptedError:
+            raise
         except Exception as exc:
             last_err = exc
         if attempt < retries - 1:
-            time.sleep(delays[min(attempt, len(delays) - 1)])
+            base_delay = retry_after_s if retry_after_s is not None else delays[min(attempt, len(delays) - 1)]
+            wait_s = base_delay * (0.8 + 0.4 * random.random())
+            if cancel_event is not None:
+                if cancel_event.wait(wait_s):
+                    raise InterruptedError("MOSMIX-Download abgebrochen.")
+            else:
+                time.sleep(wait_s)
     raise RuntimeError(f"Download fehlgeschlagen nach {retries} Versuchen: {url} ({last_err})")
+
+
+def http_get_bytes(url: str, timeout: int = 20, retries: int = 3) -> bytes:
+    """Lädt eine URL mit HTTP Keep-Alive (urllib3) und exponentiellem Backoff bei Fehlern."""
+    _st, data, _etag, _lm = http_get_conditional(url, timeout=timeout, retries=retries)
+    return data
 
 
 def ring_bbox(ring: Sequence[Sequence[float]]) -> Tuple[float, float, float, float]:
@@ -185,7 +281,7 @@ def refresh_reference_data(data_dir: pathlib.Path) -> Tuple[Dict[str, Any], List
             f for f in full_geo.get("features", []) if f.get("properties", {}).get("id") in TARGET_STATE_IDS
         ],
     }
-    geo_path.write_text(json.dumps(sub_geo, ensure_ascii=False), encoding="utf-8")
+    _atomic_write_text(geo_path, json.dumps(sub_geo, ensure_ascii=False), encoding="utf-8")
 
     state_index = build_state_index(sub_geo)
 
@@ -224,8 +320,10 @@ def refresh_reference_data(data_dir: pathlib.Path) -> Tuple[Dict[str, Any], List
                 }
             )
 
+    if not stations:
+        raise RuntimeError("Stationskatalog lieferte keine Stationen für ST/SN/TH – bestehende Datei bleibt unverändert.")
     stations.sort(key=lambda r: (r["bundesland"], r["station_name"], r["station_id"]))
-    stations_path.write_text(json.dumps(stations, ensure_ascii=False, indent=2), encoding="utf-8")
+    _atomic_write_text(stations_path, json.dumps(stations, ensure_ascii=False, indent=2), encoding="utf-8")
     counts = dict(Counter(r["bundesland"] for r in stations))
     print(f"Stationsliste aktualisiert: {len(stations)} Stationen {counts}", flush=True)
     return sub_geo, stations
@@ -246,7 +344,8 @@ def parse_dwd_float(token: str) -> Optional[float]:
     if not t or t == "-":
         return None
     try:
-        return float(t)
+        v = float(t)
+        return v if math.isfinite(v) else None
     except ValueError:
         return None
 
@@ -278,76 +377,181 @@ def format_local_short(utc_dt: dt.datetime) -> str:
     return f"{wd}, {loc.strftime('%d.%m. %H:%M')}"
 
 
-def fetch_and_parse_station(station: Dict[str, Any]) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
-    sid = station["station_id"]
-    url = MOSMIX_L_SINGLE_URL.format(station_id=sid)
+_RE_ISSUE = re.compile(r"<dwd:IssueTime>\s*([^<\s]+)\s*</dwd:IssueTime>")
+_RE_TIMESTEP = re.compile(r"<dwd:TimeStep>\s*([^<\s]+)\s*</dwd:TimeStep>")
+_RE_PM_BLOCK = re.compile(r"<kml:Placemark\b[^>]*>(.*?)</kml:Placemark>", re.S)
+_RE_PM_NAME = re.compile(r"<kml:name>\s*(.*?)\s*</kml:name>", re.S)
+_RE_PM_DESC = re.compile(r"<kml:description>\s*(.*?)\s*</kml:description>", re.S)
+_RE_COORDS = re.compile(r"<kml:coordinates>\s*([^<]+?)\s*</kml:coordinates>", re.S)
+_RE_FC_VV = re.compile(
+    r'<dwd:Forecast[^>]*dwd:elementName="(VV|VV10)"[^>]*>\s*<dwd:value>\s*(.*?)\s*</dwd:value>',
+    re.S,
+)
+
+
+def _parse_mosmix_kml_fast(kml_bytes: bytes, station: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """Schneller gezielter Regex-Parser für VV & VV10 (vermeidet volles ElementTree-DOM)."""
     try:
-        kmz_bytes = http_get_bytes(url, timeout=20, retries=3)
-        with zipfile.ZipFile(io.BytesIO(kmz_bytes)) as zf:
-            kml_name = zf.namelist()[0]
-            kml_bytes = zf.read(kml_name)
-        root = ET.fromstring(kml_bytes)
-
-        issue_elem = root.find(f".//{{{DWD_NS}}}IssueTime")
-        issue_time = issue_elem.text.strip() if issue_elem is not None and issue_elem.text else ""
-        timesteps = [
-            (el.text or "").strip()
-            for el in root.findall(f".//{{{DWD_NS}}}TimeStep")
-            if el.text and el.text.strip()
-        ]
-        pm = root.find(f".//{{{KML_NS}}}Placemark")
-        if pm is None:
-            return None, f"{sid}: Kein Placemark im KML"
-
-        kml_name_text = (pm.findtext(f"{{{KML_NS}}}name") or sid).strip()
-        kml_desc = (pm.findtext(f"{{{KML_NS}}}description") or station["station_name"]).strip()
-        coords_txt = (pm.findtext(f".//{{{KML_NS}}}coordinates") or "").strip()
-        lon = station["lon"]
-        lat = station["lat"]
-        elev_m = station.get("elev_m")
-        if coords_txt:
-            parts = coords_txt.split(",")
-            if len(parts) >= 2:
+        txt = kml_bytes.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+    m_pm = _RE_PM_BLOCK.search(txt)
+    if m_pm is None:
+        return None
+    pm_txt = m_pm.group(1)
+    m_issue = _RE_ISSUE.search(txt)
+    issue_time = m_issue.group(1).strip() if m_issue else ""
+    timesteps = [ts.strip() for ts in _RE_TIMESTEP.findall(txt) if ts.strip()]
+    if not timesteps:
+        return None
+    m_name = _RE_PM_NAME.search(pm_txt)
+    m_desc = _RE_PM_DESC.search(pm_txt)
+    kml_name_text = (m_name.group(1).strip() if m_name else "") or station["station_id"]
+    kml_desc = (m_desc.group(1).strip() if m_desc else "") or station["station_name"]
+    lon = station["lon"]
+    lat = station["lat"]
+    elev_m = station.get("elev_m")
+    m_coords = _RE_COORDS.search(pm_txt)
+    if m_coords:
+        parts = m_coords.group(1).strip().split(",")
+        if len(parts) >= 2:
+            try:
                 lon = round(float(parts[0]), 5)
                 lat = round(float(parts[1]), 5)
-            if len(parts) >= 3:
-                try:
-                    elev_m = round(float(parts[2]), 1)
-                except ValueError:
-                    pass
+            except ValueError:
+                return None
+        if len(parts) >= 3:
+            try:
+                elev_m = round(float(parts[2]), 1)
+            except ValueError:
+                pass
+    vv_map: Dict[str, Optional[int]] = {}
+    vv10_map: Dict[str, Optional[int]] = {}
+    found_any = False
+    for en, val_text in _RE_FC_VV.findall(pm_txt):
+        found_any = True
+        tokens = val_text.split()
+        target = vv_map if en == "VV" else vv10_map
+        for ts, tok in zip(timesteps, tokens):
+            v = parse_dwd_float(tok)
+            target[ts] = int(round(v)) if v is not None else None
+    if not found_any:
+        return None
+    return {
+        "station_id": kml_name_text,
+        "station_name": kml_desc,
+        "bundesland": station["bundesland"],
+        "lat": lat,
+        "lon": lon,
+        "elev_m": elev_m,
+        "issue_time_utc": issue_time,
+        "timesteps": timesteps,
+        "vv_map": vv_map,
+        "vv10_map": vv10_map,
+    }
 
-        vv_map: Dict[str, Optional[int]] = {}
-        vv10_map: Dict[str, Optional[int]] = {}
 
-        for fc in pm.findall(f".//{{{DWD_NS}}}Forecast"):
-            en = fc.attrib.get(ELEM_ATTR)
-            if en not in ("VV", "VV10"):
-                continue
-            val_text = fc.findtext(f"{{{DWD_NS}}}value") or ""
-            tokens = val_text.split()
-            for ts, tok in zip(timesteps, tokens):
-                v = parse_dwd_float(tok)
-                if en == "VV":
-                    vv_map[ts] = int(round(v)) if v is not None else None
-                else:
-                    vv10_map[ts] = int(round(v)) if v is not None else None
+def _parse_mosmix_kml_exact(kml_bytes: bytes, station: Dict[str, Any]) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
+    sid = station["station_id"]
+    root = ET.fromstring(kml_bytes)
+    issue_elem = root.find(f".//{{{DWD_NS}}}IssueTime")
+    issue_time = issue_elem.text.strip() if issue_elem is not None and issue_elem.text else ""
+    timesteps = [
+        (el.text or "").strip()
+        for el in root.findall(f".//{{{DWD_NS}}}TimeStep")
+        if el.text and el.text.strip()
+    ]
+    pm = root.find(f".//{{{KML_NS}}}Placemark")
+    if pm is None:
+        return None, f"{sid}: Kein Placemark im KML"
 
-        return {
-            "station_id": kml_name_text,
-            "station_name": kml_desc,
-            "bundesland": station["bundesland"],
-            "lat": lat,
-            "lon": lon,
-            "elev_m": elev_m,
-            "issue_time_utc": issue_time,
-            "timesteps": timesteps,
-            "vv_map": vv_map,
-            "vv10_map": vv10_map,
-        }, None
+    kml_name_text = (pm.findtext(f"{{{KML_NS}}}name") or sid).strip()
+    kml_desc = (pm.findtext(f"{{{KML_NS}}}description") or station["station_name"]).strip()
+    coords_txt = (pm.findtext(f".//{{{KML_NS}}}coordinates") or "").strip()
+    lon = station["lon"]
+    lat = station["lat"]
+    elev_m = station.get("elev_m")
+    if coords_txt:
+        parts = coords_txt.split(",")
+        if len(parts) >= 2:
+            lon = round(float(parts[0]), 5)
+            lat = round(float(parts[1]), 5)
+        if len(parts) >= 3:
+            try:
+                elev_m = round(float(parts[2]), 1)
+            except ValueError:
+                pass
+
+    vv_map: Dict[str, Optional[int]] = {}
+    vv10_map: Dict[str, Optional[int]] = {}
+    for fc in pm.findall(f".//{{{DWD_NS}}}Forecast"):
+        en = fc.attrib.get(ELEM_ATTR)
+        if en not in ("VV", "VV10"):
+            continue
+        val_text = fc.findtext(f"{{{DWD_NS}}}value") or ""
+        tokens = val_text.split()
+        target = vv_map if en == "VV" else vv10_map
+        for ts, tok in zip(timesteps, tokens):
+            v = parse_dwd_float(tok)
+            target[ts] = int(round(v)) if v is not None else None
+
+    return {
+        "station_id": kml_name_text,
+        "station_name": kml_desc,
+        "bundesland": station["bundesland"],
+        "lat": lat,
+        "lon": lon,
+        "elev_m": elev_m,
+        "issue_time_utc": issue_time,
+        "timesteps": timesteps,
+        "vv_map": vv_map,
+        "vv10_map": vv10_map,
+    }, None
+
+
+def fetch_and_parse_station(
+    station: Dict[str, Any],
+    cache_entry: Optional[Dict[str, Any]] = None,
+    cancel_event: Optional[threading.Event] = None,
+    pool_maxsize: int = 20,
+) -> Tuple[Optional[Dict[str, Any]], Optional[str], Optional[Dict[str, Any]]]:
+    sid = station["station_id"]
+    url = MOSMIX_L_SINGLE_URL.format(station_id=sid)
+    cached_rec = cache_entry.get("record") if (isinstance(cache_entry, dict) and isinstance(cache_entry.get("record"), dict)) else None
+    etag_in = cache_entry.get("etag") if (cached_rec and isinstance(cache_entry, dict)) else None
+    lm_in = cache_entry.get("last_modified") if (cached_rec and isinstance(cache_entry, dict)) else None
+    try:
+        status, kmz_bytes, etag_out, lm_out = http_get_conditional(
+            url,
+            timeout=20,
+            retries=3,
+            accept_identity=True,
+            etag=etag_in,
+            last_modified=lm_in,
+            cancel_event=cancel_event,
+            pool_maxsize=pool_maxsize,
+        )
+        if status == 304 and cached_rec is not None:
+            return cached_rec, None, {"etag": etag_out, "last_modified": lm_out, "record": cached_rec}
+        with zipfile.ZipFile(io.BytesIO(kmz_bytes)) as zf:
+            names = zf.namelist()
+            if not names:
+                return None, f"{sid}: Leeres KMZ-Archiv", None
+            kml_name = next((n for n in names if n.lower().endswith(".kml")), names[0])
+            kml_bytes = zf.read(kml_name)
+        rec = _parse_mosmix_kml_fast(kml_bytes, station)
+        if rec is None:
+            rec, err = _parse_mosmix_kml_exact(kml_bytes, station)
+            if rec is None:
+                return None, err, None
+        new_cache = {"etag": etag_out, "last_modified": lm_out, "record": rec}
+        return rec, None, new_cache
+    except InterruptedError:
+        raise
     except urllib.error.HTTPError as exc:
-        return None, f"{sid} ({station['station_name']}): HTTP {exc.code}"
+        return None, f"{sid} ({station['station_name']}): HTTP {exc.code}", None
     except Exception as exc:
-        return None, f"{sid} ({station['station_name']}): {exc}"
+        return None, f"{sid} ({station['station_name']}): {exc}", None
 
 
 def select_common_timesteps(records: Sequence[Dict[str, Any]], hours: int) -> Tuple[str, List[str]]:
@@ -410,85 +614,94 @@ def write_csv_exports(
     summary_csv = output_dir / "sichtweiten_stationen_summary.csv"
     summaries: List[Dict[str, Any]] = []
 
-    with long_csv.open("w", encoding="utf-8-sig", newline="") as f:
-        writer = csv.writer(f)
-        writer.writerow(
-            [
-                "station_id",
-                "station_name",
-                "bundesland",
-                "lat",
-                "lon",
-                "elev_m",
-                "issue_time_utc",
-                "time_utc",
-                "time_local",
-                "vv_m",
-                "vv_km",
-                "vv10_pct",
-            ]
-        )
-        for rec in records:
-            min_vv: Optional[int] = None
-            min_vv_time = ""
-            max_vv10: Optional[int] = None
-            max_vv10_time = ""
-            h_vv_u1000 = 0
-            h_vv10_ge30 = 0
-
-            for ts, t_loc in zip(selected_ts, ts_locals):
-                vv = rec["vv_map"].get(ts)
-                vv10 = rec["vv10_map"].get(ts)
-                vv_km = round(vv / 1000.0, 2) if vv is not None else ""
-
-                writer.writerow(
-                    [
-                        rec["station_id"],
-                        rec["station_name"],
-                        rec["bundesland"],
-                        rec["lat"],
-                        rec["lon"],
-                        "" if rec["elev_m"] is None else rec["elev_m"],
-                        rec["issue_time_utc"],
-                        ts,
-                        t_loc,
-                        "" if vv is None else vv,
-                        vv_km,
-                        "" if vv10 is None else vv10,
-                    ]
-                )
-
-                if vv is not None:
-                    if min_vv is None or vv < min_vv:
-                        min_vv = vv
-                        min_vv_time = t_loc
-                    if vv < 1000:
-                        h_vv_u1000 += 1
-                if vv10 is not None:
-                    if max_vv10 is None or vv10 > max_vv10:
-                        max_vv10 = vv10
-                        max_vv10_time = t_loc
-                    if vv10 >= 30:
-                        h_vv10_ge30 += 1
-
-            summaries.append(
-                {
-                    "station_id": rec["station_id"],
-                    "station_name": rec["station_name"],
-                    "bundesland": rec["bundesland"],
-                    "lat": rec["lat"],
-                    "lon": rec["lon"],
-                    "elev_m": rec["elev_m"],
-                    "issue_time_utc": rec["issue_time_utc"],
-                    "min_vv_m": min_vv,
-                    "min_vv_km": round(min_vv / 1000.0, 2) if min_vv is not None else None,
-                    "min_vv_time_local": min_vv_time,
-                    "max_vv10_pct": max_vv10,
-                    "max_vv10_time_local": max_vv10_time,
-                    "hours_vv_under_1000m": h_vv_u1000,
-                    "hours_vv10_ge_30pct": h_vv10_ge30,
-                }
+    long_tmp = long_csv.with_name(f"{long_csv.name}.tmp.{os.getpid()}.{threading.get_ident()}")
+    try:
+        with long_tmp.open("w", encoding="utf-8-sig", newline="") as f:
+            writer = csv.writer(f)
+            writer.writerow(
+                [
+                    "station_id",
+                    "station_name",
+                    "bundesland",
+                    "lat",
+                    "lon",
+                    "elev_m",
+                    "issue_time_utc",
+                    "time_utc",
+                    "time_local",
+                    "vv_m",
+                    "vv_km",
+                    "vv10_pct",
+                ]
             )
+            for rec in records:
+                min_vv: Optional[int] = None
+                min_vv_time = ""
+                max_vv10: Optional[int] = None
+                max_vv10_time = ""
+                h_vv_u1000 = 0
+                h_vv10_ge30 = 0
+
+                for ts, t_loc in zip(selected_ts, ts_locals):
+                    vv = rec["vv_map"].get(ts)
+                    vv10 = rec["vv10_map"].get(ts)
+                    vv_km = round(vv / 1000.0, 2) if vv is not None else ""
+
+                    writer.writerow(
+                        [
+                            rec["station_id"],
+                            rec["station_name"],
+                            rec["bundesland"],
+                            rec["lat"],
+                            rec["lon"],
+                            "" if rec["elev_m"] is None else rec["elev_m"],
+                            rec["issue_time_utc"],
+                            ts,
+                            t_loc,
+                            "" if vv is None else vv,
+                            vv_km,
+                            "" if vv10 is None else vv10,
+                        ]
+                    )
+
+                    if vv is not None:
+                        if min_vv is None or vv < min_vv:
+                            min_vv = vv
+                            min_vv_time = t_loc
+                        if vv < 1000:
+                            h_vv_u1000 += 1
+                    if vv10 is not None:
+                        if max_vv10 is None or vv10 > max_vv10:
+                            max_vv10 = vv10
+                            max_vv10_time = t_loc
+                        if vv10 >= 30:
+                            h_vv10_ge30 += 1
+
+                summaries.append(
+                    {
+                        "station_id": rec["station_id"],
+                        "station_name": rec["station_name"],
+                        "bundesland": rec["bundesland"],
+                        "lat": rec["lat"],
+                        "lon": rec["lon"],
+                        "elev_m": rec["elev_m"],
+                        "issue_time_utc": rec["issue_time_utc"],
+                        "min_vv_m": min_vv,
+                        "min_vv_km": round(min_vv / 1000.0, 2) if min_vv is not None else None,
+                        "min_vv_time_local": min_vv_time,
+                        "max_vv10_pct": max_vv10,
+                        "max_vv10_time_local": max_vv10_time,
+                        "hours_vv_under_1000m": h_vv_u1000,
+                        "hours_vv10_ge_30pct": h_vv10_ge30,
+                    }
+                )
+        os.replace(long_tmp, long_csv)
+    except Exception:
+        try:
+            long_tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
 
     summaries.sort(
         key=lambda s: (
@@ -500,45 +713,54 @@ def write_csv_exports(
         )
     )
 
-    with summary_csv.open("w", encoding="utf-8-sig", newline="") as f:
-        writer = csv.writer(f)
-        writer.writerow(
-            [
-                "station_id",
-                "station_name",
-                "bundesland",
-                "lat",
-                "lon",
-                "elev_m",
-                "issue_time_utc",
-                "min_vv_m",
-                "min_vv_km",
-                "min_vv_time_local",
-                "max_vv10_pct",
-                "max_vv10_time_local",
-                "hours_vv_under_1000m",
-                "hours_vv10_ge_30pct",
-            ]
-        )
-        for s in summaries:
+    sum_tmp = summary_csv.with_name(f"{summary_csv.name}.tmp.{os.getpid()}.{threading.get_ident()}")
+    try:
+        with sum_tmp.open("w", encoding="utf-8-sig", newline="") as f:
+            writer = csv.writer(f)
             writer.writerow(
                 [
-                    s["station_id"],
-                    s["station_name"],
-                    s["bundesland"],
-                    s["lat"],
-                    s["lon"],
-                    "" if s["elev_m"] is None else s["elev_m"],
-                    s["issue_time_utc"],
-                    "" if s["min_vv_m"] is None else s["min_vv_m"],
-                    "" if s["min_vv_km"] is None else s["min_vv_km"],
-                    s["min_vv_time_local"],
-                    "" if s["max_vv10_pct"] is None else s["max_vv10_pct"],
-                    s["max_vv10_time_local"],
-                    s["hours_vv_under_1000m"],
-                    s["hours_vv10_ge_30pct"],
+                    "station_id",
+                    "station_name",
+                    "bundesland",
+                    "lat",
+                    "lon",
+                    "elev_m",
+                    "issue_time_utc",
+                    "min_vv_m",
+                    "min_vv_km",
+                    "min_vv_time_local",
+                    "max_vv10_pct",
+                    "max_vv10_time_local",
+                    "hours_vv_under_1000m",
+                    "hours_vv10_ge_30pct",
                 ]
             )
+            for s in summaries:
+                writer.writerow(
+                    [
+                        s["station_id"],
+                        s["station_name"],
+                        s["bundesland"],
+                        s["lat"],
+                        s["lon"],
+                        "" if s["elev_m"] is None else s["elev_m"],
+                        s["issue_time_utc"],
+                        "" if s["min_vv_m"] is None else s["min_vv_m"],
+                        "" if s["min_vv_km"] is None else s["min_vv_km"],
+                        s["min_vv_time_local"],
+                        "" if s["max_vv10_pct"] is None else s["max_vv10_pct"],
+                        s["max_vv10_time_local"],
+                        s["hours_vv_under_1000m"],
+                        s["hours_vv10_ge_30pct"],
+                    ]
+                )
+        os.replace(sum_tmp, summary_csv)
+    except Exception:
+        try:
+            sum_tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
 
     return long_csv, summary_csv, summaries
 
@@ -604,7 +826,7 @@ def build_html_map(
     payload_json = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/")
     html = HTML_TEMPLATE.replace("__PAYLOAD_JSON__", payload_json)
     out_path = output_dir / "sichtweiten_karte.html"
-    out_path.write_text(html, encoding="utf-8")
+    _atomic_write_text(out_path, html, encoding="utf-8")
     return out_path, payload
 
 
@@ -614,37 +836,85 @@ def run_update(
     hours: int = 72,
     workers: int = 10,
     refresh_stations: bool = False,
+    cancel_event: Optional[threading.Event] = None,
 ) -> Dict[str, Any]:
-    """Lädt MOSMIX_L-Daten für alle Stationen und aktualisiert CSV- und HTML-Dateien."""
+    """Lädt MOSMIX_L-Daten für alle Stationen (mit Conditional GET) und aktualisiert CSV- und HTML-Dateien."""
     t0 = time.time()
     data_dir = script_dir / "data"
+    cache_path = script_dir / "cache" / "mosmix" / "mosmix_cache.json"
     output_dir.mkdir(parents=True, exist_ok=True)
 
+    http_cache: Dict[str, Dict[str, Any]] = {}
+    if cache_path.exists():
+        try:
+            loaded = json.loads(cache_path.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                http_cache = loaded
+        except Exception:
+            http_cache = {}
+
     geojson, stations = load_reference_data(data_dir, refresh=refresh_stations)
+    pool_maxsize = max(20, int(workers) + 4)
     print(f"Starte Abruf von {len(stations)} MOSMIX_L-Einzelstationen ({workers} Threads)...", flush=True)
 
     records: List[Dict[str, Any]] = []
     errors: List[str] = []
+    new_http_cache: Dict[str, Dict[str, Any]] = {}
+    cache_hits_304 = 0
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
-        futures = [pool.submit(fetch_and_parse_station, st) for st in stations]
+        futures = {
+            pool.submit(
+                fetch_and_parse_station,
+                st,
+                http_cache.get(st["station_id"]),
+                cancel_event,
+                pool_maxsize,
+            ): st["station_id"]
+            for st in stations
+        }
         done_count = 0
-        for fut in concurrent.futures.as_completed(futures):
-            rec, err = fut.result()
-            done_count += 1
-            if rec is not None:
-                records.append(rec)
-            elif err:
-                errors.append(err)
-            if done_count % 50 == 0 or done_count == len(stations):
-                print(
-                    f"  Fortschritt: {done_count}/{len(stations)} "
-                    f"(OK: {len(records)}, Fehler: {len(errors)})",
-                    flush=True,
-                )
+        try:
+            for fut in concurrent.futures.as_completed(futures):
+                if cancel_event is not None and cancel_event.is_set():
+                    for f in futures:
+                        f.cancel()
+                    raise InterruptedError("MOSMIX-Aktualisierung abgebrochen.")
+                sid = futures[fut]
+                rec, err, c_entry = fut.result()
+                done_count += 1
+                if rec is not None:
+                    records.append(rec)
+                    if c_entry is not None:
+                        old_c = http_cache.get(sid)
+                        if old_c is not None and old_c.get("record") is rec:
+                            cache_hits_304 += 1
+                        new_http_cache[sid] = c_entry
+                elif err:
+                    errors.append(err)
+                if done_count % 50 == 0 or done_count == len(stations):
+                    print(
+                        f"  Fortschritt: {done_count}/{len(stations)} "
+                        f"(OK: {len(records)}, 304-Cache: {cache_hits_304}, Fehler: {len(errors)})",
+                        flush=True,
+                    )
+        except InterruptedError:
+            for f in futures:
+                f.cancel()
+            raise
 
     if not records:
         raise RuntimeError("Keine Stationsdaten geladen.")
+
+    if new_http_cache:
+        try:
+            _atomic_write_text(
+                cache_path,
+                json.dumps(new_http_cache, ensure_ascii=False, separators=(",", ":")),
+                encoding="utf-8",
+            )
+        except Exception as exc:
+            print(f"[MOSMIX Cache] Hinweis: Konnte Conditional-Cache nicht speichern: {exc}", flush=True)
 
     records.sort(key=lambda r: (r["bundesland"], r["station_name"], r["station_id"]))
     dominant_issue, selected_ts = select_common_timesteps(records, hours=max(1, hours))
@@ -706,48 +976,162 @@ class ServerState:
         self.workers = workers
         self.lock = threading.Lock()
         self.updating = False
+        self._html_cache_lock = threading.Lock()
+        self._html_cache: Optional[Tuple[int, int, bytes, Optional[bytes], str]] = None
+
+    def get_html_asset(self, html_file: pathlib.Path) -> Tuple[bytes, Optional[bytes], str]:
+        st = html_file.stat()
+        with self._html_cache_lock:
+            if self._html_cache and self._html_cache[0] == st.st_mtime_ns and self._html_cache[1] == st.st_size:
+                return self._html_cache[2], self._html_cache[3], self._html_cache[4]
+        raw = html_file.read_bytes()
+        gz = gzip.compress(raw, compresslevel=5) if len(raw) >= 1536 else None
+        etag = '"' + hashlib.blake2b(raw, digest_size=8).hexdigest() + '"'
+        with self._html_cache_lock:
+            self._html_cache = (st.st_mtime_ns, st.st_size, raw, gz, etag)
+        return raw, gz, etag
+
+
+def _accepts_gzip(header_val: str) -> bool:
+    if not header_val:
+        return False
+    for part in header_val.lower().split(","):
+        tok = part.strip()
+        if tok == "gzip":
+            return True
+        if tok.startswith("gzip;"):
+            m = re.search(r"q\s*=\s*([0-9.]+)", tok)
+            if m:
+                try:
+                    return float(m.group(1)) > 0.0
+                except ValueError:
+                    return False
+            return True
+    return False
 
 
 class MosmixRequestHandler(http.server.BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    timeout = 20.0
+
     def __init__(self, *args: Any, server_state: ServerState, **kwargs: Any) -> None:
         self.state = server_state
         super().__init__(*args, **kwargs)
 
-    def _send_json(self, status: int, data: Dict[str, Any]) -> None:
-        raw = json.dumps(data, ensure_ascii=False).encode("utf-8")
-        self.send_response(status)
-        self.send_header("Content-Type", "application/json; charset=utf-8")
-        self.send_header("Cache-Control", "no-store")
-        self.send_header("Content-Length", str(len(raw)))
-        self.end_headers()
-        self.wfile.write(raw)
+    def handle(self) -> None:
+        try:
+            super().handle()
+        except (ConnectionResetError, BrokenPipeError, TimeoutError, OSError):
+            pass
 
-    def do_GET(self) -> None:
+    def _drain_request_body(self) -> None:
+        raw_len = self.headers.get("Content-Length")
+        if not raw_len:
+            return
+        try:
+            remaining = int(raw_len)
+        except ValueError:
+            self.close_connection = True
+            return
+        if remaining > 4 * 1024 * 1024:
+            self.close_connection = True
+            return
+        while remaining > 0:
+            chunk = self.rfile.read(min(65536, remaining))
+            if not chunk:
+                break
+            remaining -= len(chunk)
+
+    def _send_bytes(
+        self,
+        status: int,
+        raw: bytes,
+        content_type: str,
+        cache_control: str = "no-store",
+        etag: Optional[str] = None,
+        compressible: bool = False,
+        precompressed_gz: Optional[bytes] = None,
+        head_only: bool = False,
+    ) -> None:
+        if etag and status == 200:
+            inm = self.headers.get("If-None-Match", "")
+            if inm:
+                norm_etag = etag[2:].strip() if etag.startswith("W/") else etag.strip()
+                tokens = [t.strip() for t in inm.split(",")]
+                if any(t == "*" or (t[2:].strip() if t.startswith("W/") else t) == norm_etag for t in tokens):
+                    self.send_response(304)
+                    self.send_header("Cache-Control", cache_control)
+                    self.send_header("ETag", etag)
+                    if compressible:
+                        self.send_header("Vary", "Accept-Encoding")
+                    self.end_headers()
+                    return
+        payload = raw
+        use_gz = False
+        if compressible and len(raw) >= 1536 and _accepts_gzip(self.headers.get("Accept-Encoding", "")):
+            payload = precompressed_gz if precompressed_gz is not None else gzip.compress(raw, compresslevel=1)
+            use_gz = True
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Cache-Control", cache_control)
+        if etag:
+            self.send_header("ETag", etag)
+        if compressible:
+            self.send_header("Vary", "Accept-Encoding")
+        if use_gz:
+            self.send_header("Content-Encoding", "gzip")
+        self.send_header("Content-Length", str(len(payload)))
+        self.end_headers()
+        if not head_only:
+            try:
+                self.wfile.write(payload)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+
+    def _send_json(self, status: int, data: Dict[str, Any], head_only: bool = False) -> None:
+        raw = json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        self._send_bytes(
+            status, raw, "application/json; charset=utf-8", cache_control="no-store", compressible=True, head_only=head_only
+        )
+
+    def _handle_get_or_head(self, head_only: bool = False) -> None:
         path = self.path.split("?", 1)[0]
         if path in ("/", "/index.html", "/sichtweiten_karte.html"):
             html_file = self.state.output_dir / "sichtweiten_karte.html"
             if not html_file.exists():
-                self._send_json(404, {"ok": False, "error": "sichtweiten_karte.html wurde noch nicht erzeugt."})
+                self._send_json(404, {"ok": False, "error": "sichtweiten_karte.html wurde noch nicht erzeugt."}, head_only=head_only)
                 return
-            raw = html_file.read_bytes()
-            self.send_response(200)
-            self.send_header("Content-Type", "text/html; charset=utf-8")
-            self.send_header("Cache-Control", "no-store")
-            self.send_header("Content-Length", str(len(raw)))
-            self.end_headers()
-            self.wfile.write(raw)
+            raw, gz, etag = self.state.get_html_asset(html_file)
+            self._send_bytes(
+                200,
+                raw,
+                "text/html; charset=utf-8",
+                cache_control="no-cache",
+                etag=etag,
+                compressible=True,
+                precompressed_gz=gz,
+                head_only=head_only,
+            )
             return
 
         if path == "/api/health":
             self._send_json(
                 200,
                 {"ok": True, "updating": self.state.updating, "hours": self.state.hours},
+                head_only=head_only,
             )
             return
 
-        self._send_json(404, {"ok": False, "error": "Unbekannter Pfad"})
+        self._send_json(404, {"ok": False, "error": "Unbekannter Pfad"}, head_only=head_only)
+
+    def do_GET(self) -> None:
+        self._handle_get_or_head(head_only=False)
+
+    def do_HEAD(self) -> None:
+        self._handle_get_or_head(head_only=True)
 
     def do_POST(self) -> None:
+        self._drain_request_body()
         path = self.path.split("?", 1)[0]
         if path != "/api/refresh":
             self._send_json(404, {"ok": False, "error": "Unbekannter Pfad"})
@@ -795,6 +1179,7 @@ class MosmixRequestHandler(http.server.BaseHTTPRequestHandler):
 class _ZeroWakeupHTTPServer(http.server.ThreadingHTTPServer):
     allow_reuse_address = True
     daemon_threads = True
+    request_queue_size = 64
 
     def __init__(self, server_address: Any, RequestHandlerClass: Any) -> None:
         import selectors as _selectors
@@ -877,7 +1262,9 @@ def run_server(
     print("Zum Beenden dieses Terminal-Fenster schließen oder Strg+C drücken.\n", flush=True)
 
     if not no_open:
-        threading.Timer(0.4, lambda: webbrowser.open(url)).start()
+        _open_timer = threading.Timer(0.4, lambda: webbrowser.open(url))
+        _open_timer.daemon = True
+        _open_timer.start()
 
     try:
         httpd.serve_forever()
@@ -1594,7 +1981,12 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     mapExpanded: false,
   };
 
-  function saveViewState() {
+  let _saveViewTimer = null;
+  function _flushViewState() {
+    if (_saveViewTimer !== null) {
+      clearTimeout(_saveViewTimer);
+      _saveViewTimer = null;
+    }
     try {
       sessionStorage.setItem(SS_VIEW_KEY, JSON.stringify({
         mode: state.mode,
@@ -1610,6 +2002,10 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         vvYMaxCustom: state.vvYMaxCustom,
       }));
     } catch (_e) {}
+  }
+  function saveViewState() {
+    if (_saveViewTimer !== null) return;
+    _saveViewTimer = setTimeout(_flushViewState, 250);
   }
 
   const slider = document.getElementById("timeSlider");
@@ -1670,8 +2066,8 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       toggleMapExpanded();
     }
   });
-  window.addEventListener("pagehide", saveViewState);
-  window.addEventListener("beforeunload", saveViewState);
+  window.addEventListener("pagehide", _flushViewState);
+  window.addEventListener("beforeunload", _flushViewState);
 
   function showBanner(htmlText, kind = "") {
     refreshBannerText.innerHTML = htmlText;
@@ -1828,8 +2224,8 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     return Number.isFinite(fixed) && fixed >= 200 ? fixed : 5000;
   }
 
-  // Karte initialisieren
-  const map = L.map("map", { preferCanvas: false });
+  // Karte initialisieren (Canvas-Renderer für schnelle Updates bei vielen Stationen)
+  const map = L.map("map", { preferCanvas: true });
   const osm = L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
     maxZoom: 14,
     attribution: '&copy; OpenStreetMap-Mitwirkende',
@@ -1852,6 +2248,8 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
   map.fitBounds(geoLayer.getBounds(), { padding: [18, 18] });
 
   const markerLayer = L.layerGroup().addTo(map);
+  const markerMap = new Map();
+  const markerTooltipCache = new Map();
 
   function renderLegend() {
     const meta = DATA.meta;
@@ -1902,32 +2300,53 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       return (a.curVv10 ?? -1) - (b.curVv10 ?? -1);
     });
 
-    markerLayer.clearLayers();
+    const visibleIds = new Set();
+    const labelMode = state.extrem ? `${DATA.meta.hours}h-Extrem` : (DATA.timesShort[state.hourIdx] || "");
 
     for (const item of enriched) {
       const { st, curVv, curVv10, isCrit, isSel } = item;
+      visibleIds.add(st.id);
       const col = state.mode === "vv" ? vvColor(curVv) : vv10Color(curVv10);
       const radius = isSel ? 10.5 : (isCrit ? 8 : 5.8);
-      const marker = L.circleMarker([st.lat, st.lon], {
+      const style = {
         radius,
         fillColor: col.fill,
         color: isSel ? "#000000" : (isCrit ? "#111827" : "rgba(15,23,42,0.55)"),
         weight: isSel ? 3 : (isCrit ? 1.8 : 1),
         fillOpacity: 0.92,
-      });
-
-      const labelMode = state.extrem ? `${DATA.meta.hours}h-Extrem` : (DATA.timesShort[state.hourIdx] || "");
-      marker.bindTooltip(
+      };
+      const tipHtml =
         `<div style="font-size:12px;line-height:1.35;">` +
         `<strong>${escHtml(st.name)}</strong> (${escHtml(st.id)})<br/>` +
         `${escHtml(st.state)}${st.elev !== null ? ` · ${Math.round(st.elev)} m` : ""}<br/>` +
         `<span style="color:#475569;">${escHtml(labelMode)}</span><br/>` +
         `VV: <strong>${fmtVv(curVv)}</strong> · VV10: <strong>${fmtPct(curVv10)}</strong>` +
-        `</div>`,
-        { direction: "top", offset: [0, -6] }
-      );
-      marker.on("click", () => selectStation(st.id, false));
-      marker.addTo(markerLayer);
+        `</div>`;
+
+      let marker = markerMap.get(st.id);
+      if (!marker) {
+        marker = L.circleMarker([st.lat, st.lon], style);
+        marker.bindTooltip(tipHtml, { direction: "top", offset: [0, -6] });
+        marker.on("click", () => selectStation(st.id, false));
+        markerMap.set(st.id, marker);
+        markerTooltipCache.set(st.id, tipHtml);
+        marker.addTo(markerLayer);
+      } else {
+        marker.setLatLng([st.lat, st.lon]);
+        marker.setStyle(style);
+        marker.setRadius(radius);
+        if (markerTooltipCache.get(st.id) !== tipHtml) {
+          marker.setTooltipContent(tipHtml);
+          markerTooltipCache.set(st.id, tipHtml);
+        }
+        if (!markerLayer.hasLayer(marker)) marker.addTo(markerLayer);
+        if (isSel || isCrit) marker.bringToFront();
+      }
+    }
+    for (const [id, marker] of markerMap.entries()) {
+      if (!visibleIds.has(id) && markerLayer.hasLayer(marker)) {
+        markerLayer.removeLayer(marker);
+      }
     }
 
     document.getElementById("statShown").textContent = String(list.length);
@@ -1988,10 +2407,12 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     }).join("");
 
     document.getElementById("tableCount").textContent = `(${rows.length} angezeigt)`;
-    tbody.querySelectorAll("tr").forEach(tr => {
-      tr.addEventListener("click", () => selectStation(tr.dataset.id, true));
-    });
   }
+
+  document.getElementById("tableBody").addEventListener("click", ev => {
+    const tr = ev.target && ev.target.closest ? ev.target.closest("tr[data-id]") : null;
+    if (tr && tr.dataset.id) selectStation(tr.dataset.id, true);
+  });
 
   function buildSvgLineChart(values, opts) {
     const W = 420, H = 150;
@@ -2246,7 +2667,11 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     showBanner(`Lade aktuelle MOSMIX_L-Daten für alle ${DATA.stations.length} Stationen vom DWD (ca. 20 Sekunden)…`);
 
     try {
-      const resp = await fetch("/api/refresh", { method: "POST" });
+      const resp = await fetch("/api/refresh", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: "{}",
+      });
       const res = await resp.json();
       if (!resp.ok || !res.ok) {
         throw new Error(res.error || `HTTP ${resp.status}`);
@@ -2402,13 +2827,17 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
   renderDetail();
   checkServerAvailability();
 
-  const navIconD2 = document.getElementById("navIconD2");
-  if (navIconD2) {
-    navIconD2.addEventListener("click", ev => {
+  const navLinks = document.querySelector(".nav-links");
+  if (navLinks) {
+    navLinks.addEventListener("click", ev => {
+      const a = ev.target && ev.target.closest ? ev.target.closest("a[href]") : null;
+      if (!a) return;
+      const href = a.getAttribute("href") || "";
+      if (href === "/mosmix" || href.startsWith("#")) return;
       if (!state.serverAvailable && location.protocol === "file:") {
         ev.preventDefault();
         showBanner(
-          `<strong>ICON-D2 erfordert den lokalen Server:</strong> Bitte <code>Sichtweiten_Karte_starten.command</code> doppelklicken (oder <code>/opt/miniconda3/bin/python3 wetter_portal_server.py</code> starten), um zwischen MOSMIX und ICON-D2 umzuschalten.`,
+          `<strong>Modellansichten erfordern den lokalen Server:</strong> Bitte <code>Sichtweiten_Karte_starten.command</code> doppelklicken (oder <code>/opt/miniconda3/bin/python3 wetter_portal_server.py</code> starten), um zwischen den Modellen umzuschalten.`,
           "warn"
         );
       }

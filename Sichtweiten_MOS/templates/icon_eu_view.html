@@ -2847,7 +2847,6 @@
       if (d.aicon && d.aicon.ts_skipped && canSkipTs && state.lastPointData?.aicon?.timeseries) {
         d.aicon.timeseries = state.lastPointData.aicon.timeseries;
       }
-      state.lastPointTsKey = tsKey;
       if (state.compareActive && state.compareRuns.length) {
         const needProb = state.mode === "eps_prob" && !aiconMode;
         const cmpKey = [
@@ -2890,6 +2889,7 @@
       }
       if (reqId !== state.pointReqId) return;
       renderPointDetails(d);
+      state.lastPointTsKey = tsKey;
     } catch (_e) {}
   }
 
@@ -3382,7 +3382,7 @@
       hideBanner(); renderPreloadStatus(res.status); startPolling();
     } catch (err) { showBanner(`❌ Preload-Fehler: ${escHtml(err.message || String(err))}`, "err"); }
   });
-  document.getElementById("btnCancelPreload").addEventListener("click", async () => { await fetch("/api/icon-eu/preload-cancel", { method: "POST" }); });
+  document.getElementById("btnCancelPreload").addEventListener("click", async () => { await fetch("/api/icon-eu/preload-cancel", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }); });
   document.getElementById("btnClearOld").addEventListener("click", async () => {
     if (!state.meta) return;
     try {
@@ -3414,7 +3414,6 @@
       state.meta = await resp.json();
       document.getElementById("metaLine").textContent =
         `Lauf: ${state.meta.run_local} (${state.meta.run_id}Z) · Det ~6,5 km (3h) · EPS 40 Member (6h) · Max. Cache gesamt: ${state.meta.max_cache_mb} MB`;
-      if (new URLSearchParams(location.search).get("mode") === "aicon") state.mode = "aicon";
       renderRunSelect();
       renderCompareBar();
       if (prevUtc && Array.isArray(state.meta.hours)) {
@@ -3638,7 +3637,6 @@
       const res = await resp.json();
       if (!resp.ok || !res.ok) throw new Error(res.error || `HTTP ${resp.status}`);
       const oldRun = state.meta?.run_id; state.meta = res.meta;
-      if (new URLSearchParams(location.search).get("mode") === "aicon") state.mode = "aicon";
       renderRunSelect();
       renderCompareBar();
       document.getElementById("metaLine").textContent = `Lauf: ${state.meta.run_local} (${state.meta.run_id}Z) · Det ~6,5 km (3h) · EPS 40 Member (6h) · Max. Cache gesamt: ${state.meta.max_cache_mb} MB`;

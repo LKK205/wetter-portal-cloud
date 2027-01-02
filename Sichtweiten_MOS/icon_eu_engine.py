@@ -980,8 +980,10 @@ def _build_legend_and_bins(
     )
 
 
+import weakref
+
 class IconEuEngine:
-    def __init__(self, base_dir: pathlib.Path) -> None:
+    def __init__(self, base_dir: pathlib.Path, skip_init_cache_check: bool = False) -> None:
         self.base_dir = base_dir.resolve()
         self.data_dir = self.base_dir / "data"
         self.cache_dir = self.base_dir / "cache" / "icon_eu"
@@ -995,9 +997,11 @@ class IconEuEngine:
 
         self._grid: Optional[Dict[str, np.ndarray]] = None
         self._relief_rgb: Optional[np.ndarray] = None
+        self._relief_lock = threading.Lock()
+        self._relief_png_cache: "OrderedDict[Tuple[Any, ...], Tuple[bytes, str]]" = OrderedDict()
         self._grid_lock = threading.Lock()
         self._key_locks_guard = threading.Lock()
-        self._key_locks: Dict[str, threading.Lock] = {}
+        self._key_locks: "weakref.WeakValueDictionary[str, threading.Lock]" = weakref.WeakValueDictionary()
         self._run_lock = threading.Lock()
         self._active_run: Optional[str] = None
         self._available_runs: List[str] = []
@@ -1012,6 +1016,7 @@ class IconEuEngine:
         self._contour_png_cache: "OrderedDict[Tuple[Any, ...], bytes]" = OrderedDict()
         self._overlay_png_cache: "OrderedDict[Tuple[Any, ...], Tuple[bytes, Dict[str, Any]]]" = OrderedDict()
         self._mpl_lock = threading.Lock()
+        self._status_lock = threading.Lock()
         self._preload_lock = threading.Lock()
         self._preload_cancel = threading.Event()
         self.preload_status: Dict[str, Any] = {
@@ -1029,10 +1034,11 @@ class IconEuEngine:
             "max_cache_mb": MAX_CACHE_MB,
             "error": "",
         }
-        try:
-            self.enforce_cache_limit()
-        except Exception:
-            pass
+        if not skip_init_cache_check:
+            try:
+                self.enforce_cache_limit()
+            except Exception:
+                pass
 
     def _get_lock(self, key: str) -> threading.Lock:
         with self._key_locks_guard:
@@ -1041,6 +1047,14 @@ class IconEuEngine:
                 lock = threading.Lock()
                 self._key_locks[key] = lock
             return lock
+
+    def get_cached_runs(self) -> Tuple[List[str], float]:
+        with self._run_lock:
+            return list(self._available_runs), float(self._active_run_checked_at)
+
+    def _get_status_snapshot(self) -> Dict[str, Any]:
+        with self._status_lock:
+            return dict(self.preload_status)
 
     # ---------------- Gemeinsames 12-GB-Cache-Limit ----------------
 
@@ -1070,7 +1084,10 @@ class IconEuEngine:
                 for run_dir in model_dir.iterdir():
                     if not run_dir.is_dir():
                         continue
-                    is_keep = bool(keep_slug and model_dir == self.cache_dir and run_dir.name == keep_slug)
+                    is_keep = bool(
+                        (keep_slug and model_dir == self.cache_dir and run_dir.name == keep_slug)
+                        or base_mod._is_run_protected(model_dir.name, run_dir.name)
+                    )
                     bucket = keep_files if is_keep else other_files
                     for f in run_dir.iterdir():
                         if f.is_file() and f.name not in PROTECTED_CACHE_FILES and not f.name.endswith(base_mod._TEMP_CACHE_SUFFIXES):
@@ -1101,6 +1118,17 @@ class IconEuEngine:
                     except OSError:
                         pass
 
+            for model_dir in root_cache.iterdir():
+                if not model_dir.is_dir():
+                    continue
+                for run_dir in model_dir.iterdir():
+                    if run_dir.is_dir() and not (model_dir == self.cache_dir and run_dir.name == keep_slug):
+                        try:
+                            if not any(run_dir.iterdir()):
+                                run_dir.rmdir()
+                        except OSError:
+                            pass
+
             base_mod.invalidate_cache_size(root_cache)
             return round(total / (1024 * 1024), 1)
 
@@ -1114,8 +1142,14 @@ class IconEuEngine:
                 self._contour_png_cache.clear()
                 self._overlay_png_cache.clear()
             else:
-                for cache in (self._det_mem_cache, self._eps_raw_cache, self._eps_asw_cache, self._eps_summary_cache, self._contour_png_cache, self._overlay_png_cache):
+                for cache in (self._det_mem_cache, self._eps_raw_cache, self._eps_asw_cache, self._eps_summary_cache):
                     for k in [k for k in cache if k[0] != keep_run_id]:
+                        del cache[k]
+                for cache in (self._contour_png_cache, self._overlay_png_cache):
+                    for k in [
+                        k for k in cache
+                        if not (isinstance(k, tuple) and len(k) > 1 and k[0] == keep_run_id and k[1] not in ("diff", "mean", "merge"))
+                    ]:
                         del cache[k]
 
     def _put_det_mem(self, run_id: str, param: str, hour: int, arr: np.ndarray) -> None:
@@ -1123,7 +1157,7 @@ class IconEuEngine:
         with self._mem_lock:
             self._det_mem_cache[key] = arr
             self._det_mem_cache.move_to_end(key)
-            while len(self._det_mem_cache) > 48:
+            while len(self._det_mem_cache) > 96:
                 self._det_mem_cache.popitem(last=False)
 
     def _get_det_mem(self, run_id: str, param: str, hour: int) -> Optional[np.ndarray]:
@@ -1136,10 +1170,11 @@ class IconEuEngine:
 
     def _put_eps_raw_mem(self, run_id: str, param: str, hour: int, arr: np.ndarray) -> None:
         key = (run_id, param, int(hour))
+        arr16 = arr if arr.dtype == np.float16 else arr.astype(np.float16)
         with self._mem_lock:
-            self._eps_raw_cache[key] = arr
+            self._eps_raw_cache[key] = arr16
             self._eps_raw_cache.move_to_end(key)
-            while len(self._eps_raw_cache) > 2:
+            while len(self._eps_raw_cache) > 16:
                 self._eps_raw_cache.popitem(last=False)
 
     def _get_eps_raw_mem(self, run_id: str, param: str, hour: int) -> Optional[np.ndarray]:
@@ -1148,7 +1183,8 @@ class IconEuEngine:
             arr = self._eps_raw_cache.get(key)
             if arr is not None:
                 self._eps_raw_cache.move_to_end(key)
-            return arr
+                return arr.astype(np.float32)
+            return None
 
     def _put_eps_asw_mem(self, run_id: str, hour: int, arr: np.ndarray) -> None:
         key = (run_id, int(hour))
@@ -1292,15 +1328,24 @@ class IconEuEngine:
 
     def _list_runs(self) -> List[str]:
         url = f"{DWD_NWP_BASE}/icon-eu/p/T_2M/r/"
-        html = base_mod.http_get_bytes(url, timeout=15).decode("utf-8", "replace")
+        html = base_mod.http_get_bytes(url, timeout=15, accept_gzip=True).decode("utf-8", "replace")
         links = [
             urllib.parse.unquote(x).strip("/")
             for x in re.findall(r'href="([^"]+/)"', html)
             if not x.startswith((".", "?"))
         ]
-        links = [x for x in links if "T" in x]
-        links.sort(reverse=True)
-        return links
+        # Nur 6h-Hauptläufe (00/06/12/18Z) -> 03/09/15/21Z reichen nur +30h und fehlen im EPS!
+        main_links: List[str] = []
+        for x in links:
+            if "T" not in x:
+                continue
+            try:
+                if base_mod.parse_run_dt(x).hour % 6 == 0:
+                    main_links.append(x)
+            except Exception:
+                continue
+        main_links.sort(reverse=True)
+        return main_links
 
     def list_complete_runs(self, force: bool = False, limit: int = EU_MAX_AVAILABLE_RUNS) -> List[str]:
         with self._run_lock:
@@ -1332,10 +1377,16 @@ class IconEuEngine:
                     r_enc = urllib.parse.quote(r, safe="")
                     det_120 = f"{DWD_NWP_BASE}/icon-eu/p/T_2M/r/{r_enc}/s/PT120H00M.grib2"
                     eps_120 = f"{DWD_NWP_BASE}/icon-eu-eps/p/T_2M/r/{r_enc}/e/40/s/PT120H00M.grib2"
-                    if base_mod.http_exists(det_120, timeout=6) and base_mod.http_exists(eps_120, timeout=6):
+                    st_d = base_mod.http_exists_status(det_120, timeout=6)
+                    if st_d == 404:
+                        return False
+                    st_e = base_mod.http_exists_status(eps_120, timeout=6)
+                    if st_e == 404:
+                        return False
+                    if st_d == 200 and st_e == 200:
                         return True
                     time.sleep(0.25)
-                    return base_mod.http_exists(det_120, timeout=6) and base_mod.http_exists(eps_120, timeout=6)
+                    return base_mod.http_exists_status(det_120, timeout=6) == 200 and base_mod.http_exists_status(eps_120, timeout=6) == 200
 
                 batch1 = candidates[: min(len(candidates), limit + 2)]
                 batch2 = candidates[len(batch1):]
@@ -1399,20 +1450,20 @@ class IconEuEngine:
                 raise RuntimeError("Kein vollständiger ICON-EU / ICON-EU-EPS Lauf verfügbar.")
 
             newest = found[0]
-            if self._active_run and self._active_run != newest and newest not in self._available_runs:
-                self._clear_mem_caches(keep_run_id=newest)
             self._available_runs = list(found)
             self._active_run = newest
             self._active_run_checked_at = time.time()
+            base_mod._cleanup_dwd_classic_caches_for_runs(set(found))
             print(f"[ICON-EU] Verfügbare Läufe ({len(found)}): {', '.join(found)}", flush=True)
             return list(found[:limit])
 
     def find_latest_complete_run(self, force: bool = False) -> str:
         return self.list_complete_runs(force=force, limit=EU_MAX_AVAILABLE_RUNS)[0]
 
-    def _run_dir(self, run_id: str) -> pathlib.Path:
+    def _run_dir(self, run_id: str, create: bool = True) -> pathlib.Path:
         d = self.cache_dir / base_mod.run_to_slug(run_id)
-        d.mkdir(parents=True, exist_ok=True)
+        if create:
+            d.mkdir(parents=True, exist_ok=True)
         return d
 
     def ensure_grid_cache(self, run_id: Optional[str] = None) -> Dict[str, np.ndarray]:
@@ -1420,8 +1471,8 @@ class IconEuEngine:
             if self._grid is not None:
                 return self._grid
             if self.grid_cache_path.exists():
-                z = np.load(self.grid_cache_path)
-                self._grid = {k: z[k] for k in z.files}
+                with np.load(self.grid_cache_path) as z:
+                    self._grid = {k: z[k] for k in z.files}
                 return self._grid
 
             if run_id is None:
@@ -1482,9 +1533,13 @@ class IconEuEngine:
                 "hsurf_grid": hsurf_grid,
                 "fr_land_grid": fr_land_grid,
             }
-            tmp = self.grid_cache_path.with_suffix(".tmp.npz")
-            np.savez_compressed(tmp, **grid)
-            os.replace(tmp, self.grid_cache_path)
+            tmp = self.grid_cache_path.parent / f"{self.grid_cache_path.stem}.{os.getpid()}.{threading.get_ident()}.tmp.npz"
+            try:
+                np.savez_compressed(tmp, **grid)
+                os.replace(tmp, self.grid_cache_path)
+            except Exception:
+                tmp.unlink(missing_ok=True)
+                raise
             self._grid = grid
             print(
                 f"[ICON-EU] Gitter-Cache gespeichert: Det {EU_NY_DET}x{EU_NX_DET}, EPS {EU_NY_EPS}x{EU_NX_EPS}",
@@ -1526,45 +1581,83 @@ class IconEuEngine:
         return self._relief_rgb
 
     def ensure_relief_png(self, run_id: Optional[str] = None) -> pathlib.Path:
-        if self.relief_png_path.exists():
+        with self._relief_lock:
+            if self.relief_png_path.exists():
+                try:
+                    with Image.open(self.relief_png_path) as existing:
+                        if existing.width >= 950:
+                            return self.relief_png_path
+                except Exception:
+                    pass
+            rgb = self._get_relief_rgb(run_id=run_id)
+            rw, rh = eu_compute_output_size(0.0, 0.0, 1.0, 1.0, out_w=1000)
+            img = Image.fromarray(rgb, mode="RGB").resize((rw, rh), Image.Resampling.BILINEAR)
+            tmp = self.relief_png_path.parent / f"{self.relief_png_path.stem}.{os.getpid()}.{threading.get_ident()}.tmp.png"
             try:
-                with Image.open(self.relief_png_path) as existing:
-                    if existing.width >= 950:
-                        return self.relief_png_path
+                img.save(tmp, format="PNG", optimize=True)
+                os.replace(tmp, self.relief_png_path)
             except Exception:
-                pass
-        rgb = self._get_relief_rgb(run_id=run_id)
-        rw, rh = eu_compute_output_size(0.0, 0.0, 1.0, 1.0, out_w=1000)
-        img = Image.fromarray(rgb, mode="RGB").resize((rw, rh), Image.Resampling.BILINEAR)
-        tmp = self.relief_png_path.with_suffix(".tmp.png")
-        img.save(tmp, format="PNG", optimize=True)
-        os.replace(tmp, self.relief_png_path)
-        print(f"[ICON-EU] Höhenkarte erzeugt: {self.relief_png_path} ({rw}x{rh})", flush=True)
-        return self.relief_png_path
+                tmp.unlink(missing_ok=True)
+                raise
+            print(f"[ICON-EU] Höhenkarte erzeugt: {self.relief_png_path} ({rw}x{rh})", flush=True)
+            return self.relief_png_path
+
+    def relief_etag(self, bbox: Optional[Tuple[float, float, float, float]] = None, out_w: int = 1000) -> str:
+        fx0, fy0, fx1, fy1, is_full = eu_parse_bbox_fractions(bbox)
+        rw, rh = eu_compute_output_size(fx0, fy0, fx1, fy1, out_w=out_w)
+        bkey = "full" if is_full else f"{round(fx0, 4)}-{round(fy0, 4)}-{round(fx1, 4)}-{round(fy1, 4)}"
+        mt = 0
+        try:
+            mt = int(self.relief_png_path.stat().st_mtime)
+        except OSError:
+            pass
+        return f'"rel-eu-{mt}-{bkey}-{rw}x{rh}"'
+
+    def render_relief_png_with_etag(
+        self,
+        bbox: Optional[Tuple[float, float, float, float]] = None,
+        out_w: int = 1000,
+    ) -> Tuple[bytes, str]:
+        fx0, fy0, fx1, fy1, is_full = eu_parse_bbox_fractions(bbox)
+        rw, rh = eu_compute_output_size(fx0, fy0, fx1, fy1, out_w=out_w)
+        etag = self.relief_etag(bbox=bbox, out_w=out_w)
+        ck = (etag,)
+        with self._mem_lock:
+            hit = self._relief_png_cache.get(ck)
+            if hit is not None:
+                self._relief_png_cache.move_to_end(ck)
+                return hit
+        if is_full and out_w == 1000:
+            data = self.ensure_relief_png().read_bytes()
+        else:
+            rgb = self._get_relief_rgb()
+            h, w, _ = rgb.shape
+            extent = (
+                fx0 * (w - 1) + 0.5,
+                fy0 * (h - 1) + 0.5,
+                fx1 * (w - 1) + 0.5,
+                fy1 * (h - 1) + 0.5,
+            )
+            img = Image.fromarray(rgb, mode="RGB").transform(
+                (rw, rh), Image.Transform.EXTENT, extent, Image.Resampling.BILINEAR
+            )
+            buf = io.BytesIO()
+            img.save(buf, format="PNG", compress_level=1)
+            data = buf.getvalue()
+        val = (data, etag)
+        with self._mem_lock:
+            self._relief_png_cache[ck] = val
+            self._relief_png_cache.move_to_end(ck)
+            while len(self._relief_png_cache) > 24:
+                self._relief_png_cache.popitem(last=False)
+        return val
 
     def render_relief_png(
         self,
         bbox: Optional[Tuple[float, float, float, float]] = None,
         out_w: int = 1000,
     ) -> bytes:
-        fx0, fy0, fx1, fy1, is_full = eu_parse_bbox_fractions(bbox)
-        if is_full and out_w == 1000:
-            return self.ensure_relief_png().read_bytes()
-        rgb = self._get_relief_rgb()
-        h, w, _ = rgb.shape
-        rw, rh = eu_compute_output_size(fx0, fy0, fx1, fy1, out_w=out_w)
-        extent = (
-            fx0 * (w - 1) + 0.5,
-            fy0 * (h - 1) + 0.5,
-            fx1 * (w - 1) + 0.5,
-            fy1 * (h - 1) + 0.5,
-        )
-        img = Image.fromarray(rgb, mode="RGB").transform(
-            (rw, rh), Image.Transform.EXTENT, extent, Image.Resampling.BILINEAR
-        )
-        buf = io.BytesIO()
-        img.save(buf, format="PNG", compress_level=1)
-        return buf.getvalue()
+        return self.render_relief_png_with_etag(bbox=bbox, out_w=out_w)[0]
 
     # ---------------- Feld-Abruf & Caching ----------------
 
@@ -1631,9 +1724,12 @@ class IconEuEngine:
             else:
                 path = run_dir / f"det_SUN_1H_h{sh:03d}.npy"
                 if path.exists():
-                    arr = np.load(path)
-                    self._put_det_mem(run_id, "sun1h", sh, arr)
-                    out[sh] = arr
+                    arr = base_mod._safe_load_npy(path)
+                    if arr is not None:
+                        self._put_det_mem(run_id, "sun1h", sh, arr)
+                        out[sh] = arr
+                    else:
+                        missing.append(sh)
                 else:
                     missing.append(sh)
 
@@ -1651,9 +1747,12 @@ class IconEuEngine:
                 else:
                     path = run_dir / f"det_SUN_1H_h{sh:03d}.npy"
                     if path.exists():
-                        arr = np.load(path)
-                        self._put_det_mem(run_id, "sun1h", sh, arr)
-                        out[sh] = arr
+                        arr = base_mod._safe_load_npy(path)
+                        if arr is not None:
+                            self._put_det_mem(run_id, "sun1h", sh, arr)
+                            out[sh] = arr
+                        else:
+                            still_missing.append(sh)
                     else:
                         still_missing.append(sh)
 
@@ -1772,20 +1871,25 @@ class IconEuEngine:
         progress_cb: Optional[Any] = None,
         hour_done_cb: Optional[Any] = None,
         enforce_cache: bool = True,
+        return_arrays: bool = True,
     ) -> Dict[int, np.ndarray]:
         req_hours = sorted({int(sh) for sh in sub_hours if int(sh) >= 3 and int(sh) % 3 == 0})
         out: Dict[int, np.ndarray] = {}
         missing: List[int] = []
         run_dir = self._run_dir(run_id)
         for sh in req_hours:
+            if not return_arrays and self._is_eps_sun_3h_cached(run_id, sh):
+                continue
             mem = self._get_eps_raw_mem(run_id, "sun3h", sh)
             if mem is not None:
-                out[sh] = mem
+                if return_arrays:
+                    out[sh] = mem
             else:
                 cached = base_mod.load_eps_stack(run_dir, f"eps_SUN_3H_h{sh:03d}")
                 if cached is not None:
-                    self._put_eps_raw_mem(run_id, "sun3h", sh, cached)
-                    out[sh] = cached
+                    if return_arrays:
+                        self._put_eps_raw_mem(run_id, "sun3h", sh, cached)
+                        out[sh] = cached
                 else:
                     missing.append(sh)
 
@@ -1834,8 +1938,9 @@ class IconEuEngine:
                             base_mod.save_eps_stack(run_dir, f"eps_SUN_3H_h{sh:03d}", zeros_3d)
                             saved_any = True
                             sun_3h = zeros_3d
-                        self._put_eps_raw_mem(run_id, "sun3h", sh, sun_3h)
-                        out[sh] = sun_3h
+                        if return_arrays:
+                            self._put_eps_raw_mem(run_id, "sun3h", sh, sun_3h)
+                            out[sh] = sun_3h
                     finally:
                         h_lock.release()
                     if hour_done_cb is not None:
@@ -1848,6 +1953,11 @@ class IconEuEngine:
 
             if daylight_missing:
                 req_asw = sorted({sh for sh in daylight_missing} | {sh - 3 for sh in daylight_missing if sh > 3})
+                asw_refcount: Dict[int, int] = {}
+                for sh in daylight_missing:
+                    asw_refcount[sh] = asw_refcount.get(sh, 0) + 1
+                    if sh - 3 > 0:
+                        asw_refcount[sh - 3] = asw_refcount.get(sh - 3, 0) + 1
                 asw_map: Dict[int, np.ndarray] = {0: zeros_3d}
                 to_fetch_asw: List[int] = []
                 for k in req_asw:
@@ -1888,10 +1998,16 @@ class IconEuEngine:
                                     sun_3h = np.round(np.where(eps_valid, f_astro_3h * frac, np.nan), 2).astype(np.float32)
                                     base_mod.save_eps_stack(run_dir, f"eps_SUN_3H_h{sh:03d}", sun_3h)
                                     saved_any = True
-                                self._put_eps_raw_mem(run_id, "sun3h", sh, sun_3h)
-                                out[sh] = sun_3h
+                                if return_arrays:
+                                    self._put_eps_raw_mem(run_id, "sun3h", sh, sun_3h)
+                                    out[sh] = sun_3h
                             finally:
                                 h_lock.release()
+                            for ref_k in (sh - 3, sh):
+                                if ref_k > 0 and ref_k in asw_refcount:
+                                    asw_refcount[ref_k] -= 1
+                                    if asw_refcount[ref_k] <= 0:
+                                        asw_map.pop(ref_k, None)
                             if hour_done_cb is not None:
                                 hour_done_cb(sh)
                         else:
@@ -2020,18 +2136,20 @@ class IconEuEngine:
             return mem
         path = self._run_dir(run_id) / f"det_VMAX_10M_1H_h{h:03d}.npy"
         if path.exists():
-            arr = np.load(path)
-            self._put_det_mem(run_id, "gust1h", h, arr)
-            return arr
+            arr = base_mod._safe_load_npy(path)
+            if arr is not None:
+                self._put_det_mem(run_id, "gust1h", h, arr)
+                return arr
         lock = self._get_lock(f"eu:det:{run_id}:gust1h:{h}")
         with lock:
             mem = self._get_det_mem(run_id, "gust1h", h)
             if mem is not None:
                 return mem
             if path.exists():
-                arr = np.load(path)
-                self._put_det_mem(run_id, "gust1h", h, arr)
-                return arr
+                arr = base_mod._safe_load_npy(path)
+                if arr is not None:
+                    self._put_det_mem(run_id, "gust1h", h, arr)
+                    return arr
             grid = self.ensure_grid_cache(run_id=run_id)
             r_enc = urllib.parse.quote(run_id, safe="")
             url = f"{DWD_NWP_BASE}/icon-eu/p/VMAX_10M/r/{r_enc}/s/PT{h:03d}H00M.grib2"
@@ -2058,18 +2176,20 @@ class IconEuEngine:
             return mem
         path = self._run_dir(run_id) / f"det_{dwd_param}_h{h:03d}.npy"
         if path.exists():
-            arr = np.load(path)
-            self._put_det_mem(run_id, ck_mem, h, arr)
-            return arr
+            arr = base_mod._safe_load_npy(path)
+            if arr is not None:
+                self._put_det_mem(run_id, ck_mem, h, arr)
+                return arr
         lock = self._get_lock(f"eu:det:{run_id}:{dwd_param}:{h}")
         with lock:
             mem = self._get_det_mem(run_id, ck_mem, h)
             if mem is not None:
                 return mem
             if path.exists():
-                arr = np.load(path)
-                self._put_det_mem(run_id, ck_mem, h, arr)
-                return arr
+                arr = base_mod._safe_load_npy(path)
+                if arr is not None:
+                    self._put_det_mem(run_id, ck_mem, h, arr)
+                    return arr
             grid = self.ensure_grid_cache(run_id=run_id)
             r_enc = urllib.parse.quote(run_id, safe="")
             url = f"{DWD_NWP_BASE}/icon-eu/p/{dwd_param}/r/{r_enc}/s/PT{h:03d}H00M.grib2"
@@ -2289,9 +2409,10 @@ class IconEuEngine:
         ck = EU_PARAM_CONFIG[param]["cache_key"]
         path = self._run_dir(run_id) / f"det_{ck}_h{hour:03d}.npy"
         if path.exists():
-            arr = np.load(path)
-            self._put_det_mem(run_id, param, hour, arr)
-            return arr
+            arr = base_mod._safe_load_npy(path)
+            if arr is not None:
+                self._put_det_mem(run_id, param, hour, arr)
+                return arr
 
         lock = self._get_lock(f"eu:det:{run_id}:{param}:{hour}")
         with lock:
@@ -2299,9 +2420,10 @@ class IconEuEngine:
             if mem is not None:
                 return mem
             if path.exists():
-                arr = np.load(path)
-                self._put_det_mem(run_id, param, hour, arr)
-                return arr
+                arr = base_mod._safe_load_npy(path)
+                if arr is not None:
+                    self._put_det_mem(run_id, param, hour, arr)
+                    return arr
             grid = self.ensure_grid_cache(run_id=run_id)
 
             if param in ("tot_prec", "snow_prec") and hour == 0:
@@ -2314,25 +2436,25 @@ class IconEuEngine:
             if param == "snow_prec":
                 u_gsp = f"{DWD_NWP_BASE}/icon-eu/p/SNOW_GSP/r/{r_enc}/s/PT{hour:03d}H00M.grib2"
                 u_con = f"{DWD_NWP_BASE}/icon-eu/p/SNOW_CON/r/{r_enc}/s/PT{hour:03d}H00M.grib2"
-                with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
-                    fg = pool.submit(base_mod.http_get_bytes, u_gsp, 15, 2)
-                    fc = pool.submit(base_mod.http_get_bytes, u_con, 15, 2)
-                    v_gsp = base_mod.decode_grib_message(fg.result())
-                    v_con = base_mod.decode_grib_message(fc.result())
-                raw_vals = v_gsp + v_con
+                v_gsp = base_mod.decode_grib_message_indexed(base_mod.http_get_bytes(u_gsp, 15, 2), grid["det_idx"], grid["det_valid"])
+                v_con = base_mod.decode_grib_message_indexed(base_mod.http_get_bytes(u_con, 15, 2), grid["det_idx"], grid["det_valid"])
+                fin_g = np.isfinite(v_gsp)
+                fin_c = np.isfinite(v_con)
+                reg = np.where(
+                    fin_g | fin_c,
+                    np.nan_to_num(v_gsp, nan=0.0) + np.nan_to_num(v_con, nan=0.0),
+                    np.nan,
+                ).astype(np.float32)
             else:
                 url = f"{DWD_NWP_BASE}/icon-eu/p/{ck}/r/{r_enc}/s/PT{hour:03d}H00M.grib2"
                 try:
-                    raw_vals = base_mod.decode_grib_message(base_mod.http_get_bytes(url, timeout=15, retries=2))
+                    reg = base_mod.decode_grib_message_indexed(base_mod.http_get_bytes(url, timeout=15, retries=2), grid["det_idx"], grid["det_valid"])
                 except urllib.error.HTTPError as exc:
                     if param == "pmsl" and hour == 0 and exc.code == 404:
-                        # Fallback falls +00h PMSL fehlen sollte: barometrische Reduktion aus PS, T_2M & HSURF
                         u_ps = f"{DWD_NWP_BASE}/icon-eu/p/PS/r/{r_enc}/s/PT000H00M.grib2"
                         u_t2 = f"{DWD_NWP_BASE}/icon-eu/p/T_2M/r/{r_enc}/s/PT000H00M.grib2"
-                        ps_raw = base_mod.decode_grib_message(base_mod.http_get_bytes(u_ps, timeout=15, retries=2))
-                        t2_raw = base_mod.decode_grib_message(base_mod.http_get_bytes(u_t2, timeout=15, retries=2))
-                        ps_reg = np.where(grid["det_valid"], ps_raw[grid["det_idx"]], np.nan).astype(np.float32)
-                        t2_reg = np.where(grid["det_valid"], t2_raw[grid["det_idx"]], np.nan).astype(np.float32)
+                        ps_reg = base_mod.decode_grib_message_indexed(base_mod.http_get_bytes(u_ps, timeout=15, retries=2), grid["det_idx"], grid["det_valid"])
+                        t2_reg = base_mod.decode_grib_message_indexed(base_mod.http_get_bytes(u_t2, timeout=15, retries=2), grid["det_idx"], grid["det_valid"])
                         h_pos = np.maximum(np.float32(0.0), np.where(np.isfinite(grid["hsurf_grid"]), grid["hsurf_grid"], np.float32(0.0)))
                         pmsl_hpa = (ps_reg / np.float32(100.0)) * np.exp(
                             np.float32(9.80665) * h_pos / (np.float32(287.05) * np.maximum(np.float32(200.0), t2_reg + np.float32(0.00325) * h_pos))
@@ -2345,9 +2467,8 @@ class IconEuEngine:
                         return conv
                     raise
 
-            reg = np.where(grid["det_valid"], raw_vals[grid["det_idx"]], np.nan).astype(np.float32)
             conv_raw = self._convert(param, reg, hsurf_grid=grid["hsurf_grid"])
-            decs = 0 if param == "clct" else (1 if param in ("snowlmt", "hzerocl", "pmsl") else 2)
+            decs = 1 if param in ("clct", "snowlmt", "hzerocl", "pmsl") else 2
             conv = np.round(conv_raw, decs).astype(np.float32)
             _atomic_save_npy(path, conv)
             self._put_det_mem(run_id, param, hour, conv)
@@ -2435,7 +2556,7 @@ class IconEuEngine:
                 return np.full((EU_EPS_MEMBERS, EU_NY_EPS, EU_NX_EPS), np.nan, dtype=np.float32)
             sub_hours = base_mod._gust24h_eps_sub_hours(h)
             use_fast = bool(
-                gust_fast and not all(self.is_eps_cached(run_id, "gust6h", k, gust_fast=False) for k in sub_hours)
+                gust_fast and not all(self.is_eps_cached(run_id, "gust6h", k, gust_fast=False, allow_fast_fallback=False) for k in sub_hours)
             )
             cache_p = "gust24h_fast" if use_fast else "gust24h"
             mem = self._get_eps_raw_mem(run_id, cache_p, h)
@@ -2570,6 +2691,7 @@ class IconEuEngine:
                     if classic_map is not None:
                         used_classic = True
                         stack = np.fmax.reduce([classic_map[sh] for sh in sub_hours]).astype(np.float32)
+                        np.maximum(stack, 0.0, out=stack)
                         stack *= np.float32(3.6)
                         np.round(stack, 1, out=stack)
                         stack[:, ~eps_valid] = np.nan
@@ -2577,49 +2699,57 @@ class IconEuEngine:
                         jobs = [(m, sh) for sh in sub_hours for m in range(1, EU_EPS_MEMBERS + 1)]
                         total_jobs = len(jobs)
                         done_jobs = 0
-                        member_locks = [threading.Lock() for _ in range(EU_EPS_MEMBERS)]
 
                         def fetch_gust_part(m: int, sh: int) -> Tuple[int, np.ndarray]:
                             if cancel_event is not None and cancel_event.is_set():
                                 raise InterruptedError("Preload abgebrochen")
                             url = f"{DWD_NWP_BASE}/icon-eu-eps/p/VMAX_10M/r/{r_enc}/e/{m:02d}/s/PT{sh:03d}H00M.grib2"
-                            raw_vals = base_mod.decode_grib_message(
-                                base_mod.http_get_bytes(url, timeout=20, retries=3, cancel_event=cancel_event)
+                            reg_ms = base_mod.decode_grib_message_indexed(
+                                base_mod.http_get_bytes(url, timeout=20, retries=3, cancel_event=cancel_event),
+                                eps_idx,
+                                eps_valid,
                             )
-                            reg_ms = raw_vals[eps_idx].astype(np.float32, copy=False)
                             return m - 1, reg_ms
 
                         futs = _submit_all(fetch_gust_part, jobs)
                         for fut in base_mod._iter_completed_cancellable(futs, cancel_event):
                             idx, arr = fut.result()
-                            with member_locks[idx]:
-                                np.fmax(stack[idx], arr, out=stack[idx])
+                            np.fmax(stack[idx], arr, out=stack[idx])
                             done_jobs += 1
                             if progress_cb is not None and (done_jobs % 15 == 0 or done_jobs == total_jobs):
                                 progress_cb(done_jobs, total_jobs)
-                        # Einmalige Umrechnung m/s -> km/h, Rundung und Maskierung am Ende
+                        np.maximum(stack, 0.0, out=stack)
                         stack *= np.float32(3.6)
                         np.round(stack, 1, out=stack)
                         stack[:, ~eps_valid] = np.nan
                 elif param == "snow_prec":
-                    # Fast-Path: 2 Multi-Member-Dateien (SNOW_GSP + SNOW_CON) statt 80 Einzel-Requests
-                    gsp_urls = base_mod.resolve_dwd_classic_eps_urls("icon-eu-eps", run_id, "SNOW_GSP", cancel_event=cancel_event)
-                    con_urls = base_mod.resolve_dwd_classic_eps_urls("icon-eu-eps", run_id, "SNOW_CON", cancel_event=cancel_event)
+                    fg_u = use_pool.submit(base_mod.resolve_dwd_classic_eps_urls, "icon-eu-eps", run_id, "SNOW_GSP", cancel_event, hour)
+                    fc_u = use_pool.submit(base_mod.resolve_dwd_classic_eps_urls, "icon-eu-eps", run_id, "SNOW_CON", cancel_event, hour)
+                    gsp_urls, con_urls = fg_u.result(), fc_u.result()
                     classic_snow_ok = False
                     if hour in gsp_urls and hour in con_urls:
                         f_gsp = use_pool.submit(
                             base_mod.fetch_dwd_classic_eps_step,
-                            "icon-eu-eps", run_id, "SNOW_GSP", hour, eps_idx, eps_valid, EU_EPS_MEMBERS, 0, cancel_event, False
+                            "icon-eu-eps", run_id, "SNOW_GSP", hour, eps_idx, eps_valid, EU_EPS_MEMBERS, 0, cancel_event, False,
+                            str(self.grid_cache_path), "eps_idx", "eps_valid",
                         )
                         f_con = use_pool.submit(
                             base_mod.fetch_dwd_classic_eps_step,
-                            "icon-eu-eps", run_id, "SNOW_CON", hour, eps_idx, eps_valid, EU_EPS_MEMBERS, 0, cancel_event, False
+                            "icon-eu-eps", run_id, "SNOW_CON", hour, eps_idx, eps_valid, EU_EPS_MEMBERS, 0, cancel_event, False,
+                            str(self.grid_cache_path), "eps_idx", "eps_valid",
                         )
                         futs = [f_gsp, f_con]
+                        _ = [fut.result() for fut in base_mod._iter_completed_cancellable(futs, cancel_event)]
                         gsp_arr, con_arr = f_gsp.result(), f_con.result()
                         futs = []
                         if gsp_arr is not None and con_arr is not None:
-                            comb = (gsp_arr + con_arr).astype(np.float32)
+                            fin_g = np.isfinite(gsp_arr)
+                            fin_c = np.isfinite(con_arr)
+                            comb = np.where(
+                                fin_g | fin_c,
+                                np.nan_to_num(gsp_arr, nan=0.0) + np.nan_to_num(con_arr, nan=0.0),
+                                np.nan,
+                            ).astype(np.float32)
                             stack = np.round(self._convert(param, comb), 2).astype(np.float32)
                             stack[:, ~eps_valid] = np.nan
                             classic_snow_ok = True
@@ -2636,22 +2766,30 @@ class IconEuEngine:
                             if cancel_event is not None and cancel_event.is_set():
                                 raise InterruptedError("Preload abgebrochen")
                             url = f"{DWD_NWP_BASE}/icon-eu-eps/p/{sp}/r/{r_enc}/e/{m:02d}/s/PT{hour:03d}H00M.grib2"
-                            raw_vals = base_mod.decode_grib_message(
-                                base_mod.http_get_bytes(url, timeout=20, retries=3, cancel_event=cancel_event)
+                            reg_part = base_mod.decode_grib_message_indexed(
+                                base_mod.http_get_bytes(url, timeout=20, retries=3, cancel_event=cancel_event),
+                                eps_idx,
+                                eps_valid,
                             )
-                            return m, sp, raw_vals
+                            return m, sp, reg_part
 
                         futs = _submit_all(fetch_snow_part, snow_jobs)
                         for fut in base_mod._iter_completed_cancellable(futs, cancel_event):
-                            m, sp, vals = fut.result()
+                            m, sp, reg_part = fut.result()
                             other_sp = "SNOW_CON" if sp == "SNOW_GSP" else "SNOW_GSP"
                             other = parts.pop((m, other_sp), None)
                             if other is None:
-                                parts[(m, sp)] = vals
+                                parts[(m, sp)] = reg_part
                             else:
-                                comb = vals + other
-                                reg = np.where(eps_valid, comb[eps_idx], np.nan).astype(np.float32)
-                                stack[m - 1] = np.round(self._convert(param, reg), 2).astype(np.float32)
+                                fin_a = np.isfinite(reg_part)
+                                fin_b = np.isfinite(other)
+                                comb = np.where(
+                                    fin_a | fin_b,
+                                    np.nan_to_num(reg_part, nan=0.0) + np.nan_to_num(other, nan=0.0),
+                                    np.nan,
+                                ).astype(np.float32)
+                                stack[m - 1] = np.round(self._convert(param, comb), 2).astype(np.float32)
+                                stack[m - 1, ~eps_valid] = np.nan
                 else:
                     # Fast-Path: alle 40 Member aus 1 .grib2.bz2-Datei (40x weniger HTTP-Requests)
                     classic_raw = base_mod.fetch_dwd_classic_eps_step(
@@ -2745,7 +2883,7 @@ class IconEuEngine:
             and param in ("gust6h", "gust24h")
             and mode != "det"
             and int(hour) > 0
-            and not self.is_eps_cached(run_id, param, hour, gust_fast=False)
+            and not self.is_eps_cached(run_id, param, hour, gust_fast=False, allow_fast_fallback=False)
         )
 
         if mode == "det":
@@ -2840,6 +2978,17 @@ class IconEuEngine:
         else:
             rgba = base_mod.apply_colormap_rgba(field, legend["stops"], cutoff=eff_cutoff)
             img_tmp = base_mod.resample_rgba_bbox(rgba, fx0, fy0, fx1, fy1, rw, rh)
+            need_ground = (param == "snowlmt" and mode == "det" and (eff_cutoff is None or eff_cutoff <= 0.0))
+            if not need_ground:
+                buf = io.BytesIO()
+                img_tmp.save(buf, format="PNG", compress_level=1)
+                result = (buf.getvalue(), legend)
+                with self._mem_lock:
+                    self._overlay_png_cache[okey] = result
+                    self._overlay_png_cache.move_to_end(okey)
+                    while len(self._overlay_png_cache) > 128:
+                        self._overlay_png_cache.popitem(last=False)
+                return result
             rgba_hi = np.asarray(img_tmp, dtype=np.uint8).copy()
 
         # SNOWLMT: Missing values innerhalb der Domain = "Schnee bis zum Boden" (<= HSURF)
@@ -2859,7 +3008,7 @@ class IconEuEngine:
         with self._mem_lock:
             self._overlay_png_cache[okey] = result
             self._overlay_png_cache.move_to_end(okey)
-            while len(self._overlay_png_cache) > 48:
+            while len(self._overlay_png_cache) > 128:
                 self._overlay_png_cache.popitem(last=False)
         return result
 
@@ -2881,7 +3030,13 @@ class IconEuEngine:
         fx0, fy0, fx1, fy1, is_full = eu_parse_bbox_fractions(bbox)
         rw, rh = eu_compute_output_size(fx0, fy0, fx1, fy1, out_w=out_w)
         bbox_key = "full" if is_full else (round(fx0, 4), round(fy0, 4), round(fx1, 4), round(fy1, 4))
-        use_fast = bool(gust_fast and param in ("gust6h", "gust24h") and mode != "det" and not self.is_eps_cached(run_id, param, hour, gust_fast=False))
+        use_fast = bool(
+            param in ("gust6h", "gust24h")
+            and mode != "det"
+            and int(hour) > 0
+            and not self.is_eps_cached(run_id, param, hour, gust_fast=False, allow_fast_fallback=False)
+            and (gust_fast or self.is_eps_cached(run_id, param, hour, gust_fast=True, allow_fast_fallback=True))
+        ) if param in EU_PARAM_CONFIG else False
         ckey = (run_id, param, int(hour), mode, use_fast, bbox_key, rw, rh, round(sc, 2))
         with self._mem_lock:
             hit = self._contour_png_cache.get(ckey)
@@ -2895,7 +3050,7 @@ class IconEuEngine:
         with self._mem_lock:
             self._contour_png_cache[ckey] = png_out
             self._contour_png_cache.move_to_end(ckey)
-            while len(self._contour_png_cache) > 32:
+            while len(self._contour_png_cache) > 128:
                 self._contour_png_cache.popitem(last=False)
         return png_out
 
@@ -3107,6 +3262,11 @@ class IconEuEngine:
         diff_f = diff.astype(np.float32, copy=False)
         valid = np.isfinite(diff_f)
         if not np.any(valid):
+            with self._mem_lock:
+                self._contour_png_cache[ckey] = base_mod._EMPTY_PNG_1X1
+                self._contour_png_cache.move_to_end(ckey)
+                while len(self._contour_png_cache) > 128:
+                    self._contour_png_cache.popitem(last=False)
             return base_mod._EMPTY_PNG_1X1
 
         sigma = 1.4 if mode == "det" else 1.0
@@ -3121,6 +3281,11 @@ class IconEuEngine:
         act_neg = [lv for lv in neg_lv if fmin < lv < fmax]
         act_pos = [lv for lv in pos_lv if fmin < lv < fmax]
         if not act_neg and not act_pos:
+            with self._mem_lock:
+                self._contour_png_cache[ckey] = base_mod._EMPTY_PNG_1X1
+                self._contour_png_cache.move_to_end(ckey)
+                while len(self._contour_png_cache) > 128:
+                    self._contour_png_cache.popitem(last=False)
             return base_mod._EMPTY_PNG_1X1
 
         ny, nx = sm.shape
@@ -3144,12 +3309,14 @@ class IconEuEngine:
                 csp = ax.contour(sm, levels=act_pos, colors="#991b1b", linewidths=1.15 * sc, alpha=0.9)
                 for txt in ax.clabel(csp, inline=True, inline_spacing=4, fmt="%+g", fontsize=8.4 * sc, colors="#991b1b"):
                     txt.set_path_effects([pe.withStroke(linewidth=2.3 * sc, foreground="white", alpha=0.92)])
-            png_out = base_mod.encode_mpl_canvas_png(canvas)
+            canvas.draw()
+            rgba_out = np.asarray(canvas.buffer_rgba()).copy()
+        png_out = base_mod._encode_rgba_bytes_png(rgba_out)
 
         with self._mem_lock:
             self._contour_png_cache[ckey] = png_out
             self._contour_png_cache.move_to_end(ckey)
-            while len(self._contour_png_cache) > 32:
+            while len(self._contour_png_cache) > 128:
                 self._contour_png_cache.popitem(last=False)
         return png_out
 
@@ -3302,6 +3469,16 @@ class IconEuEngine:
         else:
             rgba = base_mod.apply_colormap_rgba(field, legend["stops"], cutoff=eff_cutoff)
             img_tmp = base_mod.resample_rgba_bbox(rgba, fx0, fy0, fx1, fy1, rw, rh)
+            if not (param == "snowlmt" and mode == "det"):
+                buf = io.BytesIO()
+                img_tmp.save(buf, format="PNG", compress_level=1)
+                result = (buf.getvalue(), legend)
+                with self._mem_lock:
+                    self._overlay_png_cache[okey] = result
+                    self._overlay_png_cache.move_to_end(okey)
+                    while len(self._overlay_png_cache) > 128:
+                        self._overlay_png_cache.popitem(last=False)
+                return result
             rgba_hi = np.asarray(img_tmp, dtype=np.uint8).copy()
 
         if param == "snowlmt" and mode == "det":
@@ -3320,7 +3497,7 @@ class IconEuEngine:
         with self._mem_lock:
             self._overlay_png_cache[okey] = result
             self._overlay_png_cache.move_to_end(okey)
-            while len(self._overlay_png_cache) > 48:
+            while len(self._overlay_png_cache) > 128:
                 self._overlay_png_cache.popitem(last=False)
         return result
 
@@ -3567,6 +3744,16 @@ class IconEuEngine:
         else:
             rgba = base_mod.apply_colormap_rgba(field, legend["stops"], cutoff=eff_cutoff)
             img_tmp = base_mod.resample_rgba_bbox(rgba, fx0, fy0, fx1, fy1, rw, rh)
+            if not (param == "snowlmt" and mode == "det"):
+                buf = io.BytesIO()
+                img_tmp.save(buf, format="PNG", compress_level=1)
+                result = (buf.getvalue(), legend)
+                with self._mem_lock:
+                    self._overlay_png_cache[okey] = result
+                    self._overlay_png_cache.move_to_end(okey)
+                    while len(self._overlay_png_cache) > 128:
+                        self._overlay_png_cache.popitem(last=False)
+                return result
             rgba_hi = np.asarray(img_tmp, dtype=np.uint8).copy()
 
         if param == "snowlmt" and mode == "det":
@@ -3585,7 +3772,7 @@ class IconEuEngine:
         with self._mem_lock:
             self._overlay_png_cache[okey] = result
             self._overlay_png_cache.move_to_end(okey)
-            while len(self._overlay_png_cache) > 48:
+            while len(self._overlay_png_cache) > 128:
                 self._overlay_png_cache.popitem(last=False)
         return result
 
@@ -4152,15 +4339,17 @@ class IconEuEngine:
         ]
         aligned_from = newest_rid if any(a > 0 for a in align_hs) else None
 
+        files_by_run = [self._list_run_files(rid) for rid in all_runs]
         det_bases: List[Optional[float]] = []
         eps_bases: List[Optional[np.ndarray]] = []
-        for rid, ah in zip(all_runs, align_hs):
+        for idx_r, (rid, ah) in enumerate(zip(all_runs, align_hs)):
             db: Optional[float] = None
             eb: Optional[np.ndarray] = None
+            fs_r = files_by_run[idx_r]
             if ah > 0 and ah <= 120:
-                if ah % 3 == 0 and self.is_det_cached(rid, param, ah):
+                if ah % 3 == 0 and self.is_det_cached(rid, param, ah, files_set=fs_r):
                     db = float(self.get_det_grid(rid, param, ah)[rd, cd])
-                if eps_supported and ah % 6 == 0 and self.is_eps_cached(rid, param, ah):
+                if eps_supported and ah % 6 == 0 and self.is_eps_cached(rid, param, ah, files_set=fs_r):
                     eb = self.get_eps_grid(rid, param, ah)[:, re_, ce_].astype(np.float64)
             det_bases.append(db)
             eps_bases.append(eb)
@@ -4170,7 +4359,7 @@ class IconEuEngine:
             ah = align_hs[idx_r]
             if rh < 0 or rh > 120 or rh % 3 != 0 or (param in ("gust6h", "gust24h", "sun12h", "sun24h") and rh <= 0):
                 return None
-            if not self.is_det_cached(rid, param, rh):
+            if not self.is_det_cached(rid, param, rh, files_set=files_by_run[idx_r]):
                 return None
             if ah > 0:
                 if rh == ah:
@@ -4189,7 +4378,7 @@ class IconEuEngine:
             ah = align_hs[idx_r]
             if rh < 0 or rh > 120 or rh % 6 != 0 or (param in ("gust6h", "gust24h", "sun12h", "sun24h") and rh <= 0):
                 return None
-            if not self.is_eps_cached(rid, param, rh, gust_fast=gust_fast):
+            if not self.is_eps_cached(rid, param, rh, gust_fast=gust_fast, files_set=files_by_run[idx_r]):
                 return None
             if ah > 0:
                 if rh == ah:
@@ -4269,7 +4458,7 @@ class IconEuEngine:
                 d_pt = _fmt(sum(det_fin_h) / len(det_fin_h)) if det_fin_h else None
                 e_mean = e_p10 = e_p50 = e_p90 = e_prob = None
                 e_members: Optional[List[Optional[float]]] = None
-                if len(eps_vecs_h) == len(all_runs) and eps_vecs_h:
+                if eps_vecs_h:
                     pvh = np.concatenate(eps_vecs_h, axis=0)
                     valid_h = pvh[np.isfinite(pvh)]
                     if valid_h.size:
@@ -4396,12 +4585,17 @@ class IconEuEngine:
                     continue
                 if p == "sun24h":
                     tasks += [("eps", "sun3h", sh) for sh in range(3, sun_eps_max + 1, 3)]
-                elif p in ("gust6h", "gust24h"):
+                elif p == "gust24h":
+                    # gust24h benötigt zwingend alle 6h-Blöcke
+                    tasks += [("eps", "gust6h", h) for h in range(6, max_h + 1, 6)]
+                elif p == "gust6h":
                     tasks += [("eps", "gust6h", h) for h in range(e_step, max_h + 1, e_step)]
                 elif p in base_mod.PREC_INTERVAL_WINDOWS:
-                    tasks += [("eps", "tot_prec", h) for h in range(0, max_h + 1, e_step)]
+                    w_step = 6 if (e_step > 6 and base_mod.PREC_INTERVAL_WINDOWS[p] <= 6) else e_step
+                    tasks += [("eps", "tot_prec", h) for h in range(0, max_h + 1, w_step)]
                 elif p in base_mod.SNOW_INTERVAL_WINDOWS:
-                    tasks += [("eps", "snow_prec", h) for h in range(0, max_h + 1, e_step)]
+                    w_step = 6 if (e_step > 6 and base_mod.SNOW_INTERVAL_WINDOWS[p] <= 6) else e_step
+                    tasks += [("eps", "snow_prec", h) for h in range(0, max_h + 1, w_step)]
                 else:
                     tasks += [("eps", p, h) for h in range(0, max_h + 1, e_step)]
             deduped = list(dict.fromkeys(tasks))
@@ -4441,12 +4635,17 @@ class IconEuEngine:
                 u00_sub = [h for h in u00_all if h <= max_h]
                 sun_max = max(u00_sub) if u00_sub else max_h
                 return f"EPS {EU_PARAM_CONFIG[p]['label']} (00 UTC bis +{sun_max}h, 40 Member)", [("eps", "sun3h", sh) for sh in range(3, sun_max + 1, 3)]
+            if p == "gust24h":
+                hrs = list(range(6, max_h + 1, 6))
+                return f"EPS {EU_PARAM_CONFIG[p]['label']} 6h-Blöcke (0–{max_h}h, 40 Member)", [("eps", "gust6h", h) for h in hrs]
+            if p in ("prec6h", "snow6h"):
+                bp = "tot_prec" if p == "prec6h" else "snow_prec"
+                hrs = list(range(0, max_h + 1, 6))
+                return f"EPS {EU_PARAM_CONFIG[p]['label']} 6h-Blöcke (0–{max_h}h, 40 Member)", [("eps", bp, h) for h in hrs]
             if p in base_mod.PREC_INTERVAL_WINDOWS:
                 p = "tot_prec"
             elif p in base_mod.SNOW_INTERVAL_WINDOWS:
                 p = "snow_prec"
-            elif p == "gust24h":
-                p = "gust6h"
             hrs = list(range(12, max_h + 1, 12)) if p == "gust6h" else list(range(0, max_h + 1, 12))
             return f"EPS {EU_PARAM_CONFIG[p]['label']} 12h (0–{max_h}h, 40 Member)", [("eps", p, h) for h in hrs]
         if scope == "param_eps":
@@ -4643,6 +4842,7 @@ class IconEuEngine:
                             progress_cb=_eps_sun_prog,
                             hour_done_cb=_eps_sun_hour_done,
                             enforce_cache=False,
+                            return_arrays=False,
                         )
                         self.enforce_cache_limit(keep_run_id=run_id)
 
@@ -4722,20 +4922,23 @@ class IconEuEngine:
                 self.preload_status["current_item"] = f"Fehler: {exc}"
                 print(f"[ICON-EU Preload] Fehler: {exc}", flush=True)
             finally:
-                self.preload_status["elapsed_s"] = round(time.time() - t0, 1)
-                self.preload_status["cache_mb"] = self.enforce_cache_limit(keep_run_id=run_id)
-                self.preload_status["running"] = False
+                base_mod.unregister_protected_run(self.cache_dir.name, base_mod.run_to_slug(run_id))
+                with self._status_lock:
+                    self.preload_status["elapsed_s"] = round(time.time() - t0, 1)
+                    self.preload_status["cache_mb"] = self.enforce_cache_limit(keep_run_id=run_id)
+                    self.preload_status["running"] = False
                 self._preload_lock.release()
 
+        base_mod.register_protected_run(self.cache_dir.name, base_mod.run_to_slug(run_id))
         threading.Thread(target=worker, daemon=True).start()
-        return {"ok": True, "status": dict(self.preload_status)}
+        return {"ok": True, "status": self._get_status_snapshot()}
 
     def cancel_preload_job(self) -> Dict[str, Any]:
         self._preload_cancel.set()
-        return {"ok": True, "status": dict(self.preload_status)}
+        return {"ok": True, "status": self._get_status_snapshot()}
 
     def get_preload_status(self, run_id: str, gust_fast: bool = False) -> Dict[str, Any]:
-        st = dict(self.preload_status)
+        st = self._get_status_snapshot()
         cache_mb = self.get_cache_mb()
         st["cache_mb"] = cache_mb
         st["max_cache_mb"] = MAX_CACHE_MB

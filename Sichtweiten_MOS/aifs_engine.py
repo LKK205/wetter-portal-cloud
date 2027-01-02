@@ -48,6 +48,7 @@ import urllib.request
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 import eccodes
+import ecmwf_http
 import grib_mp_worker
 import matplotlib.patheffects as pe
 import numpy as np
@@ -78,16 +79,14 @@ AIFS_MAX_AVAILABLE_RUNS = 6
 AIFS_DOWNLOAD_WORKERS = 16
 AIFS_USER_AGENT = "WetterPortal-AIFS/1.0"
 
-_AIFS_HTTP_POOL = (
-    base_mod.urllib3.PoolManager(
-        num_pools=4,
-        maxsize=24,
-        retries=False,
-        headers={"User-Agent": AIFS_USER_AGENT, "Accept-Encoding": "identity"},
-    )
-    if getattr(base_mod, "_HAS_URLLIB3", False) and getattr(base_mod, "urllib3", None) is not None
-    else None
+_AIFS_CLIENT = ecmwf_http.EcmwfMirrorClient(
+    AIFS_MIRRORS,
+    user_agent=AIFS_USER_AGENT,
+    label="ECMWF AIFS",
+    maxsize=36,
 )
+_SOLAR_CS_6H_CACHE: "OrderedDict[Tuple[int, int, int, int, int], Tuple[np.ndarray, np.ndarray, float]]" = OrderedDict()
+_SOLAR_CS_6H_LOCK = threading.Lock()
 
 # Exakt gleicher Europa-Ausschnitt wie ICON-EU (Zeile 0 = Nord / EU_LAT_MAX)
 EU_LAT_MIN = eu_mod.EU_LAT_MIN
@@ -514,8 +513,11 @@ def _atomic_save_npy(path: pathlib.Path, arr: np.ndarray) -> None:
     base_mod._atomic_save_npy(path, arr)
 
 
-def _decode_aifs_europe(raw_bytes: bytes) -> np.ndarray:
-    """Dekodiert eine globale 0.25°-ECMWF-AIFS-GRIB2-Nachricht auf das exakte Europa-Gitter (66x109)."""
+def _decode_aifs_europe(raw_bytes: bytes, return_units: bool = False) -> Any:
+    """Dekodiert eine globale 0.25°-ECMWF-AIFS-GRIB2-Nachricht auf das exakte Europa-Gitter (66x109).
+
+    Schneidet zuerst die benötigten Europa-Zeilen/-Spalten aus, bevor float32/NaN-Maskierung erfolgt.
+    """
     gid = eccodes.codes_new_from_message(raw_bytes)
     try:
         ni = int(eccodes.codes_get_long(gid, "Ni"))
@@ -525,6 +527,12 @@ def _decode_aifs_europe(raw_bytes: bytes) -> np.ndarray:
         lon0 = float(eccodes.codes_get_double(gid, "longitudeOfFirstGridPointInDegrees"))
         dlat = float(eccodes.codes_get_double(gid, "jDirectionIncrementInDegrees"))
         dlon = float(eccodes.codes_get_double(gid, "iDirectionIncrementInDegrees"))
+        units = ""
+        if return_units:
+            try:
+                units = str(eccodes.codes_get_string(gid, "units") or "").strip().lower()
+            except Exception:
+                units = ""
         has_bitmap = False
         missing_val = 9999.0
         try:
@@ -533,11 +541,6 @@ def _decode_aifs_europe(raw_bytes: bytes) -> np.ndarray:
                 missing_val = float(eccodes.codes_get_double(gid, "missingValue"))
         except Exception:
             has_bitmap = False
-
-        vals = eccodes.codes_get_values(gid).astype(np.float32, copy=False)
-        if has_bitmap:
-            vals = np.where(vals == missing_val, np.nan, vals)
-        arr2d = vals.reshape(nj, ni)
 
         if lat0 >= lat1:
             r_frac = (lat0 - AIFS_LATS) / dlat
@@ -552,12 +555,36 @@ def _decode_aifs_europe(raw_bytes: bytes) -> np.ndarray:
         c_frac = ((AIFS_LONS - lon0) % 360.0) / dlon
         c_idx = np.round(c_frac).astype(np.int32) % ni
 
-        row_lo = arr2d[r_lo][:, c_idx]
-        row_hi = arr2d[r_hi][:, c_idx]
+        arr2d = eccodes.codes_get_values(gid).reshape(nj, ni)
+        row_lo = arr2d[r_lo][:, c_idx].astype(np.float32, copy=True)
+        row_hi = arr2d[r_hi][:, c_idx].astype(np.float32, copy=True)
+        if has_bitmap:
+            mv = np.float32(missing_val)
+            row_lo[row_lo == mv] = np.nan
+            row_hi[row_hi == mv] = np.nan
         out = (w_lo * row_lo + w_hi * row_hi).astype(np.float32)
+        if return_units:
+            return out, units
         return out
     finally:
         eccodes.codes_release(gid)
+
+
+def _normalize_grib_units(arr: np.ndarray, kind: str, units: str) -> np.ndarray:
+    u = (units or "").strip().lower()
+    if kind in ("tp", "sf"):
+        if u in ("m", "m of water equivalent"):
+            return (arr * np.float32(1000.0)).astype(np.float32)
+        return arr
+    if kind == "tcc":
+        if u in ("(0 - 1)", "0-1", "proportion", "1"):
+            return (arr * np.float32(100.0)).astype(np.float32)
+        if u == "" and np.any(np.isfinite(arr)):
+            mx = float(np.nanmax(arr))
+            if 0.0 < mx <= 1.05:
+                return (arr * np.float32(100.0)).astype(np.float32)
+        return arr
+    return arr
 
 
 def _compute_solar_clearsky_6h(
@@ -569,6 +596,12 @@ def _compute_solar_clearsky_6h(
 ) -> Tuple[np.ndarray, np.ndarray, float]:
     """Berechnet für den 6h-Block (utc_end_dt - 6h, utc_end_dt]:
     (astro_hours [h mit WMO-Clear-Sky DNI >= 120 W/m²], ghi_cs_mean [W/m² Haurwitz], max_elev_deg)."""
+    ckey = (utc_end_dt.month, utc_end_dt.day, utc_end_dt.hour, lats_2d.shape[0], lats_2d.shape[1])
+    with _SOLAR_CS_6H_LOCK:
+        hit = _SOLAR_CS_6H_CACHE.get(ckey)
+        if hit is not None:
+            _SOLAR_CS_6H_CACHE.move_to_end(ckey)
+            return hit
     corners_lat = np.array([lats_2d[0, 0], lats_2d[0, -1], lats_2d[-1, 0], lats_2d[-1, -1]], dtype=np.float32)
     corners_lon = np.array([lons_2d[0, 0], lons_2d[0, -1], lons_2d[-1, 0], lons_2d[-1, -1]], dtype=np.float32)
     c_sin_lat = np.sin(np.deg2rad(corners_lat))
@@ -606,38 +639,50 @@ def _compute_solar_clearsky_6h(
 
     zeros = np.zeros_like(lats_2d, dtype=np.float32)
     if not any_daylight:
-        return zeros, zeros, 0.0
+        res = (zeros, zeros, 0.0)
+        with _SOLAR_CS_6H_LOCK:
+            _SOLAR_CS_6H_CACHE[ckey] = res
+            while len(_SOLAR_CS_6H_CACHE) > 256:
+                _SOLAR_CS_6H_CACHE.popitem(last=False)
+        return res
 
-    p_ratio = np.exp(-np.clip(np.where(np.isfinite(hsurf_2d), hsurf_2d, 0.0), 0.0, 5000.0) / 8434.0).astype(np.float32)
-    lat_r = np.deg2rad(lats_2d).astype(np.float32)
+    p_ratio = np.exp(-np.clip(np.where(np.isfinite(hsurf_2d), hsurf_2d, 0.0), 0.0, 5000.0) / np.float32(8434.0)).astype(np.float32)
+    lats_f = lats_2d.astype(np.float32, copy=False)
+    lons_f = lons_2d.astype(np.float32, copy=False)
+    lat_r = np.deg2rad(lats_f)
     sin_lat = np.sin(lat_r)
     cos_lat = np.cos(lat_r)
-    astro_h = np.zeros_like(lats_2d, dtype=np.float32)
-    ghi_cs_sum = np.zeros_like(lats_2d, dtype=np.float32)
+    astro_h = np.zeros_like(lats_f, dtype=np.float32)
+    ghi_cs_sum = np.zeros_like(lats_f, dtype=np.float32)
     max_sin = 0.0
-    dt_h = 6.0 / n_sub
+    dt_h = np.float32(6.0 / n_sub)
+    inv_n = np.float32(1.0 / n_sub)
 
     for doy, hour_utc, eqtime, decl in sub_params:
-        tst = hour_utc * 60.0 + eqtime + 4.0 * lons_2d
-        ha = np.deg2rad(tst / 4.0 - 180.0).astype(np.float32)
-        sin_a = sin_lat * math.sin(decl) + cos_lat * math.cos(decl) * np.cos(ha)
+        tst = np.float32(hour_utc * 60.0 + eqtime) + np.float32(4.0) * lons_f
+        ha = np.deg2rad(tst * np.float32(0.25) - np.float32(180.0))
+        sin_a = sin_lat * np.float32(math.sin(decl)) + cos_lat * np.float32(math.cos(decl)) * np.cos(ha)
         cur_max = float(np.nanmax(sin_a))
         if cur_max > max_sin:
             max_sin = cur_max
-        up = sin_a > 0.010
+        up = sin_a > np.float32(0.010)
         if not np.any(up):
             continue
         sa_u = sin_a[up]
-        elev_deg = np.rad2deg(np.arcsin(np.clip(sa_u, 0.010, 1.0)))
-        am = p_ratio[up] / (sa_u + 0.50572 * np.power(elev_deg + 6.07995, -1.6364))
-        ecc = 1.0 + 0.033 * math.cos(2.0 * math.pi * doy / 365.0)
-        dni_cs = (1361.0 * ecc) * np.power(0.7, np.power(np.clip(am, 0.5, 38.0), 0.678))
-        astro_h[up] += (dni_cs >= 120.0).astype(np.float32) * dt_h
-        # Haurwitz-Clear-Sky-GHI (korrigiert um Erdbahn-Exzentrizität)
-        ghi_cs_inst = (1098.0 * ecc) * sa_u * np.exp(-0.059 / np.maximum(sa_u, 0.02))
-        ghi_cs_sum[up] += ghi_cs_inst / n_sub
+        elev_deg = np.rad2deg(np.arcsin(np.clip(sa_u, np.float32(0.010), np.float32(1.0))))
+        am = p_ratio[up] / (sa_u + np.float32(0.50572) * np.power(elev_deg + np.float32(6.07995), np.float32(-1.6364)))
+        ecc = np.float32(1.0 + 0.033 * math.cos(2.0 * math.pi * doy / 365.0))
+        dni_cs = (np.float32(1361.0) * ecc) * np.power(np.float32(0.7), np.power(np.clip(am, np.float32(0.5), np.float32(38.0)), np.float32(0.678)))
+        astro_h[up] += (dni_cs >= np.float32(120.0)).astype(np.float32) * dt_h
+        ghi_cs_inst = (np.float32(1098.0) * ecc) * sa_u * np.exp(np.float32(-0.059) / np.maximum(sa_u, np.float32(0.02)))
+        ghi_cs_sum[up] += ghi_cs_inst * inv_n
 
-    return astro_h, ghi_cs_sum, math.degrees(math.asin(max(0.0, min(1.0, max_sin))))
+    res = (astro_h, ghi_cs_sum, math.degrees(math.asin(max(0.0, min(1.0, max_sin)))))
+    with _SOLAR_CS_6H_LOCK:
+        _SOLAR_CS_6H_CACHE[ckey] = res
+        while len(_SOLAR_CS_6H_CACHE) > 256:
+            _SOLAR_CS_6H_CACHE.popitem(last=False)
+    return res
 
 
 def _sun_6h_from_ssrd(
@@ -997,7 +1042,14 @@ def _build_legend_and_bins(
 
 
 class AifsEngine:
-    def __init__(self, base_dir: pathlib.Path, eu_engine: Optional[eu_mod.IconEuEngine] = None) -> None:
+    def __init__(
+        self,
+        base_dir: pathlib.Path,
+        eu_engine: Optional[eu_mod.IconEuEngine] = None,
+        skip_init_cache_check: bool = False,
+    ) -> None:
+        import weakref
+
         self.base_dir = base_dir.resolve()
         self.data_dir = self.base_dir / "data"
         self.cache_dir = self.base_dir / "cache" / "aifs"
@@ -1005,6 +1057,7 @@ class AifsEngine:
         self.cache_dir.mkdir(parents=True, exist_ok=True)
 
         self._eu_engine = eu_engine
+        self._eu_lock = threading.Lock()
         self.borders_path = self.data_dir / "europe_borders.geo.json"
         self.de_states_path = self.data_dir / "bundeslaender_de.geo.json"
         self._eu_grid_cache_path = self.data_dir / "icon_eu_grid_cache.npz"
@@ -1014,10 +1067,11 @@ class AifsEngine:
         self._land_aifs: Optional[np.ndarray] = None
         self._hsurf_hires: Optional[np.ndarray] = None
         self._land_hires: Optional[np.ndarray] = None
+        self._topo_from_fallback: bool = False
 
         self._preferred_mirror_idx = 0
         self._key_locks_guard = threading.Lock()
-        self._key_locks: Dict[str, threading.Lock] = {}
+        self._key_locks: "weakref.WeakValueDictionary[str, threading.Lock]" = weakref.WeakValueDictionary()
         self._run_lock = threading.Lock()
         self._active_run: Optional[str] = None
         self._available_runs: List[str] = []
@@ -1035,6 +1089,7 @@ class AifsEngine:
         self._overlay_png_cache: "OrderedDict[Tuple[Any, ...], Tuple[bytes, Dict[str, Any]]]" = OrderedDict()
         self._mpl_lock = threading.Lock()
         self._preload_lock = threading.Lock()
+        self._status_lock = threading.Lock()
         self._preload_cancel = threading.Event()
         self.preload_status: Dict[str, Any] = {
             "running": False,
@@ -1051,10 +1106,25 @@ class AifsEngine:
             "max_cache_mb": MAX_CACHE_MB,
             "error": "",
         }
-        try:
-            self.enforce_cache_limit()
-        except Exception:
-            pass
+        if not skip_init_cache_check:
+            try:
+                self.enforce_cache_limit()
+            except Exception:
+                pass
+
+    def _get_eu_engine(self) -> eu_mod.IconEuEngine:
+        with self._eu_lock:
+            if self._eu_engine is None:
+                self._eu_engine = eu_mod.IconEuEngine(self.base_dir, skip_init_cache_check=True)
+            return self._eu_engine
+
+    def _get_status_snapshot(self) -> Dict[str, Any]:
+        with self._status_lock:
+            return dict(self.preload_status)
+
+    def _update_status(self, **kwargs: Any) -> None:
+        with self._status_lock:
+            self.preload_status.update(kwargs)
 
     def _get_lock(self, key: str) -> threading.Lock:
         with self._key_locks_guard:
@@ -1068,19 +1138,23 @@ class AifsEngine:
 
     def _ensure_topo(self) -> Tuple[np.ndarray, np.ndarray]:
         with self._topo_lock:
-            if self._hsurf_aifs is not None and self._land_aifs is not None:
+            if (
+                self._hsurf_aifs is not None
+                and self._land_aifs is not None
+                and (not self._topo_from_fallback or not self._eu_grid_cache_path.exists())
+            ):
                 return self._hsurf_aifs, self._land_aifs
 
             hsurf_hi: Optional[np.ndarray] = None
             land_hi: Optional[np.ndarray] = None
             if self._eu_grid_cache_path.exists():
                 try:
-                    z = np.load(self._eu_grid_cache_path)
-                    hsurf_hi = z["hsurf_grid"].astype(np.float32)
-                    land_hi = z["fr_land_grid"].astype(np.float32)
+                    with np.load(self._eu_grid_cache_path) as z:
+                        hsurf_hi = z["hsurf_grid"].astype(np.float32)
+                        land_hi = z["fr_land_grid"].astype(np.float32)
                 except Exception:
                     hsurf_hi = None
-            elif self._eu_engine is not None:
+            if hsurf_hi is None and self._eu_engine is not None:
                 try:
                     g = self._eu_engine.ensure_grid_cache()
                     hsurf_hi = g["hsurf_grid"].astype(np.float32)
@@ -1096,9 +1170,11 @@ class AifsEngine:
                 c_idx = np.clip(np.round((AIFS_LONS - EU_LON_MIN) / (EU_LON_MAX - EU_LON_MIN) * (nx_hi - 1)), 0, nx_hi - 1).astype(np.int32)
                 self._hsurf_aifs = np.where(np.isfinite(hsurf_hi[np.ix_(r_idx, c_idx)]), hsurf_hi[np.ix_(r_idx, c_idx)], 0.0).astype(np.float32)
                 self._land_aifs = (land_hi[np.ix_(r_idx, c_idx)] >= 0.5)
+                self._topo_from_fallback = False
             else:
                 self._hsurf_aifs = np.zeros((AIFS_NY, AIFS_NX), dtype=np.float32)
                 self._land_aifs = np.ones((AIFS_NY, AIFS_NX), dtype=bool)
+                self._topo_from_fallback = True
             return self._hsurf_aifs, self._land_aifs
 
     def _lookup_point_topo(self, lat: float, lon: float) -> Tuple[Optional[float], bool]:
@@ -1121,11 +1197,21 @@ class AifsEngine:
         bbox: Optional[Tuple[float, float, float, float]] = None,
         out_w: int = 1000,
     ) -> bytes:
-        if self._eu_engine is not None:
-            return self._eu_engine.render_relief_png(bbox=bbox, out_w=out_w)
-        tmp_eu = eu_mod.IconEuEngine(self.base_dir)
-        self._eu_engine = tmp_eu
-        return tmp_eu.render_relief_png(bbox=bbox, out_w=out_w)
+        return self._get_eu_engine().render_relief_png(bbox=bbox, out_w=out_w)
+
+    def relief_etag(
+        self,
+        bbox: Optional[Tuple[float, float, float, float]] = None,
+        out_w: int = 1000,
+    ) -> str:
+        return self._get_eu_engine().relief_etag(bbox=bbox, out_w=out_w)
+
+    def render_relief_png_with_etag(
+        self,
+        bbox: Optional[Tuple[float, float, float, float]] = None,
+        out_w: int = 1000,
+    ) -> Tuple[bytes, str]:
+        return self._get_eu_engine().render_relief_png_with_etag(bbox=bbox, out_w=out_w)
 
     # ---------------- Gemeinsames 12-GB-Cache-Limit ----------------
 
@@ -1155,7 +1241,10 @@ class AifsEngine:
                 for run_dir in model_dir.iterdir():
                     if not run_dir.is_dir():
                         continue
-                    is_keep = bool(keep_slug and model_dir == self.cache_dir and run_dir.name == keep_slug)
+                    is_keep = bool(
+                        (keep_slug and model_dir == self.cache_dir and run_dir.name == keep_slug)
+                        or base_mod._is_run_protected(model_dir.name, run_dir.name)
+                    )
                     bucket = keep_files if is_keep else other_files
                     for f in run_dir.iterdir():
                         if f.is_file() and f.name not in PROTECTED_CACHE_FILES and not f.name.endswith(base_mod._TEMP_CACHE_SUFFIXES):
@@ -1208,18 +1297,30 @@ class AifsEngine:
                     self._eps_raw_cache,
                     self._eps_ssrd_cache,
                     self._eps_summary_cache,
-                    self._contour_png_cache,
-                    self._overlay_png_cache,
                 ):
                     for k in [k for k in cache if k[0] != keep_run_id]:
                         del cache[k]
+                for cache in (self._contour_png_cache, self._overlay_png_cache):
+                    for k in list(cache.keys()):
+                        drop = False
+                        if isinstance(k, tuple) and k:
+                            if k[0] == "std" and len(k) > 1:
+                                drop = (k[1] != keep_run_id)
+                            elif k[0] in ("mean", "merge") and len(k) > 1 and isinstance(k[1], tuple):
+                                drop = any(r != keep_run_id for r in k[1])
+                            elif k[0] == "diff" and len(k) > 2:
+                                drop = (k[1] != keep_run_id or k[2] != keep_run_id)
+                            elif k[0] != keep_run_id:
+                                drop = True
+                        if drop:
+                            del cache[k]
 
     def _put_det_mem(self, run_id: str, param: str, hour: int, arr: np.ndarray) -> None:
         key = (run_id, param, int(hour))
         with self._mem_lock:
             self._det_mem_cache[key] = arr
             self._det_mem_cache.move_to_end(key)
-            while len(self._det_mem_cache) > 96:
+            while len(self._det_mem_cache) > 160:
                 self._det_mem_cache.popitem(last=False)
 
     def _get_det_mem(self, run_id: str, param: str, hour: int) -> Optional[np.ndarray]:
@@ -1232,10 +1333,11 @@ class AifsEngine:
 
     def _put_eps_raw_mem(self, run_id: str, param: str, hour: int, arr: np.ndarray) -> None:
         key = (run_id, param, int(hour))
+        stored = arr.astype(np.float16, copy=False) if arr.dtype != np.float16 else arr
         with self._mem_lock:
-            self._eps_raw_cache[key] = arr
+            self._eps_raw_cache[key] = stored
             self._eps_raw_cache.move_to_end(key)
-            while len(self._eps_raw_cache) > 12:
+            while len(self._eps_raw_cache) > 96:
                 self._eps_raw_cache.popitem(last=False)
 
     def _get_eps_raw_mem(self, run_id: str, param: str, hour: int) -> Optional[np.ndarray]:
@@ -1244,7 +1346,7 @@ class AifsEngine:
             arr = self._eps_raw_cache.get(key)
             if arr is not None:
                 self._eps_raw_cache.move_to_end(key)
-            return arr
+        return arr.astype(np.float32) if arr is not None else None
 
     def _put_eps_summary_mem(
         self,
@@ -1254,7 +1356,7 @@ class AifsEngine:
         with self._mem_lock:
             self._eps_summary_cache[key] = summary
             self._eps_summary_cache.move_to_end(key)
-            while len(self._eps_summary_cache) > 128:
+            while len(self._eps_summary_cache) > 192:
                 self._eps_summary_cache.popitem(last=False)
 
     def _get_eps_summary(
@@ -1271,17 +1373,28 @@ class AifsEngine:
                 self._eps_summary_cache.move_to_end(key)
                 return hit
 
-        run_dir = self._run_dir(run_id)
-        sum_stem = f"{param}_h{int(hour):03d}"
-        disk_hit = base_mod.load_eps_summary(run_dir, sum_stem)
-        if disk_hit is not None:
-            self._put_eps_summary_mem(key, disk_hit)
-            return disk_hit
+        lock = self._get_lock(f"aifs:epssum:{run_id}:{param}:{int(hour)}")
+        with lock:
+            with self._mem_lock:
+                hit = self._eps_summary_cache.get(key)
+                if hit is not None:
+                    self._eps_summary_cache.move_to_end(key)
+                    return hit
+            run_dir = self._run_dir(run_id, create=False)
+            sum_stem = f"{param}_h{int(hour):03d}"
+            disk_hit = base_mod.load_eps_summary(run_dir, sum_stem)
+            if disk_hit is not None:
+                self._put_eps_summary_mem(key, disk_hit)
+                return disk_hit
 
-        stack = self.get_eps_grid(run_id, param, hour)
-        summary = base_mod.compute_and_save_eps_summary(run_dir, sum_stem, stack)
-        self._put_eps_summary_mem(key, summary)
-        return summary
+            stack = self.get_eps_grid(run_id, param, hour)
+            if int(hour) == 0 and param in ("tot_prec", "snow_prec", "sun6h", "sun12h", "sun24h"):
+                summary = base_mod.fast_nan_stats(stack)
+                summary = tuple(a.astype(np.float16) for a in summary)  # type: ignore[assignment]
+            else:
+                summary = base_mod.compute_and_save_eps_summary(self._run_dir(run_id), sum_stem, stack)
+            self._put_eps_summary_mem(key, summary)
+            return summary
 
     def get_cache_inventory(self) -> Dict[str, Any]:
         current_slug = base_mod.run_to_slug(self._active_run) if self._active_run else None
@@ -1354,61 +1467,16 @@ class AifsEngine:
         retries: int = 3,
         cancel_event: Optional[threading.Event] = None,
     ) -> bytes:
-        last_err: Optional[Exception] = None
-        # Bei Byte-Range-Requests (Datei existiert laut .index) 2 äußere Durchläufe gegen kurzzeitige CDN-404s
-        max_rounds = 2 if byte_range is not None else 1
-        for round_idx in range(max_rounds):
-            if round_idx > 0:
-                time.sleep(2.0 * round_idx)
-            for m_idx, base_url in self._ordered_mirrors():
-                url = base_url + rel_path.lstrip("/")
-                for attempt in range(retries):
-                    if cancel_event is not None and cancel_event.is_set():
-                        raise InterruptedError("Preload abgebrochen")
-                    headers = {"User-Agent": AIFS_USER_AGENT}
-                    if byte_range is not None:
-                        headers["Range"] = f"bytes={byte_range[0]}-{byte_range[1]}"
-                    req = urllib.request.Request(url, headers=headers)
-                    try:
-                        with urllib.request.urlopen(req, timeout=timeout) as resp:
-                            data = resp.read()
-                        self._preferred_mirror_idx = m_idx
-                        return data
-                    except urllib.error.HTTPError as exc:
-                        last_err = exc
-                        if exc.code == 404:
-                            break  # Nicht auf diesem Mirror -> nächsten Mirror probieren
-                        if attempt < retries - 1:
-                            time.sleep(0.35 * (attempt + 1))
-                    except Exception as exc:
-                        last_err = exc
-                        if attempt < retries - 1:
-                            time.sleep(0.4 * (attempt + 1))
-        raise RuntimeError(f"ECMWF AIFS Download fehlgeschlagen ({rel_path}): {last_err}")
+        return _AIFS_CLIENT.fetch(
+            rel_path,
+            byte_range=byte_range,
+            timeout=timeout,
+            retries=retries,
+            cancel_event=cancel_event,
+        )
 
-    def _http_exists_rel(self, rel_path: str, timeout: int = 6) -> bool:
-        for m_idx, base_url in self._ordered_mirrors():
-            url = base_url + rel_path.lstrip("/")
-            try:
-                if _AIFS_HTTP_POOL is not None:
-                    resp = _AIFS_HTTP_POOL.request("HEAD", url, timeout=float(timeout))
-                    if resp.status in (200, 206):
-                        self._preferred_mirror_idx = m_idx
-                        return True
-                    if resp.status == 404:
-                        continue
-                    continue
-                req = urllib.request.Request(url, method="HEAD", headers={"User-Agent": AIFS_USER_AGENT})
-                with urllib.request.urlopen(req, timeout=timeout) as resp:
-                    if resp.status in (200, 206):
-                        self._preferred_mirror_idx = m_idx
-                        return True
-            except urllib.error.HTTPError as exc:
-                if exc.code == 404:
-                    continue
-            except Exception:
-                continue
-        return False
+    def _http_exists_rel(self, rel_path: str, timeout: int = 6, fast_404: bool = True) -> bool:
+        return _AIFS_CLIENT.exists_rel(rel_path, timeout=timeout, fast_404=fast_404)
 
     @staticmethod
     def _rel_path(run_id: str, kind: str, step: int, ext: str) -> str:
@@ -1485,7 +1553,8 @@ class AifsEngine:
         _num, off, ln = entries[0]
         rel_grib = self._rel_path(run_id, "oper", step, "grib2")
         raw = self._http_fetch(rel_grib, byte_range=(off, off + ln - 1), timeout=30, retries=3, cancel_event=cancel_event)
-        return _decode_aifs_europe(raw)
+        arr, units = _decode_aifs_europe(raw, return_units=True)
+        return _normalize_grib_units(arr, param_code, units)
 
     def _fetch_eps_var(
         self,
@@ -1503,44 +1572,40 @@ class AifsEngine:
         if not entries:
             raise RuntimeError(f"ECMWF AIFS-EPS Feld '{param_code}' fehlt in {run_id} +{step}h (pf).")
 
-        # Sortiere nach Byte-Offset und fasse nahtlos angrenzende Records bis 2,5 MB zusammen
-        by_off = sorted(entries, key=lambda t: t[1])
-        chunks: List[Tuple[int, int, List[Tuple[int, int, int]]]] = []
-        max_chunk = 2_500_000
-        for num, off, ln in by_off:
-            if chunks:
-                c_start, c_end, c_items = chunks[-1]
-                if off == c_end + 1 and (off + ln - c_start) <= max_chunk:
-                    chunks[-1] = (c_start, off + ln - 1, c_items + [(num, off - c_start, ln)])
-                    continue
-            chunks.append((off, off + ln - 1, [(num, 0, ln)]))
+        valid_entries = [(num, off, ln) for num, off, ln in entries if 1 <= num <= AIFS_EPS_MEMBERS]
+        chunks = ecmwf_http.coalesce_ranges(valid_entries, max_gap=65536, max_chunk=4 * 1024 * 1024)
 
         rel_grib = self._rel_path(run_id, "pf", step, "grib2")
         stack = np.full((AIFS_EPS_MEMBERS, AIFS_NY, AIFS_NX), np.nan, dtype=np.float32)
-        total_members = len(entries)
+        total_members = len(valid_entries)
         done_members = 0
         done_lock = threading.Lock()
 
-        def _fetch_chunk(chunk: Tuple[int, int, List[Tuple[int, int, int]]]) -> None:
+        def _fetch_chunk(chunk: Tuple[int, int, List[Tuple[Any, int, int]]]) -> None:
             nonlocal done_members
             c_start, c_end, c_items = chunk
             if cancel_event is not None and cancel_event.is_set():
                 raise InterruptedError("Preload abgebrochen")
             blob = self._http_fetch(rel_grib, byte_range=(c_start, c_end), timeout=35, retries=3, cancel_event=cancel_event)
             raw_items = [
-                (num, blob[rel_off : rel_off + ln])
-                for num, rel_off, ln in c_items
-                if 1 <= num <= AIFS_EPS_MEMBERS
+                (int(num), blob[off - c_start : off - c_start + ln])
+                for num, off, ln in c_items
+                if 1 <= int(num) <= AIFS_EPS_MEMBERS
             ]
-            # GIL-freie Multiprocessing-Dekodierung (verteilt auf <=4 Worker-Prozesse)
+            need_units = param_code in ("tp", "sf", "tcc")
             decoded = grib_mp_worker.decode_aifs_messages_parallel(
-                raw_items, AIFS_LATS, AIFS_LONS, use_mp=(len(raw_items) >= 2)
+                raw_items, AIFS_LATS, AIFS_LONS, use_mp=(len(raw_items) >= 2), return_units=need_units
             )
-            for num, arr_eu in decoded:
-                stack[num - 1] = arr_eu
-            if progress_cb is not None and c_items:
+            for item in decoded:
+                if need_units:
+                    num, arr_eu, units = item
+                    stack[num - 1] = _normalize_grib_units(arr_eu, param_code, units)
+                else:
+                    num, arr_eu = item
+                    stack[num - 1] = arr_eu
+            if progress_cb is not None and raw_items:
                 with done_lock:
-                    done_members += len(c_items)
+                    done_members += len(raw_items)
                     progress_cb(min(done_members, total_members), total_members)
 
         own_pool = pool is None
@@ -1643,9 +1708,10 @@ class AifsEngine:
     def find_latest_complete_run(self, force: bool = False) -> str:
         return self.list_complete_runs(force=force, limit=AIFS_MAX_AVAILABLE_RUNS)[0]
 
-    def _run_dir(self, run_id: str) -> pathlib.Path:
+    def _run_dir(self, run_id: str, create: bool = True) -> pathlib.Path:
         d = self.cache_dir / base_mod.run_to_slug(run_id)
-        d.mkdir(parents=True, exist_ok=True)
+        if create:
+            d.mkdir(parents=True, exist_ok=True)
         return d
 
     # ---------------- Cache-Prüfung & Hilfs-Stunden ----------------
@@ -1669,7 +1735,9 @@ class AifsEngine:
         return f"eps_{cache_key}_h{int(hour):03d}"
 
     def _list_run_files(self, run_id: str) -> set:
-        rd = self._run_dir(run_id)
+        rd = self._run_dir(run_id, create=False)
+        if not rd.exists():
+            return set()
         try:
             return set(os.listdir(rd))
         except OSError:
@@ -1793,9 +1861,12 @@ class AifsEngine:
             else:
                 path = self._det_path(run_id, "SUN_6H", sh)
                 if path.exists():
-                    arr = np.load(path)
-                    self._put_det_mem(run_id, "sun6h", sh, arr)
-                    out[sh] = arr
+                    arr = base_mod._safe_load_npy(path)
+                    if arr is not None:
+                        self._put_det_mem(run_id, "sun6h", sh, arr)
+                        out[sh] = arr
+                    else:
+                        missing.append(sh)
                 else:
                     missing.append(sh)
 
@@ -1813,9 +1884,12 @@ class AifsEngine:
                 else:
                     path = self._det_path(run_id, "SUN_6H", sh)
                     if path.exists():
-                        arr = np.load(path)
-                        self._put_det_mem(run_id, "sun6h", sh, arr)
-                        out[sh] = arr
+                        arr = base_mod._safe_load_npy(path)
+                        if arr is not None:
+                            self._put_det_mem(run_id, "sun6h", sh, arr)
+                            out[sh] = arr
+                        else:
+                            still_missing.append(sh)
                     else:
                         still_missing.append(sh)
             if not still_missing:
@@ -1970,17 +2044,22 @@ class AifsEngine:
         ck = AIFS_PARAM_CONFIG[param]["cache_key"]
         path = self._det_path(run_id, ck, h)
         if path.exists():
-            arr = np.load(path)
-            self._put_det_mem(run_id, param, h, arr)
-            return arr
+            arr = base_mod._safe_load_npy(path)
+            if arr is not None:
+                self._put_det_mem(run_id, param, h, arr)
+                return arr
 
         lock = self._get_lock(f"aifs:det:{run_id}:{ck}:{h}")
         base_mod._acquire_lock_cancellable(lock, cancel_event)
         try:
+            mem = self._get_det_mem(run_id, param, h)
+            if mem is not None:
+                return mem
             if path.exists():
-                arr = np.load(path)
-                self._put_det_mem(run_id, param, h, arr)
-                return arr
+                arr = base_mod._safe_load_npy(path)
+                if arr is not None:
+                    self._put_det_mem(run_id, param, h, arr)
+                    return arr
 
             if param == "t2m":
                 raw = self._fetch_det_var(run_id, h, "2t", cancel_event=cancel_event)
@@ -2074,20 +2153,25 @@ class AifsEngine:
         progress_cb: Optional[Callable[[int, int], None]] = None,
         hour_done_cb: Optional[Callable[[int], None]] = None,
         enforce_cache: bool = True,
+        return_arrays: bool = True,
     ) -> Dict[int, np.ndarray]:
         req_hours = sorted({int(sh) for sh in sub_hours if int(sh) >= 6 and int(sh) % 6 == 0})
         out: Dict[int, np.ndarray] = {}
         missing: List[int] = []
         run_dir = self._run_dir(run_id)
         for sh in req_hours:
+            if not return_arrays and base_mod.eps_cache_exists(run_dir, self._eps_stem("SUN_6H", sh)):
+                continue
             mem = self._get_eps_raw_mem(run_id, "sun6h", sh)
             if mem is not None:
-                out[sh] = mem
+                if return_arrays:
+                    out[sh] = mem
             else:
                 cached = base_mod.load_eps_stack(run_dir, self._eps_stem("SUN_6H", sh))
                 if cached is not None:
-                    self._put_eps_raw_mem(run_id, "sun6h", sh, cached)
-                    out[sh] = cached
+                    if return_arrays:
+                        self._put_eps_raw_mem(run_id, "sun6h", sh, cached)
+                        out[sh] = cached
                 else:
                     missing.append(sh)
 
@@ -2137,8 +2221,14 @@ class AifsEngine:
 
             if daylight_missing:
                 req_ssrd = sorted({sh for sh in daylight_missing} | {sh - 6 for sh in daylight_missing if sh > 6})
+                ssrd_refcount: Dict[int, int] = {}
+                for sh in daylight_missing:
+                    ssrd_refcount[sh] = ssrd_refcount.get(sh, 0) + 1
+                    if sh - 6 > 0:
+                        ssrd_refcount[sh - 6] = ssrd_refcount.get(sh - 6, 0) + 1
                 total_steps = len(req_ssrd)
                 ssrd_map: Dict[int, np.ndarray] = {0: zeros_stack}
+                saved_done: set = set()
                 for idx_k, k in enumerate(req_ssrd, start=1):
                     if cancel_event is not None and cancel_event.is_set():
                         raise InterruptedError("Preload abgebrochen")
@@ -2150,23 +2240,35 @@ class AifsEngine:
                     ssrd_map[k] = self._get_eps_ssrd(
                         run_id, k, workers=workers, cancel_event=cancel_event, progress_cb=_sub_cb
                     )
-                    # Sobald sh und sh-6 vorliegen, Block direkt berechnen und speichern
                     if k in solar_cache and (k - 6) in ssrd_map:
                         astro_h, ghi_cs = solar_cache[k]
                         sun_6h = _sun_6h_from_ssrd(ssrd_map[k - 6], ssrd_map[k], astro_h[None, :, :], ghi_cs[None, :, :])
                         base_mod.save_eps_stack(run_dir, self._eps_stem("SUN_6H", k), sun_6h)
-                        self._put_eps_raw_mem(run_id, "sun6h", k, sun_6h)
-                        out[k] = sun_6h
+                        if return_arrays:
+                            self._put_eps_raw_mem(run_id, "sun6h", k, sun_6h)
+                            out[k] = sun_6h
+                        saved_done.add(k)
+                        for ref_k in (k - 6, k):
+                            if ref_k > 0 and ref_k in ssrd_refcount:
+                                ssrd_refcount[ref_k] -= 1
+                                if ssrd_refcount[ref_k] <= 0:
+                                    ssrd_map.pop(ref_k, None)
                         if hour_done_cb is not None:
                             hour_done_cb(k)
 
                 for sh in daylight_missing:
-                    if sh not in out:
+                    if sh not in saved_done:
                         astro_h, ghi_cs = solar_cache[sh]
                         sun_6h = _sun_6h_from_ssrd(ssrd_map[sh - 6], ssrd_map[sh], astro_h[None, :, :], ghi_cs[None, :, :])
                         base_mod.save_eps_stack(run_dir, self._eps_stem("SUN_6H", sh), sun_6h)
-                        self._put_eps_raw_mem(run_id, "sun6h", sh, sun_6h)
-                        out[sh] = sun_6h
+                        if return_arrays:
+                            self._put_eps_raw_mem(run_id, "sun6h", sh, sun_6h)
+                            out[sh] = sun_6h
+                        for ref_k in (sh - 6, sh):
+                            if ref_k > 0 and ref_k in ssrd_refcount:
+                                ssrd_refcount[ref_k] -= 1
+                                if ssrd_refcount[ref_k] <= 0:
+                                    ssrd_map.pop(ref_k, None)
                         if hour_done_cb is not None:
                             hour_done_cb(sh)
 
@@ -2485,19 +2587,18 @@ class AifsEngine:
                 cutoff=eff_cutoff,
                 clamp_low=clamp_low,
             )
+            img = Image.fromarray(rgba_hi, mode="RGBA")
         else:
             rgba = base_mod.apply_colormap_rgba(field, legend["stops"], cutoff=eff_cutoff)
-            img_tmp = base_mod.resample_rgba_bbox(rgba, fx0, fy0, fx1, fy1, rw, rh)
-            rgba_hi = np.asarray(img_tmp, dtype=np.uint8).copy()
+            img = base_mod.resample_rgba_bbox(rgba, fx0, fy0, fx1, fy1, rw, rh)
 
-        img = Image.fromarray(rgba_hi, mode="RGBA")
         buf = io.BytesIO()
         img.save(buf, format="PNG", compress_level=1)
         out = (buf.getvalue(), legend)
         with self._mem_lock:
             self._overlay_png_cache[okey] = out
             self._overlay_png_cache.move_to_end(okey)
-            while len(self._overlay_png_cache) > 48:
+            while len(self._overlay_png_cache) > 160:
                 self._overlay_png_cache.popitem(last=False)
         return out
 
@@ -2530,7 +2631,7 @@ class AifsEngine:
         with self._mem_lock:
             self._contour_png_cache[ckey] = png_out
             self._contour_png_cache.move_to_end(ckey)
-            while len(self._contour_png_cache) > 32:
+            while len(self._contour_png_cache) > 256:
                 self._contour_png_cache.popitem(last=False)
         return png_out
 
@@ -2643,7 +2744,7 @@ class AifsEngine:
             vmax=vmax,
             cutoff=cutoff,
             palette=palette,
-            aligned_from_base=(align_b > 0),
+            aligned_from_base=(align_a > 0 or align_b > 0),
         )
         legend["ref_hour"] = ref_hour
         return diff, legend, eff_cut
@@ -2703,7 +2804,7 @@ class AifsEngine:
         with self._mem_lock:
             self._overlay_png_cache[okey] = out
             self._overlay_png_cache.move_to_end(okey)
-            while len(self._overlay_png_cache) > 48:
+            while len(self._overlay_png_cache) > 160:
                 self._overlay_png_cache.popitem(last=False)
         return out
 
@@ -2785,7 +2886,7 @@ class AifsEngine:
         with self._mem_lock:
             self._contour_png_cache[ckey] = png_out
             self._contour_png_cache.move_to_end(ckey)
-            while len(self._contour_png_cache) > 32:
+            while len(self._contour_png_cache) > 256:
                 self._contour_png_cache.popitem(last=False)
         return png_out
 
@@ -2898,7 +2999,7 @@ class AifsEngine:
         fx0, fy0, fx1, fy1, is_full = eu_mod.eu_parse_bbox_fractions(bbox)
         rw, rh = eu_mod.eu_compute_output_size(fx0, fy0, fx1, fy1, out_w=out_w)
         bbox_key = "full" if is_full else (round(fx0, 4), round(fy0, 4), round(fx1, 4), round(fy1, 4))
-        runs_key = tuple(dict.fromkeys([run_id] + [str(r).strip() for r in ref_run_ids if str(r or "").strip()][:4]))
+        runs_key = tuple(list(dict.fromkeys([run_id] + [str(r).strip() for r in ref_run_ids if str(r or "").strip()]))[:5])
         okey = (
             "mean", runs_key, param, int(hour), mode,
             None if threshold is None else round(float(threshold), 3),
@@ -2943,19 +3044,18 @@ class AifsEngine:
                 cutoff=eff_cutoff,
                 clamp_low=clamp_low,
             )
+            img = Image.fromarray(rgba_hi, mode="RGBA")
         else:
             rgba = base_mod.apply_colormap_rgba(field, legend["stops"], cutoff=eff_cutoff)
-            img_tmp = base_mod.resample_rgba_bbox(rgba, fx0, fy0, fx1, fy1, rw, rh)
-            rgba_hi = np.asarray(img_tmp, dtype=np.uint8).copy()
+            img = base_mod.resample_rgba_bbox(rgba, fx0, fy0, fx1, fy1, rw, rh)
 
-        img = Image.fromarray(rgba_hi, mode="RGBA")
         buf = io.BytesIO()
         img.save(buf, format="PNG", compress_level=1)
         out = (buf.getvalue(), legend)
         with self._mem_lock:
             self._overlay_png_cache[okey] = out
             self._overlay_png_cache.move_to_end(okey)
-            while len(self._overlay_png_cache) > 48:
+            while len(self._overlay_png_cache) > 160:
                 self._overlay_png_cache.popitem(last=False)
         return out
 
@@ -2978,7 +3078,7 @@ class AifsEngine:
         fx0, fy0, fx1, fy1, is_full = eu_mod.eu_parse_bbox_fractions(bbox)
         rw, rh = eu_mod.eu_compute_output_size(fx0, fy0, fx1, fy1, out_w=out_w)
         bbox_key = "full" if is_full else (round(fx0, 4), round(fy0, 4), round(fx1, 4), round(fy1, 4))
-        runs_key = tuple(dict.fromkeys([run_id] + [str(r).strip() for r in ref_run_ids if str(r or "").strip()][:4]))
+        runs_key = tuple(list(dict.fromkeys([run_id] + [str(r).strip() for r in ref_run_ids if str(r or "").strip()]))[:5])
         ckey = ("mean", runs_key, param, int(hour), mode, bbox_key, rw, rh, round(sc, 2))
         with self._mem_lock:
             hit = self._contour_png_cache.get(ckey)
@@ -2999,7 +3099,7 @@ class AifsEngine:
         with self._mem_lock:
             self._contour_png_cache[ckey] = png_out
             self._contour_png_cache.move_to_end(ckey)
-            while len(self._contour_png_cache) > 32:
+            while len(self._contour_png_cache) > 256:
                 self._contour_png_cache.popitem(last=False)
         return png_out
 
@@ -3165,7 +3265,7 @@ class AifsEngine:
         fx0, fy0, fx1, fy1, is_full = eu_mod.eu_parse_bbox_fractions(bbox)
         rw, rh = eu_mod.eu_compute_output_size(fx0, fy0, fx1, fy1, out_w=out_w)
         bbox_key = "full" if is_full else (round(fx0, 4), round(fy0, 4), round(fx1, 4), round(fy1, 4))
-        runs_key = tuple(dict.fromkeys([run_id] + [str(r).strip() for r in merge_run_ids if str(r or "").strip()][:4]))
+        runs_key = tuple(list(dict.fromkeys([run_id] + [str(r).strip() for r in merge_run_ids if str(r or "").strip()]))[:5])
         okey = (
             "merge", runs_key, param, int(hour), mode,
             None if threshold is None else round(float(threshold), 3),
@@ -3207,7 +3307,7 @@ class AifsEngine:
         with self._mem_lock:
             self._overlay_png_cache[okey] = out
             self._overlay_png_cache.move_to_end(okey)
-            while len(self._overlay_png_cache) > 48:
+            while len(self._overlay_png_cache) > 160:
                 self._overlay_png_cache.popitem(last=False)
         return out
 
@@ -3230,7 +3330,7 @@ class AifsEngine:
         fx0, fy0, fx1, fy1, is_full = eu_mod.eu_parse_bbox_fractions(bbox)
         rw, rh = eu_mod.eu_compute_output_size(fx0, fy0, fx1, fy1, out_w=out_w)
         bbox_key = "full" if is_full else (round(fx0, 4), round(fy0, 4), round(fx1, 4), round(fy1, 4))
-        runs_key = tuple(dict.fromkeys([run_id] + [str(r).strip() for r in merge_run_ids if str(r or "").strip()][:4]))
+        runs_key = tuple(list(dict.fromkeys([run_id] + [str(r).strip() for r in merge_run_ids if str(r or "").strip()]))[:5])
         ckey = ("merge", runs_key, param, int(hour), mode, bbox_key, rw, rh, round(sc, 2))
         with self._mem_lock:
             hit = self._contour_png_cache.get(ckey)
@@ -3245,7 +3345,7 @@ class AifsEngine:
         with self._mem_lock:
             self._contour_png_cache[ckey] = png_out
             self._contour_png_cache.move_to_end(ckey)
-            while len(self._contour_png_cache) > 32:
+            while len(self._contour_png_cache) > 256:
                 self._contour_png_cache.popitem(last=False)
         return png_out
 
@@ -3324,7 +3424,7 @@ class AifsEngine:
             "cached": self.get_cache_summary(selected_run),
             "cache_mb": self.get_cache_mb(),
             "max_cache_mb": MAX_CACHE_MB,
-            "preload": self.get_preload_status(selected_run)["status"],
+            "preload": self._get_status_snapshot(),
         }
 
     def query_point(
@@ -3543,10 +3643,10 @@ class AifsEngine:
             c_det = 0
             c_eps = 0
 
-            need_align = delta_h > 0 and param in ("tot_prec", "snow_prec") and (delta_h % 6 == 0)
+            need_align = delta_h != 0 and param in ("tot_prec", "snow_prec") and (abs(delta_h) % 6 == 0)
             det_align_val: Optional[float] = None
             eps_align_vec: Optional[np.ndarray] = None
-            if need_align and delta_h <= AIFS_MAX_HOUR:
+            if need_align and delta_h > 0 and delta_h <= AIFS_MAX_HOUR:
                 if self.is_det_cached(rid, param, delta_h, files_set=files_set):
                     det_align_val = float(self.get_det_grid(rid, param, delta_h)[r, c])
                 if self.is_eps_cached(rid, param, delta_h, files_set=files_set):
@@ -3559,16 +3659,33 @@ class AifsEngine:
                 mv = p50v = p10v = p90v = spv = prv = None
                 if in_range:
                     if self.is_det_cached(rid, param, rh, files_set=files_set):
-                        c_det += 1
-                        if need_align and det_align_val is not None and math.isfinite(det_align_val):
-                            raw_v = float(self.get_det_grid(rid, param, rh)[r, c])
-                            if math.isfinite(raw_v):
-                                dv = _fmt(max(0.0, raw_v - det_align_val))
+                        if need_align and delta_h > 0:
+                            if det_align_val is not None and math.isfinite(det_align_val):
+                                raw_v = float(self.get_det_grid(rid, param, rh)[r, c])
+                                if math.isfinite(raw_v):
+                                    dv = _fmt(max(0.0, raw_v - det_align_val))
+                                    c_det += 1
                         else:
                             dv = _fmt(self.get_det_grid(rid, param, rh)[r, c])
+                            c_det += 1
                     if self.is_eps_cached(rid, param, rh, files_set=files_set):
-                        c_eps += 1
-                        if not include_prob and not (need_align and eps_align_vec is not None):
+                        if need_align and delta_h > 0:
+                            if eps_align_vec is not None:
+                                vec = np.maximum(0.0, self.get_eps_grid(rid, param, rh)[:, r, c].astype(np.float64) - eps_align_vec)
+                                valid_v = vec[np.isfinite(vec)]
+                                if valid_v.size:
+                                    c_eps += 1
+                                    p10_x, p50_x, p90_x = np.percentile(valid_v, [10, 50, 90])
+                                    mv = _fmt(np.mean(valid_v))
+                                    p10v = _fmt(p10_x)
+                                    p50v = _fmt(p50_x)
+                                    p90v = _fmt(p90_x)
+                                    spv = _fmt(p90_x - p10_x)
+                                    if include_prob:
+                                        hits = np.sum((valid_v <= thr) if op_norm == "le" else (valid_v >= thr))
+                                        prv = round(float(hits / valid_v.size * 100.0), 1)
+                        elif not include_prob:
+                            c_eps += 1
                             s_mean, s_p10, s_p50, s_p90 = self._get_eps_summary(rid, param, rh)
                             mv = _fmt(s_mean[r, c])
                             p10v = _fmt(s_p10[r, c])
@@ -3577,10 +3694,8 @@ class AifsEngine:
                             if p10v is not None and p90v is not None:
                                 spv = _fmt(float(s_p90[r, c]) - float(s_p10[r, c]))
                         else:
-                            if need_align and eps_align_vec is not None:
-                                vec = np.maximum(0.0, self.get_eps_grid(rid, param, rh)[:, r, c].astype(np.float64) - eps_align_vec)
-                            else:
-                                vec = self.get_eps_grid(rid, param, rh)[:, r, c].astype(np.float64)
+                            c_eps += 1
+                            vec = self.get_eps_grid(rid, param, rh)[:, r, c].astype(np.float64)
                             valid_v = vec[np.isfinite(vec)]
                             if valid_v.size:
                                 p10_x, p50_x, p90_x = np.percentile(valid_v, [10, 50, 90])
@@ -3589,9 +3704,8 @@ class AifsEngine:
                                 p50v = _fmt(p50_x)
                                 p90v = _fmt(p90_x)
                                 spv = _fmt(p90_x - p10_x)
-                                if include_prob:
-                                    hits = np.sum((valid_v <= thr) if op_norm == "le" else (valid_v >= thr))
-                                    prv = round(float(hits / valid_v.size * 100.0), 1)
+                                hits = np.sum((valid_v <= thr) if op_norm == "le" else (valid_v >= thr))
+                                prv = round(float(hits / valid_v.size * 100.0), 1)
                 det_vals.append(dv)
                 mean_vals.append(mv)
                 p50_vals.append(p50v)
@@ -3698,15 +3812,17 @@ class AifsEngine:
         ]
         aligned_from = newest_rid if any(a > 0 for a in align_hs) else None
 
+        files_by_run = [self._list_run_files(rid) for rid in all_runs]
         det_bases: List[Optional[float]] = []
         eps_bases: List[Optional[np.ndarray]] = []
-        for rid, ah in zip(all_runs, align_hs):
+        for idx_r, (rid, ah) in enumerate(zip(all_runs, align_hs)):
             db: Optional[float] = None
             eb: Optional[np.ndarray] = None
+            fs_r = files_by_run[idx_r]
             if ah > 0 and ah <= AIFS_MAX_HOUR and ah % 6 == 0:
-                if self.is_det_cached(rid, param, ah):
+                if self.is_det_cached(rid, param, ah, files_set=fs_r):
                     db = float(self.get_det_grid(rid, param, ah)[r, c])
-                if self.is_eps_cached(rid, param, ah):
+                if self.is_eps_cached(rid, param, ah, files_set=fs_r):
                     eb = self.get_eps_grid(rid, param, ah)[:, r, c].astype(np.float64)
             det_bases.append(db)
             eps_bases.append(eb)
@@ -3716,7 +3832,7 @@ class AifsEngine:
             ah = align_hs[idx_r]
             if rh < 0 or rh > AIFS_MAX_HOUR or rh % 6 != 0 or (param in ("sun12h", "sun24h") and rh <= 0):
                 return None
-            if not self.is_det_cached(rid, param, rh):
+            if not self.is_det_cached(rid, param, rh, files_set=files_by_run[idx_r]):
                 return None
             if ah > 0:
                 if rh == ah:
@@ -3733,7 +3849,7 @@ class AifsEngine:
             ah = align_hs[idx_r]
             if rh < 0 or rh > AIFS_MAX_HOUR or rh % 6 != 0 or (param in ("sun12h", "sun24h") and rh <= 0):
                 return None
-            if not self.is_eps_cached(rid, param, rh):
+            if not self.is_eps_cached(rid, param, rh, files_set=files_by_run[idx_r]):
                 return None
             if ah > 0:
                 if rh == ah:
@@ -3813,7 +3929,7 @@ class AifsEngine:
                 d_pt = _fmt(sum(det_fin_h) / len(det_fin_h)) if det_fin_h else None
                 e_mean = e_p10 = e_p50 = e_p90 = e_prob = None
                 e_members: Optional[List[Optional[float]]] = None
-                if len(eps_vecs_h) == len(all_runs) and eps_vecs_h:
+                if eps_vecs_h:
                     pvh = np.concatenate(eps_vecs_h, axis=0)
                     valid_h = pvh[np.isfinite(pvh)]
                     if valid_h.size:
@@ -3918,8 +4034,12 @@ class AifsEngine:
         def _expand(kind: str, params_list: Sequence[str], step_h: int, max_h: int) -> List[Tuple[str, str, int]]:
             out: List[Tuple[str, str, int]] = []
             hrs = list(range(0, max_h + 1, step_h))
+            canon_set = {_canonical_param(p) for p in params_list}
+            has_gust = "gust" in canon_set
             for p in params_list:
                 cp = _canonical_param(p)
+                if cp == "wind10m" and has_gust:
+                    continue
                 if cp == "sun6h":
                     out += [(kind, "sun6h", sh) for sh in range(6, max_h + 1, 6)]
                 elif cp in ("tot_prec", "snow_prec"):
@@ -4008,21 +4128,22 @@ class AifsEngine:
 
         cancel_event = threading.Event()
         self._preload_cancel = cancel_event
-        self.preload_status = {
-            "running": True,
-            "cancelled": False,
-            "finished_ok": False,
-            "scope": scope,
-            "label": label,
-            "current_item": "Starte…",
-            "done": 0,
-            "total": len(tasks),
-            "skipped": 0,
-            "elapsed_s": 0.0,
-            "cache_mb": self.get_cache_mb(),
-            "max_cache_mb": MAX_CACHE_MB,
-            "error": "",
-        }
+        base_mod.register_protected_run(self.cache_dir.name, run_id)
+        self._update_status(
+            running=True,
+            cancelled=False,
+            finished_ok=False,
+            scope=scope,
+            label=label,
+            current_item="Starte…",
+            done=0,
+            total=len(tasks),
+            skipped=0,
+            elapsed_s=0.0,
+            cache_mb=self.get_cache_mb(),
+            max_cache_mb=MAX_CACHE_MB,
+            error="",
+        )
 
         def worker() -> None:
             t0 = time.time()
@@ -4031,31 +4152,33 @@ class AifsEngine:
                 eps_tasks = [t for t in tasks if t[0] == "eps"]
                 done = 0
                 skipped = 0
+                files_set = self._list_run_files(run_id)
 
                 if det_tasks:
                     to_fetch = []
                     for _k, p, h in det_tasks:
-                        if self.is_det_cached(run_id, p, h):
+                        if self.is_det_cached(run_id, p, h, files_set=files_set):
                             done += 1
                             skipped += 1
                         else:
                             to_fetch.append((p, h))
-                    self.preload_status["done"] = done
-                    self.preload_status["skipped"] = skipped
+                    self._update_status(done=done, skipped=skipped)
 
                     sun_det_h = [h for p, h in to_fetch if p == "sun6h"]
                     other_det = [(p, h) for p, h in to_fetch if p != "sun6h"]
 
                     if sun_det_h and not cancel_event.is_set():
-                        self.preload_status["current_item"] = f"Det Sonnenschein ({len(sun_det_h)} Blöcke)…"
+                        self._update_status(current_item=f"Det Sonnenschein ({len(sun_det_h)} Blöcke)…")
 
                         def _sun_det_cb(sh: int) -> None:
                             nonlocal done
                             done += 1
-                            self.preload_status["done"] = done
-                            self.preload_status["current_item"] = f"Det sun6h +{sh:03d}h"
-                            self.preload_status["elapsed_s"] = round(time.time() - t0, 1)
-                            self.preload_status["cache_mb"] = self.get_cache_mb()
+                            self._update_status(
+                                done=done,
+                                current_item=f"Det sun6h +{sh:03d}h",
+                                elapsed_s=round(time.time() - t0, 1),
+                                cache_mb=self.get_cache_mb(),
+                            )
 
                         self._ensure_det_sun_6h(
                             run_id, sun_det_h, enforce_cache=False, progress_cb=_sun_det_cb, cancel_event=cancel_event
@@ -4063,7 +4186,7 @@ class AifsEngine:
                         self.enforce_cache_limit(keep_run_id=run_id)
 
                     if other_det and not cancel_event.is_set():
-                        self.preload_status["current_item"] = f"Hauptläufe ({len(other_det)} Felder)…"
+                        self._update_status(current_item=f"Hauptläufe ({len(other_det)} Felder)…")
                         det_pool = concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(other_det)))
                         det_cancelled = False
                         futs = {
@@ -4075,10 +4198,12 @@ class AifsEngine:
                                 p, h = futs[fut]
                                 fut.result()
                                 done += 1
-                                self.preload_status["done"] = done
-                                self.preload_status["current_item"] = f"Det {p} +{h:03d}h"
-                                self.preload_status["elapsed_s"] = round(time.time() - t0, 1)
-                                self.preload_status["cache_mb"] = self.get_cache_mb()
+                                self._update_status(
+                                    done=done,
+                                    current_item=f"Det {p} +{h:03d}h",
+                                    elapsed_s=round(time.time() - t0, 1),
+                                    cache_mb=self.get_cache_mb(),
+                                )
                         except InterruptedError:
                             det_cancelled = True
                             for f in futs:
@@ -4094,31 +4219,29 @@ class AifsEngine:
 
                 to_fetch_eps: List[Tuple[str, int]] = []
                 for _k, p, h in eps_tasks:
-                    if self.is_eps_cached(run_id, p, h):
+                    if self.is_eps_cached(run_id, p, h, files_set=files_set):
                         done += 1
                         skipped += 1
                     else:
                         to_fetch_eps.append((p, h))
-                self.preload_status["done"] = done
-                self.preload_status["skipped"] = skipped
-                self.preload_status["elapsed_s"] = round(time.time() - t0, 1)
+                self._update_status(done=done, skipped=skipped, elapsed_s=round(time.time() - t0, 1))
 
                 if to_fetch_eps and not cancel_event.is_set():
                     sun_eps_h = [h for p, h in to_fetch_eps if p == "sun6h"]
                     other_eps = [(p, h) for p, h in to_fetch_eps if p != "sun6h"]
-                    status_lock = threading.Lock()
 
                     if sun_eps_h and not cancel_event.is_set():
-                        self.preload_status["current_item"] = f"EPS Sonnenschein ({len(sun_eps_h)} 6h-Blöcke, {AIFS_EPS_MEMBERS} Member)…"
+                        self._update_status(current_item=f"EPS Sonnenschein ({len(sun_eps_h)} 6h-Blöcke, {AIFS_EPS_MEMBERS} Member)…")
 
                         def _eps_sun_prog(cur_n: int, tot_n: int) -> None:
-                            with status_lock:
-                                self.preload_status["current_item"] = f"EPS SSRD ({cur_n}/{tot_n})…"
-                                self.preload_status["elapsed_s"] = round(time.time() - t0, 1)
+                            self._update_status(
+                                current_item=f"EPS SSRD ({cur_n}/{tot_n})…",
+                                elapsed_s=round(time.time() - t0, 1),
+                            )
 
                         def _eps_sun_done(sh: int) -> None:
                             nonlocal done
-                            with status_lock:
+                            with self._status_lock:
                                 done += 1
                                 self.preload_status["done"] = done
                                 self.preload_status["current_item"] = f"EPS sun6h +{sh:03d}h"
@@ -4132,6 +4255,7 @@ class AifsEngine:
                             progress_cb=_eps_sun_prog,
                             hour_done_cb=_eps_sun_done,
                             enforce_cache=False,
+                            return_arrays=False,
                         )
                         self.enforce_cache_limit(keep_run_id=run_id)
 
@@ -4146,14 +4270,16 @@ class AifsEngine:
                         def _run_aifs_eps_step(p: str, h: int) -> None:
                             if cancel_event.is_set():
                                 raise InterruptedError("Preload abgebrochen")
-                            with status_lock:
-                                self.preload_status["current_item"] = f"EPS {p} +{h:03d}h ({AIFS_EPS_MEMBERS} Member)…"
-                                self.preload_status["elapsed_s"] = round(time.time() - t0, 1)
+                            self._update_status(
+                                current_item=f"EPS {p} +{h:03d}h ({AIFS_EPS_MEMBERS} Member)…",
+                                elapsed_s=round(time.time() - t0, 1),
+                            )
 
                             def _eps_cb(cur_n: int, tot_n: int, _p: str = p, _h: int = h) -> None:
-                                with status_lock:
-                                    self.preload_status["current_item"] = f"EPS {_p} +{_h:03d}h ({cur_n}/{tot_n})…"
-                                    self.preload_status["elapsed_s"] = round(time.time() - t0, 1)
+                                self._update_status(
+                                    current_item=f"EPS {_p} +{_h:03d}h ({cur_n}/{tot_n})…",
+                                    elapsed_s=round(time.time() - t0, 1),
+                                )
 
                             self.get_eps_grid(
                                 run_id,
@@ -4172,7 +4298,7 @@ class AifsEngine:
                             for fut in base_mod._iter_completed_cancellable(step_futs, cancel_event):
                                 fut.result()
                                 fetched_eps += 1
-                                with status_lock:
+                                with self._status_lock:
                                     done += 1
                                     self.preload_status["done"] = done
                                     self.preload_status["elapsed_s"] = round(time.time() - t0, 1)
@@ -4194,33 +4320,38 @@ class AifsEngine:
                         self.enforce_cache_limit(keep_run_id=run_id)
 
                 if cancel_event.is_set():
-                    self.preload_status["cancelled"] = True
-                    self.preload_status["current_item"] = "Abgebrochen."
+                    self._update_status(cancelled=True, current_item="Abgebrochen.")
                 else:
-                    self.preload_status["finished_ok"] = True
-                    self.preload_status["current_item"] = "Fertig."
+                    self._update_status(finished_ok=True, current_item="Fertig.")
             except InterruptedError:
-                self.preload_status["cancelled"] = True
-                self.preload_status["current_item"] = "Abgebrochen."
+                self._update_status(cancelled=True, current_item="Abgebrochen.")
             except Exception as exc:
-                self.preload_status["error"] = str(exc)
-                self.preload_status["current_item"] = f"Fehler: {exc}"
+                self._update_status(error=str(exc), current_item=f"Fehler: {exc}")
             finally:
-                self.preload_status["elapsed_s"] = round(time.time() - t0, 1)
-                self.preload_status["cache_mb"] = self.get_cache_mb()
-                self.preload_status["running"] = False
+                base_mod.unregister_protected_run(self.cache_dir.name, run_id)
+                self._update_status(
+                    elapsed_s=round(time.time() - t0, 1),
+                    cache_mb=self.get_cache_mb(),
+                    running=False,
+                )
                 self._preload_lock.release()
 
-        threading.Thread(target=worker, daemon=True).start()
-        return {"ok": True, "status": dict(self.preload_status)}
+        try:
+            threading.Thread(target=worker, daemon=True).start()
+        except Exception:
+            base_mod.unregister_protected_run(self.cache_dir.name, run_id)
+            self._update_status(running=False, error="Thread-Start fehlgeschlagen.")
+            self._preload_lock.release()
+            raise
+        return {"ok": True, "status": self._get_status_snapshot()}
 
     def cancel_preload_job(self) -> Dict[str, Any]:
         self._preload_cancel.set()
-        return {"ok": True, "status": dict(self.preload_status)}
+        return {"ok": True, "status": self._get_status_snapshot()}
 
     def get_preload_status(self, run_id: str) -> Dict[str, Any]:
         return {
-            "status": dict(self.preload_status),
+            "status": self._get_status_snapshot(),
             "cached": self.get_cache_summary(run_id),
             "cache_mb": self.get_cache_mb(),
             "max_cache_mb": MAX_CACHE_MB,

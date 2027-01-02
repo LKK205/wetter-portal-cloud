@@ -9,6 +9,7 @@ sofortigen Abbruch, Manifest-Vorschau und optionalen Auto-Sync beim Portal-Start
 
 from __future__ import annotations
 
+import concurrent.futures
 import datetime as dt
 import json
 import os
@@ -141,18 +142,23 @@ def _extract_tar_members(tf: tarfile.TarFile, dest_dir: pathlib.Path) -> int:
         if src is None:
             continue
         target = dest_dir / safe_name
-        tmp = dest_dir / f"{safe_name}.tmp.part"
+        tmp = dest_dir / f"{safe_name}.{os.getpid()}.tmp.part"
+        replaced = False
+        buf_len = min(max(int(member.size or 0), 8192), 262144)
         try:
-            with open(tmp, "wb") as out_f:
-                shutil.copyfileobj(src, out_f, length=1024 * 1024)
+            with src:
+                with open(tmp, "wb") as out_f:
+                    shutil.copyfileobj(src, out_f, length=buf_len)
             os.replace(tmp, target)
+            replaced = True
             extracted += 1
         finally:
-            try:
-                if tmp.exists():
-                    tmp.unlink()
-            except OSError:
-                pass
+            if not replaced:
+                try:
+                    if tmp.exists():
+                        tmp.unlink()
+                except OSError:
+                    pass
     return extracted
 
 
@@ -297,6 +303,7 @@ class CloudSyncManager:
 
         self._cfg_lock = threading.Lock()
         self._sync_lock = threading.Lock()
+        self._status_lock = threading.Lock()
         self._manifest_lock = threading.Lock()
         self._manifest_cache: Optional[Tuple[float, str, Optional[Dict[str, Any]]]] = None
         self._remotes_cache: Optional[Tuple[float, List[str]]] = None
@@ -322,76 +329,115 @@ class CloudSyncManager:
             "results": [],
             "error": "",
         }
+        self._cleanup_stale_dl_tmp()
+
+    def _cleanup_stale_dl_tmp(self) -> None:
+        if not self.cache_dir.exists():
+            return
+        for m in ALL_MODELS:
+            md = self.cache_dir / m
+            if not md.is_dir():
+                continue
+            try:
+                for fp in md.iterdir():
+                    if fp.is_file() and ".dl.tmp." in fp.name:
+                        try:
+                            fp.unlink()
+                        except OSError:
+                            pass
+            except OSError:
+                pass
+
+    def get_status(self) -> Dict[str, Any]:
+        with self._status_lock:
+            snap = dict(self.status)
+            snap["results"] = list(self.status.get("results") or [])
+            return snap
+
+    def _update_status(self, **kwargs: Any) -> None:
+        with self._status_lock:
+            self.status.update(kwargs)
 
     # ---------------- Konfiguration ----------------
 
-    def load_config(self) -> Dict[str, Any]:
-        with self._cfg_lock:
-            cfg = dict(DEFAULT_CONFIG)
-            cfg["models"] = list(ALL_MODELS)
-            cfg["model_order"] = list(ALL_MODELS)
-            if self.config_path.exists():
-                try:
-                    raw = json.loads(self.config_path.read_text(encoding="utf-8"))
-                    if isinstance(raw, dict):
-                        if isinstance(raw.get("remote"), str) and raw["remote"].strip():
-                            cfg["remote"] = raw["remote"].strip()
-                        cfg["auto_sync_on_start"] = bool(raw.get("auto_sync_on_start", False))
-                        try:
-                            cfg["max_runs_per_model"] = max(1, min(6, int(raw.get("max_runs_per_model", 2))))
-                        except Exception:
-                            cfg["max_runs_per_model"] = 2
-                        if isinstance(raw.get("model_order"), list):
-                            model_order = _normalize_model_order(raw["model_order"])
-                        elif isinstance(raw.get("models"), list):
-                            model_order = _normalize_model_order(raw["models"])
-                        else:
-                            model_order = list(ALL_MODELS)
-                        cfg["model_order"] = model_order
-                        if isinstance(raw.get("models"), list):
-                            valid_m = set(str(m) for m in raw["models"] if str(m) in ALL_MODELS)
-                            ordered_m = [m for m in model_order if m in valid_m]
-                            cfg["models"] = ordered_m if ordered_m else list(model_order)
-                        else:
-                            cfg["models"] = list(model_order)
-                except Exception:
-                    pass
-            return cfg
-
-    def save_config(self, updates: Dict[str, Any]) -> Dict[str, Any]:
-        cfg = self.load_config()
-        prev_remote = cfg["remote"]
-        if isinstance(updates.get("remote"), str):
-            val = updates["remote"].strip()
-            if val and ":" in val and ".." not in val:
-                cfg["remote"] = val
-        if "auto_sync_on_start" in updates:
-            cfg["auto_sync_on_start"] = bool(updates["auto_sync_on_start"])
-        if "max_runs_per_model" in updates:
+    def _load_config_unlocked(self) -> Dict[str, Any]:
+        cfg = dict(DEFAULT_CONFIG)
+        cfg["models"] = list(ALL_MODELS)
+        cfg["model_order"] = list(ALL_MODELS)
+        if self.config_path.exists():
             try:
-                cfg["max_runs_per_model"] = max(1, min(6, int(updates["max_runs_per_model"])))
+                raw = json.loads(self.config_path.read_text(encoding="utf-8"))
+                if isinstance(raw, dict):
+                    if isinstance(raw.get("remote"), str) and raw["remote"].strip():
+                        cfg["remote"] = raw["remote"].strip()
+                    cfg["auto_sync_on_start"] = bool(raw.get("auto_sync_on_start", False))
+                    try:
+                        cfg["max_runs_per_model"] = max(1, min(6, int(raw.get("max_runs_per_model", 2))))
+                    except Exception:
+                        cfg["max_runs_per_model"] = 2
+                    if isinstance(raw.get("model_order"), list):
+                        model_order = _normalize_model_order(raw["model_order"])
+                    elif isinstance(raw.get("models"), list):
+                        model_order = _normalize_model_order(raw["models"])
+                    else:
+                        model_order = list(ALL_MODELS)
+                    cfg["model_order"] = model_order
+                    if isinstance(raw.get("models"), list):
+                        valid_m = set(str(m) for m in raw["models"] if str(m) in ALL_MODELS)
+                        ordered_m = [m for m in model_order if m in valid_m]
+                        cfg["models"] = ordered_m if ordered_m else list(model_order)
+                    else:
+                        cfg["models"] = list(model_order)
             except Exception:
                 pass
-        has_order = isinstance(updates.get("model_order"), list)
-        has_models = isinstance(updates.get("models"), list)
-        if has_order:
-            cfg["model_order"] = _normalize_model_order(updates["model_order"])
-        if has_models:
-            valid_m = list(dict.fromkeys(str(m) for m in updates["models"] if str(m) in ALL_MODELS))
-            if valid_m:
-                if not has_order:
-                    cfg["model_order"] = _normalize_model_order(valid_m)
-                cfg["models"] = [m for m in cfg["model_order"] if m in valid_m]
-        elif has_order:
-            existing_set = set(cfg["models"])
-            ordered_m = [m for m in cfg["model_order"] if m in existing_set]
-            cfg["models"] = ordered_m if ordered_m else list(cfg["model_order"])
+        return cfg
 
+    def load_config(self) -> Dict[str, Any]:
         with self._cfg_lock:
+            return self._load_config_unlocked()
+
+    def save_config(self, updates: Dict[str, Any]) -> Dict[str, Any]:
+        with self._cfg_lock:
+            cfg = self._load_config_unlocked()
+            prev_remote = cfg["remote"]
+            if isinstance(updates.get("remote"), str):
+                val = updates["remote"].strip()
+                if val and ":" in val and ".." not in val:
+                    cfg["remote"] = val
+            if "auto_sync_on_start" in updates:
+                cfg["auto_sync_on_start"] = bool(updates["auto_sync_on_start"])
+            if "max_runs_per_model" in updates:
+                try:
+                    cfg["max_runs_per_model"] = max(1, min(6, int(updates["max_runs_per_model"])))
+                except Exception:
+                    pass
+            has_order = isinstance(updates.get("model_order"), list)
+            has_models = isinstance(updates.get("models"), list)
+            if has_order:
+                cfg["model_order"] = _normalize_model_order(updates["model_order"])
+            if has_models:
+                valid_m = list(dict.fromkeys(str(m) for m in updates["models"] if str(m) in ALL_MODELS))
+                if valid_m:
+                    if not has_order:
+                        cfg["model_order"] = _normalize_model_order(valid_m)
+                    cfg["models"] = [m for m in cfg["model_order"] if m in valid_m]
+            elif has_order:
+                existing_set = set(cfg["models"])
+                ordered_m = [m for m in cfg["model_order"] if m in existing_set]
+                cfg["models"] = ordered_m if ordered_m else list(cfg["model_order"])
+
             self.config_path.parent.mkdir(parents=True, exist_ok=True)
-            tmp = self.config_path.with_suffix(".tmp.json")
-            tmp.write_text(json.dumps(cfg, indent=2, ensure_ascii=False), encoding="utf-8")
-            os.replace(tmp, self.config_path)
+            tmp = self.config_path.parent / f"{self.config_path.stem}.{os.getpid()}.{threading.get_ident()}.tmp.json"
+            try:
+                tmp.write_text(json.dumps(cfg, indent=2, ensure_ascii=False), encoding="utf-8")
+                os.replace(tmp, self.config_path)
+            except Exception:
+                try:
+                    if tmp.exists():
+                        tmp.unlink()
+                except OSError:
+                    pass
+                raise
         if cfg["remote"] != prev_remote:
             with self._manifest_lock:
                 self._manifest_cache = None
@@ -430,7 +476,7 @@ class CloudSyncManager:
         except Exception:
             return []
 
-    def fetch_remote_manifest(self, force: bool = False) -> Optional[Dict[str, Any]]:
+    def fetch_remote_manifest(self, force: bool = False, max_age_s: Optional[float] = None) -> Optional[Dict[str, Any]]:
         cfg = self.load_config()
         remote = cfg["remote"].rstrip("/")
         rclone_bin = find_rclone_binary()
@@ -443,6 +489,8 @@ class CloudSyncManager:
                 and self._manifest_cache[1] == remote
             ):
                 ttl = MANIFEST_TTL_S if self._manifest_cache[2] is not None else MANIFEST_NOT_FOUND_TTL_S
+                if max_age_s is not None:
+                    ttl = min(ttl, float(max_age_s))
                 if (time.time() - self._manifest_cache[0]) < ttl:
                     return self._manifest_cache[2]
         attempts = 3 if force else 2
@@ -530,7 +578,7 @@ class CloudSyncManager:
             "manifest": manifest,
             "manifest_stale": manifest_stale,
             "manifest_error": self._last_manifest_error if (configured and manifest is None and not manifest_stale) else "",
-            "status": dict(self.status),
+            "status": self.get_status(),
         }
 
     # ---------------- GitHub Actions Workflow Trigger ----------------
@@ -683,6 +731,9 @@ class CloudSyncManager:
                 "gh_status": cur,
             }
 
+        prev_run_id = str((cur.get("latest_run") or {}).get("id") or "")
+        triggered_at_utc = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
         cmd = [gh_bin, "workflow", "run", GH_WORKFLOW_FILE, "--ref", GH_WORKFLOW_REF]
         if force_reload:
             cmd.extend(["-f", "force=true"])
@@ -718,9 +769,9 @@ class CloudSyncManager:
             self._gh_status_cache = None
 
         gh_status = self.get_github_actions_status(force=True, run_id=triggered_id or None)
-        if not gh_status.get("latest_run") or (
-            triggered_id and (gh_status.get("latest_run") or {}).get("id") != triggered_id
-        ):
+        latest_id = str((gh_status.get("latest_run") or {}).get("id") or "")
+        is_old_run = bool(not triggered_id and prev_run_id and latest_id == prev_run_id)
+        if is_old_run or not gh_status.get("latest_run") or (triggered_id and latest_id != triggered_id):
             gh_status = {
                 "gh_installed": True,
                 "available": True,
@@ -730,8 +781,8 @@ class CloudSyncManager:
                     "status": "queued",
                     "conclusion": "",
                     "event": "workflow_dispatch",
-                    "created_at": "",
-                    "updated_at": "",
+                    "created_at": triggered_at_utc,
+                    "updated_at": triggered_at_utc,
                     "url": triggered_url,
                 },
                 "error": "",
@@ -739,7 +790,9 @@ class CloudSyncManager:
 
         return {
             "ok": True,
-            "triggered_run_id": triggered_id or str((gh_status.get("latest_run") or {}).get("id") or ""),
+            "triggered_run_id": triggered_id,
+            "prev_run_id": prev_run_id,
+            "triggered_at_utc": triggered_at_utc,
             "gh_status": gh_status,
         }
 
@@ -776,31 +829,55 @@ class CloudSyncManager:
             return {
                 "ok": False,
                 "error": "Es läuft bereits ein Cloud-Sync.",
-                "status": dict(self.status),
+                "status": self.get_status(),
             }
 
         self._cancel_event.clear()
-        self.status = {
-            "running": True,
-            "cancelled": False,
-            "finished_ok": False,
-            "stage": "Lese Cloud-Manifest…",
-            "detail": f"Prüfe verfügbare Läufe auf {remote}…",
-            "pct": 0,
-            "done_runs": 0,
-            "total_runs": 0,
-            "speed": "",
-            "transferred": "",
-            "elapsed_s": 0.0,
-            "results": [],
-            "error": "",
-        }
+        with self._status_lock:
+            self.status = {
+                "running": True,
+                "cancelled": False,
+                "finished_ok": False,
+                "stage": "Lese Cloud-Manifest…",
+                "detail": f"Prüfe verfügbare Läufe auf {remote}…",
+                "pct": 0,
+                "done_runs": 0,
+                "total_runs": 0,
+                "speed": "",
+                "transferred": "",
+                "elapsed_s": 0.0,
+                "results": [],
+                "error": "",
+            }
+
+        def _extract_and_mark(
+            tar_path: pathlib.Path,
+            dest_dir: pathlib.Path,
+            m_path: pathlib.Path,
+            slug_v: str,
+            upd_v: str,
+            sz_v: float,
+        ) -> None:
+            try:
+                _safe_extract_tar(tar_path, dest_dir)
+                m_path.write_text(
+                    json.dumps({"slug": slug_v, "updated_utc": upd_v, "size_mb": sz_v}),
+                    encoding="utf-8",
+                )
+            finally:
+                try:
+                    if tar_path.exists():
+                        tar_path.unlink()
+                except OSError:
+                    pass
 
         def _worker() -> None:
             t0 = time.time()
             results: List[str] = []
+            extract_pool = concurrent.futures.ThreadPoolExecutor(max_workers=1)
+            pending_extract: Optional[Tuple[concurrent.futures.Future[None], str, str, int]] = None
             try:
-                manifest = self.fetch_remote_manifest(force=True)
+                manifest = self.fetch_remote_manifest(force=False, max_age_s=30.0)
                 # (model, slug, size_mb, fmt, updated_utc)
                 tasks: List[Tuple[str, str, float, str, str]] = []
                 if manifest and isinstance(manifest.get("models"), dict):
@@ -854,18 +931,16 @@ class CloudSyncManager:
                                 tasks.append((m, slug, 0.0, found[slug], ""))
 
                 if not tasks:
-                    self.status.update(
-                        {
-                            "finished_ok": True,
-                            "stage": "Keine Cloud-Läufe gefunden",
-                            "detail": f"Auf {remote} liegen noch keine fertigen Modellläufe.",
-                            "pct": 100,
-                            "results": [],
-                        }
+                    self._update_status(
+                        finished_ok=True,
+                        stage="Keine Cloud-Läufe gefunden",
+                        detail=f"Auf {remote} liegen noch keine fertigen Modellläufe.",
+                        pct=100,
+                        results=[],
                     )
                     return
 
-                self.status["total_runs"] = len(tasks)
+                self._update_status(total_runs=len(tasks))
                 for idx, (model, slug, size_mb, fmt, updated_utc) in enumerate(tasks, start=1):
                     if self._cancel_event.is_set():
                         break
@@ -884,7 +959,6 @@ class CloudSyncManager:
                                 mk_upd = str(mk.get("updated_utc") or "")
                                 mk_size = float(mk.get("size_mb") or 0.0)
                                 size_changed = bool(size_mb > 0 and mk_size > 0 and abs(size_mb - mk_size) > 5.0)
-                                # Skip bei identischem Zeitstempel, kleinem Drift (<=180s nach lsl-Rekonstruktion) oder wenn einer leer war und Größe passt
                                 ts_diff = _iso_utc_diff_s(updated_utc, mk_upd) if (updated_utc and mk_upd) else None
                                 timestamps_match = (
                                     (updated_utc and mk_upd == updated_utc)
@@ -899,20 +973,17 @@ class CloudSyncManager:
                                             encoding="utf-8",
                                         )
                                     results.append(f"{model.upper()} {slug} (aktuell)")
-                                    self.status["done_runs"] = idx
-                                    self.status["pct"] = int((idx / len(tasks)) * 100)
+                                    self._update_status(done_runs=idx, pct=int((idx / len(tasks)) * 100))
                                     continue
                         except Exception:
                             pass
 
-                    self.status.update(
-                        {
-                            "stage": f"Cloud-Sync: {model.upper()} {slug}{size_hint}",
-                            "detail": f"Lauf {idx}/{len(tasks)} wird geladen…",
-                            "done_runs": idx - 1,
-                            "pct": int(((idx - 1) / len(tasks)) * 100),
-                            "elapsed_s": round(time.time() - t0, 1),
-                        }
+                    self._update_status(
+                        stage=f"Cloud-Sync: {model.upper()} {slug}{size_hint}",
+                        detail=f"Lauf {idx}/{len(tasks)} wird geladen…",
+                        done_runs=idx - 1,
+                        pct=int(((idx - 1) / len(tasks)) * 100),
+                        elapsed_s=round(time.time() - t0, 1),
                     )
 
                     tmp_tar: Optional[pathlib.Path] = None
@@ -926,6 +997,11 @@ class CloudSyncManager:
                             remote_src,
                             str(tmp_tar),
                             "--timeout", "5m",
+                            "--retries", "3",
+                            "--low-level-retries", "10",
+                            "--multi-thread-cutoff", "16M",
+                            "--multi-thread-streams", "8",
+                            "--buffer-size", "64M",
                             "--stats", "1s",
                             "--stats-one-line",
                             "--stats-log-level", "NOTICE",
@@ -975,17 +1051,29 @@ class CloudSyncManager:
                                 99,
                                 int(((idx - 1) + (sub_pct / 100.0)) / len(tasks) * 100),
                             )
-                            self.status.update(
-                                {
-                                    "pct": overall_pct,
-                                    "speed": m_spd.group(1) if m_spd else self.status.get("speed", ""),
-                                    "transferred": m_xfr.group(1) if m_xfr else self.status.get("transferred", ""),
-                                    "detail": line[-140:],
-                                    "elapsed_s": round(time.time() - t0, 1),
-                                }
-                            )
-                        rc = proc.wait(timeout=30)
+                            cur_spd = m_spd.group(1) if m_spd else None
+                            cur_xfr = m_xfr.group(1) if m_xfr else None
+                            with self._status_lock:
+                                self.status.update(
+                                    {
+                                        "pct": overall_pct,
+                                        "speed": cur_spd if cur_spd is not None else self.status.get("speed", ""),
+                                        "transferred": cur_xfr if cur_xfr is not None else self.status.get("transferred", ""),
+                                        "detail": line[-140:],
+                                        "elapsed_s": round(time.time() - t0, 1),
+                                    }
+                                )
+                        try:
+                            rc = proc.wait(timeout=15)
+                        except subprocess.TimeoutExpired:
+                            proc.kill()
+                            rc = proc.wait(timeout=5)
                     finally:
+                        if proc.stdout is not None:
+                            try:
+                                proc.stdout.close()
+                            except Exception:
+                                pass
                         with self._proc_lock:
                             self._active_proc = None
 
@@ -1002,32 +1090,42 @@ class CloudSyncManager:
                                 tmp_tar.unlink()
                             except OSError:
                                 pass
-                        # Exit 3 = Quelle auf Drive nicht (mehr) vorhanden (z. B. veralteter Manifest-Eintrag) -> sauber überspringen
                         if rc == 3 or "not found" in last_err_line.lower():
                             results.append(f"{model.upper()} {slug} (übersprungen: nicht auf Drive)")
-                            self.status["done_runs"] = idx
+                            self._update_status(done_runs=idx)
                             continue
                         raise RuntimeError(
                             f"rclone fehlgeschlagen ({model}/{slug}, Exit {rc}): {last_err_line}"
                         )
 
                     if is_archive and tmp_tar is not None:
-                        try:
-                            self.status["detail"] = f"Entpacke {model.upper()} {slug}…"
-                            _safe_extract_tar(tmp_tar, local_target)
-                            marker_path.write_text(
-                                json.dumps({"slug": slug, "updated_utc": updated_utc, "size_mb": size_mb}),
-                                encoding="utf-8",
-                            )
-                        finally:
-                            try:
-                                if tmp_tar.exists():
-                                    tmp_tar.unlink()
-                            except OSError:
-                                pass
+                        # Vorheriges Entpacken abschließen, bevor das nächste gestartet wird
+                        if pending_extract is not None:
+                            p_fut, p_model, p_slug, p_idx = pending_extract
+                            p_fut.result()
+                            results.append(f"{p_model.upper()} {p_slug}")
+                            self._update_status(done_runs=p_idx)
+                            pending_extract = None
+                        fut = extract_pool.submit(
+                            _extract_and_mark,
+                            tmp_tar,
+                            local_target,
+                            marker_path,
+                            slug,
+                            updated_utc,
+                            size_mb,
+                        )
+                        pending_extract = (fut, model, slug, idx)
+                    else:
+                        results.append(f"{model.upper()} {slug}")
+                        self._update_status(done_runs=idx)
 
-                    results.append(f"{model.upper()} {slug}")
-                    self.status["done_runs"] = idx
+                if pending_extract is not None:
+                    p_fut, p_model, p_slug, p_idx = pending_extract
+                    p_fut.result()
+                    results.append(f"{p_model.upper()} {p_slug}")
+                    self._update_status(done_runs=p_idx)
+                    pending_extract = None
 
                 if self.on_sync_complete is not None:
                     try:
@@ -1035,28 +1133,41 @@ class CloudSyncManager:
                     except Exception:
                         pass
 
-                self.status["results"] = results
                 if self._cancel_event.is_set():
-                    self.status["cancelled"] = True
-                    self.status["stage"] = "Abgebrochen"
-                    self.status["detail"] = "Cloud-Sync wurde abgebrochen."
+                    self._cleanup_stale_dl_tmp()
+                    self._update_status(
+                        results=list(results),
+                        cancelled=True,
+                        stage="Abgebrochen",
+                        detail="Cloud-Sync wurde abgebrochen.",
+                    )
                 else:
-                    self.status["finished_ok"] = True
-                    self.status["pct"] = 100
-                    self.status["stage"] = "Cloud-Sync fertig"
-                    self.status["detail"] = " · ".join(results) if results else "Alles aktuell."
+                    self._update_status(
+                        results=list(results),
+                        finished_ok=True,
+                        pct=100,
+                        stage="Cloud-Sync fertig",
+                        detail=" · ".join(results) if results else "Alles aktuell.",
+                    )
             except Exception as exc:
-                self.status["error"] = str(exc)
-                self.status["stage"] = "Fehler beim Cloud-Sync"
-                self.status["detail"] = str(exc)
-                self.status["results"] = results
+                self._update_status(
+                    error=str(exc),
+                    stage="Fehler beim Cloud-Sync",
+                    detail=str(exc),
+                    results=list(results),
+                )
             finally:
-                self.status["elapsed_s"] = round(time.time() - t0, 1)
-                self.status["running"] = False
+                if pending_extract is not None:
+                    try:
+                        pending_extract[0].result()
+                    except Exception:
+                        pass
+                extract_pool.shutdown(wait=True)
+                self._update_status(elapsed_s=round(time.time() - t0, 1), running=False)
                 self._sync_lock.release()
 
         threading.Thread(target=_worker, daemon=True).start()
-        return {"ok": True, "status": dict(self.status)}
+        return {"ok": True, "status": self.get_status()}
 
     def cancel_sync(self) -> Dict[str, Any]:
         self._cancel_event.set()
@@ -1067,4 +1178,4 @@ class CloudSyncManager:
                 proc.terminate()
             except Exception:
                 pass
-        return {"ok": True, "status": dict(self.status)}
+        return {"ok": True, "status": self.get_status()}

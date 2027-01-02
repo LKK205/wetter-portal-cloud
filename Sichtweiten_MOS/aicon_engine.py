@@ -43,6 +43,7 @@ import shutil
 import threading
 import time
 import urllib.parse
+import weakref
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 import matplotlib.patheffects as pe
@@ -622,7 +623,12 @@ def _build_legend_and_bins(
 
 
 class AiconEngine:
-    def __init__(self, base_dir: pathlib.Path, eu_engine: Optional[eu_mod.IconEuEngine] = None) -> None:
+    def __init__(
+        self,
+        base_dir: pathlib.Path,
+        eu_engine: Optional[eu_mod.IconEuEngine] = None,
+        skip_init_cache_check: bool = False,
+    ) -> None:
         self.base_dir = base_dir.resolve()
         self.data_dir = self.base_dir / "data"
         self.cache_dir = self.base_dir / "cache" / "aicon"
@@ -630,6 +636,7 @@ class AiconEngine:
         self.cache_dir.mkdir(parents=True, exist_ok=True)
 
         self._eu_engine = eu_engine
+        self._eu_lock = threading.Lock()
         self.grid_cache_path = self.data_dir / "aicon_grid_cache.npz"
         self.borders_path = self.data_dir / "europe_borders.geo.json"
         self.de_states_path = self.data_dir / "bundeslaender_de.geo.json"
@@ -637,7 +644,7 @@ class AiconEngine:
         self._grid: Optional[Dict[str, np.ndarray]] = None
         self._grid_lock = threading.Lock()
         self._key_locks_guard = threading.Lock()
-        self._key_locks: Dict[str, threading.Lock] = {}
+        self._key_locks: "weakref.WeakValueDictionary[str, threading.Lock]" = weakref.WeakValueDictionary()
         self._run_lock = threading.Lock()
         self._active_run: Optional[str] = None
         self._available_runs: List[str] = []
@@ -647,10 +654,14 @@ class AiconEngine:
         self._cache_guard = SHARED_CACHE_LOCK
         self._mem_lock = threading.Lock()
         self._det_mem_cache: "OrderedDict[Tuple[str, str, int], np.ndarray]" = OrderedDict()
+        self._rh_mem_cache: "OrderedDict[Tuple[str, int], np.ndarray]" = OrderedDict()
         self._contour_png_cache: "OrderedDict[Tuple[Any, ...], bytes]" = OrderedDict()
         self._overlay_png_cache: "OrderedDict[Tuple[Any, ...], Tuple[bytes, Dict[str, Any]]]" = OrderedDict()
+        self._relief_lock = threading.Lock()
+        self._relief_png_cache: "OrderedDict[Tuple[Any, ...], Tuple[bytes, str]]" = OrderedDict()
         self._mpl_lock = threading.Lock()
         self._preload_lock = threading.Lock()
+        self._status_lock = threading.Lock()
         self._preload_cancel = threading.Event()
         self.preload_status: Dict[str, Any] = {
             "running": False,
@@ -667,10 +678,25 @@ class AiconEngine:
             "max_cache_mb": MAX_CACHE_MB,
             "error": "",
         }
-        try:
-            self.enforce_cache_limit()
-        except Exception:
-            pass
+        if not skip_init_cache_check:
+            try:
+                self.enforce_cache_limit()
+            except Exception:
+                pass
+
+    def _get_eu_engine(self) -> eu_mod.IconEuEngine:
+        with self._eu_lock:
+            if self._eu_engine is None:
+                self._eu_engine = eu_mod.IconEuEngine(self.base_dir, skip_init_cache_check=True)
+            return self._eu_engine
+
+    def _get_status_snapshot(self) -> Dict[str, Any]:
+        with self._status_lock:
+            return dict(self.preload_status)
+
+    def _update_status(self, **kwargs: Any) -> None:
+        with self._status_lock:
+            self.preload_status.update(kwargs)
 
     def _get_lock(self, key: str) -> threading.Lock:
         with self._key_locks_guard:
@@ -708,7 +734,10 @@ class AiconEngine:
                 for run_dir in model_dir.iterdir():
                     if not run_dir.is_dir():
                         continue
-                    is_keep = bool(keep_slug and model_dir == self.cache_dir and run_dir.name == keep_slug)
+                    is_keep = bool(
+                        (keep_slug and model_dir == self.cache_dir and run_dir.name == keep_slug)
+                        or base_mod._is_run_protected(model_dir.name, run_dir.name)
+                    )
                     bucket = keep_files if is_keep else other_files
                     for f in run_dir.iterdir():
                         if f.is_file() and f.name not in PROTECTED_CACHE_FILES and not f.name.endswith(base_mod._TEMP_CACHE_SUFFIXES):
@@ -746,19 +775,37 @@ class AiconEngine:
         with self._mem_lock:
             if not keep_run_id:
                 self._det_mem_cache.clear()
+                self._rh_mem_cache.clear()
                 self._contour_png_cache.clear()
                 self._overlay_png_cache.clear()
             else:
-                for cache in (self._det_mem_cache, self._contour_png_cache, self._overlay_png_cache):
-                    for k in [k for k in cache if k[0] != keep_run_id]:
-                        del cache[k]
+                for k in [k for k in self._det_mem_cache if k[0] != keep_run_id]:
+                    del self._det_mem_cache[k]
+                for k in [k for k in self._rh_mem_cache if k[0] != keep_run_id]:
+                    del self._rh_mem_cache[k]
+                for cache in (self._contour_png_cache, self._overlay_png_cache):
+                    for k in list(cache.keys()):
+                        drop = False
+                        if isinstance(k, tuple) and k:
+                            if k[0] in ("mean", "merge") and len(k) > 1 and isinstance(k[1], tuple):
+                                drop = any(r != keep_run_id for r in k[1])
+                            elif k[0] == "diff" and len(k) > 2:
+                                drop = (k[1] != keep_run_id or k[2] != keep_run_id)
+                            elif len(k) > 2 and k[1] in ("mean", "merge") and isinstance(k[2], tuple):
+                                drop = any(r != keep_run_id for r in k[2])
+                            elif len(k) > 2 and k[1] == "diff":
+                                drop = (k[0] != keep_run_id or k[2] != keep_run_id)
+                            elif k[0] != keep_run_id:
+                                drop = True
+                        if drop:
+                            del cache[k]
 
     def _put_det_mem(self, run_id: str, param: str, hour: int, arr: np.ndarray) -> None:
         key = (run_id, param, int(hour))
         with self._mem_lock:
             self._det_mem_cache[key] = arr
             self._det_mem_cache.move_to_end(key)
-            while len(self._det_mem_cache) > 96:
+            while len(self._det_mem_cache) > 160:
                 self._det_mem_cache.popitem(last=False)
 
     def _get_det_mem(self, run_id: str, param: str, hour: int) -> Optional[np.ndarray]:
@@ -769,13 +816,32 @@ class AiconEngine:
                 self._det_mem_cache.move_to_end(key)
             return arr
 
+    def _put_rh_mem(self, run_id: str, hour: int, arr: np.ndarray) -> None:
+        key = (run_id, int(hour))
+        with self._mem_lock:
+            self._rh_mem_cache[key] = arr
+            self._rh_mem_cache.move_to_end(key)
+            while len(self._rh_mem_cache) > 48:
+                self._rh_mem_cache.popitem(last=False)
+
+    def _get_rh_mem(self, run_id: str, hour: int) -> Optional[np.ndarray]:
+        key = (run_id, int(hour))
+        with self._mem_lock:
+            arr = self._rh_mem_cache.get(key)
+            if arr is not None:
+                self._rh_mem_cache.move_to_end(key)
+            return arr
+
     def get_cache_inventory(self) -> Dict[str, Any]:
         current_slug = base_mod.run_to_slug(self._active_run) if self._active_run else None
         return base_mod.scan_model_cache_inventory(self.cache_dir, current_slug)
 
     def _list_run_files(self, run_id: str) -> set:
         try:
-            return set(os.listdir(self._run_dir(run_id)))
+            d = self._run_dir(run_id, create=False)
+            if not d.exists():
+                return set()
+            return set(os.listdir(d))
         except OSError:
             return set()
 
@@ -833,11 +899,21 @@ class AiconEngine:
         bbox: Optional[Tuple[float, float, float, float]] = None,
         out_w: int = 1000,
     ) -> bytes:
-        if self._eu_engine is not None:
-            return self._eu_engine.render_relief_png(bbox=bbox, out_w=out_w)
-        tmp_eu = eu_mod.IconEuEngine(self.base_dir)
-        self._eu_engine = tmp_eu
-        return tmp_eu.render_relief_png(bbox=bbox, out_w=out_w)
+        return self._get_eu_engine().render_relief_png(bbox=bbox, out_w=out_w)
+
+    def relief_etag(
+        self,
+        bbox: Optional[Tuple[float, float, float, float]] = None,
+        out_w: int = 1000,
+    ) -> str:
+        return self._get_eu_engine().relief_etag(bbox=bbox, out_w=out_w)
+
+    def render_relief_png_with_etag(
+        self,
+        bbox: Optional[Tuple[float, float, float, float]] = None,
+        out_w: int = 1000,
+    ) -> Tuple[bytes, str]:
+        return self._get_eu_engine().render_relief_png_with_etag(bbox=bbox, out_w=out_w)
 
     # ---------------- Lauf-Erkennung & Gitter-Cache ----------------
 
@@ -956,9 +1032,10 @@ class AiconEngine:
                     return r
         return avail[0]
 
-    def _run_dir(self, run_id: str) -> pathlib.Path:
+    def _run_dir(self, run_id: str, create: bool = True) -> pathlib.Path:
         d = self.cache_dir / base_mod.run_to_slug(run_id)
-        d.mkdir(parents=True, exist_ok=True)
+        if create:
+            d.mkdir(parents=True, exist_ok=True)
         return d
 
     def ensure_grid_cache(self) -> Dict[str, np.ndarray]:
@@ -966,8 +1043,8 @@ class AiconEngine:
             if self._grid is not None:
                 return self._grid
             if self.grid_cache_path.exists():
-                z = np.load(self.grid_cache_path)
-                self._grid = {k: z[k] for k in z.files}
+                with np.load(self.grid_cache_path) as z:
+                    self._grid = {k: z[k] for k in z.files}
                 return self._grid
 
             print("[AICON] Erzeuge einmaligen Europa-Gitter-Cache aus ICON-Global-Koordinaten...", flush=True)
@@ -981,11 +1058,14 @@ class AiconEngine:
                 raise RuntimeError("Keine ICON-Global-Koordinaten (CLAT/CLON) beim DWD gefunden.")
             r_enc = urllib.parse.quote(icon_runs[0], safe="")
 
+            def _fetch_decode(url: str) -> np.ndarray:
+                return base_mod.decode_grib_message(base_mod.http_get_bytes(url, timeout=35))
+
             with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
-                f_lat = pool.submit(base_mod.decode_grib_message, base_mod.http_get_bytes(f"{DWD_NWP_BASE}/icon/p/CLAT/r/{r_enc}/s/PT000H00M.grib2", timeout=35))
-                f_lon = pool.submit(base_mod.decode_grib_message, base_mod.http_get_bytes(f"{DWD_NWP_BASE}/icon/p/CLON/r/{r_enc}/s/PT000H00M.grib2", timeout=35))
-                f_hs = pool.submit(base_mod.decode_grib_message, base_mod.http_get_bytes(f"{DWD_NWP_BASE}/icon/p/HSURF/r/{r_enc}/s/PT000H00M.grib2", timeout=35))
-                f_fl = pool.submit(base_mod.decode_grib_message, base_mod.http_get_bytes(f"{DWD_NWP_BASE}/icon/p/FR_LAND/r/{r_enc}/s/PT000H00M.grib2", timeout=35))
+                f_lat = pool.submit(_fetch_decode, f"{DWD_NWP_BASE}/icon/p/CLAT/r/{r_enc}/s/PT000H00M.grib2")
+                f_lon = pool.submit(_fetch_decode, f"{DWD_NWP_BASE}/icon/p/CLON/r/{r_enc}/s/PT000H00M.grib2")
+                f_hs = pool.submit(_fetch_decode, f"{DWD_NWP_BASE}/icon/p/HSURF/r/{r_enc}/s/PT000H00M.grib2")
+                f_fl = pool.submit(_fetch_decode, f"{DWD_NWP_BASE}/icon/p/FR_LAND/r/{r_enc}/s/PT000H00M.grib2")
                 clat, clon, hsurf_g, frland_g = f_lat.result(), f_lon.result(), f_hs.result(), f_fl.result()
 
             box = np.isfinite(clat) & np.isfinite(clon) & (clat >= EU_LAT_MIN - 1.2) & (clat <= EU_LAT_MAX + 1.2) & (clon >= EU_LON_MIN - 1.5) & (clon <= EU_LON_MAX + 1.5)
@@ -1005,9 +1085,18 @@ class AiconEngine:
                 "hsurf_grid": hsurf_grid,
                 "fr_land_grid": fr_land_grid,
             }
-            tmp = self.grid_cache_path.with_suffix(".tmp.npz")
-            np.savez_compressed(tmp, **grid)
-            os.replace(tmp, self.grid_cache_path)
+            tmp = self.grid_cache_path.with_name(
+                f"{self.grid_cache_path.stem}.{os.getpid()}.{threading.get_ident()}.tmp.npz"
+            )
+            try:
+                np.savez_compressed(tmp, **grid)
+                os.replace(tmp, self.grid_cache_path)
+            except BaseException:
+                try:
+                    tmp.unlink(missing_ok=True)
+                except OSError:
+                    pass
+                raise
             self._grid = grid
             print(f"[AICON] Gitter-Cache gespeichert: {AICON_NY}x{AICON_NX}", flush=True)
             return grid
@@ -1034,8 +1123,8 @@ class AiconEngine:
         grid = self.ensure_grid_cache()
         r_enc = urllib.parse.quote(run_id, safe="")
         url = f"{DWD_NWP_BASE}/aicon/p/{dwd_param}/r/{r_enc}/s/PT{int(hour):03d}H00M.grib2"
-        vals = base_mod.decode_grib_message(base_mod.http_get_bytes(url, timeout=30, retries=3, cancel_event=cancel_event))
-        return np.where(grid["det_valid"], vals[grid["det_idx"]], np.nan).astype(np.float32)
+        raw = base_mod.http_get_bytes(url, timeout=30, retries=3, cancel_event=cancel_event)
+        return base_mod.decode_grib_message_indexed(raw, grid["det_idx"], grid["det_valid"])
 
     def _fetch_level_raw(
         self,
@@ -1048,8 +1137,8 @@ class AiconEngine:
         grid = self.ensure_grid_cache()
         r_enc = urllib.parse.quote(run_id, safe="")
         url = f"{DWD_NWP_BASE}/aicon/p/{dwd_param}/lvt1/150/lv1/{int(level)}/r/{r_enc}/s/PT{int(hour):03d}H00M.grib2"
-        vals = base_mod.decode_grib_message(base_mod.http_get_bytes(url, timeout=30, retries=3, cancel_event=cancel_event))
-        return np.where(grid["det_valid"], vals[grid["det_idx"]], np.nan).astype(np.float32)
+        raw = base_mod.http_get_bytes(url, timeout=30, retries=3, cancel_event=cancel_event)
+        return base_mod.decode_grib_message_indexed(raw, grid["det_idx"], grid["det_valid"])
 
     def is_det_cached(self, run_id: str, param: str, hour: int, files_set: Optional[set] = None) -> bool:
         h = int(hour)
@@ -1066,7 +1155,7 @@ class AiconEngine:
         def _has(ck: str, hh: int) -> bool:
             if files_set is not None:
                 return f"det_{ck}_h{int(hh):03d}.npy" in files_set
-            return self._det_path(run_id, ck, hh).exists()
+            return (self._run_dir(run_id, create=False) / f"det_{ck}_h{int(hh):03d}.npy").exists()
 
         if param == "gust3h":
             return _has("GUST_10M", h)
@@ -1106,9 +1195,12 @@ class AiconEngine:
             else:
                 p = self._det_path(run_id, "SNOW_3H", sh)
                 if p.exists():
-                    arr = np.load(p)
-                    self._put_det_mem(run_id, "snow3h", sh, arr)
-                    out[sh] = arr
+                    arr = base_mod._safe_load_npy(p)
+                    if arr is not None:
+                        self._put_det_mem(run_id, "snow3h", sh, arr)
+                        out[sh] = arr
+                    else:
+                        missing.append(sh)
                 else:
                     missing.append(sh)
         if not missing:
@@ -1121,9 +1213,12 @@ class AiconEngine:
             for sh in missing:
                 p = self._det_path(run_id, "SNOW_3H", sh)
                 if p.exists():
-                    arr = np.load(p)
-                    self._put_det_mem(run_id, "snow3h", sh, arr)
-                    out[sh] = arr
+                    arr = base_mod._safe_load_npy(p)
+                    if arr is not None:
+                        self._put_det_mem(run_id, "snow3h", sh, arr)
+                        out[sh] = arr
+                    else:
+                        still_missing.append(sh)
                 else:
                     still_missing.append(sh)
             if not still_missing:
@@ -1133,7 +1228,7 @@ class AiconEngine:
             needed_tp = sorted({sh for sh in still_missing} | {sh - 3 for sh in still_missing if sh > 3})
             zeros = np.zeros((AICON_NY, AICON_NX), dtype=np.float32)
 
-            # Lade T_2M, TOT_PREC (mit Cache-Wiederverwendung) & RELHUM_2M parallel
+            # Lade T_2M, TOT_PREC (mit Cache-Wiederverwendung) & RELHUM_2M (mit LRU-Cache) parallel
             tp_map: Dict[int, np.ndarray] = {0: zeros}
             t_map: Dict[int, np.ndarray] = {}
             rh_map: Dict[int, np.ndarray] = {}
@@ -1149,14 +1244,20 @@ class AiconEngine:
                     t_map[k] = self.get_det_grid(run_id, "t2m", k, enforce_cache=False)
                 else:
                     tasks.append(("t2m", k))
-                tasks.append(("rh", k))
+                rh_hit = self._get_rh_mem(run_id, k)
+                if rh_hit is not None:
+                    rh_map[k] = rh_hit
+                else:
+                    tasks.append(("rh", k))
 
             def _do(kind: str, k: int) -> Tuple[str, int, np.ndarray]:
                 if kind == "tp":
                     return kind, k, self.get_det_grid(run_id, "tot_prec", k, enforce_cache=False, cancel_event=cancel_event)
                 if kind == "t2m":
                     return kind, k, self.get_det_grid(run_id, "t2m", k, enforce_cache=False, cancel_event=cancel_event)
-                return kind, k, self._fetch_surface_raw(run_id, "RELHUM_2M", k, cancel_event=cancel_event)
+                arr_rh = self._fetch_surface_raw(run_id, "RELHUM_2M", k, cancel_event=cancel_event)
+                self._put_rh_mem(run_id, k, arr_rh)
+                return kind, k, arr_rh
 
             if tasks:
                 pool = concurrent.futures.ThreadPoolExecutor(max_workers=min(12, len(tasks)))
@@ -1234,8 +1335,23 @@ class AiconEngine:
             subs = self._temp24h_sub_hours(h)
             missing_subs = [sh for sh in subs if not self.is_det_cached(run_id, "t2m", sh)]
             if len(missing_subs) > 1:
-                with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(missing_subs))) as pool:
-                    list(pool.map(lambda sh: self.get_det_grid(run_id, "t2m", sh, enforce_cache=False, cancel_event=cancel_event), missing_subs))
+                pool = concurrent.futures.ThreadPoolExecutor(max_workers=min(6, len(missing_subs)))
+                cancelled = False
+                futs = [pool.submit(self.get_det_grid, run_id, "t2m", sh, False, cancel_event) for sh in missing_subs]
+                try:
+                    for fut in base_mod._iter_completed_cancellable(futs, cancel_event):
+                        fut.result()
+                except InterruptedError:
+                    cancelled = True
+                    for f in futs:
+                        f.cancel()
+                    raise
+                except Exception:
+                    for f in futs:
+                        f.cancel()
+                    raise
+                finally:
+                    base_mod._shutdown_pool(pool, cancel_event, cancelled)
                 if enforce_cache:
                     self.enforce_cache_limit(keep_run_id=run_id)
             arrs = [self.get_det_grid(run_id, "t2m", sh, enforce_cache=enforce_cache, cancel_event=cancel_event) for sh in subs]
@@ -1264,8 +1380,23 @@ class AiconEngine:
             subs = [max(0, h - 3), h]
             missing_subs = [sh for sh in subs if not self.is_det_cached(run_id, "gust3h", sh)]
             if len(missing_subs) > 1:
-                with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
-                    list(pool.map(lambda sh: self.get_det_grid(run_id, "gust3h", sh, enforce_cache=False, cancel_event=cancel_event), missing_subs))
+                pool = concurrent.futures.ThreadPoolExecutor(max_workers=2)
+                cancelled = False
+                futs = [pool.submit(self.get_det_grid, run_id, "gust3h", sh, False, cancel_event) for sh in missing_subs]
+                try:
+                    for fut in base_mod._iter_completed_cancellable(futs, cancel_event):
+                        fut.result()
+                except InterruptedError:
+                    cancelled = True
+                    for f in futs:
+                        f.cancel()
+                    raise
+                except Exception:
+                    for f in futs:
+                        f.cancel()
+                    raise
+                finally:
+                    base_mod._shutdown_pool(pool, cancel_event, cancelled)
                 if enforce_cache:
                     self.enforce_cache_limit(keep_run_id=run_id)
             a0 = self.get_det_grid(run_id, "gust3h", subs[0], enforce_cache=enforce_cache, cancel_event=cancel_event)
@@ -1276,8 +1407,23 @@ class AiconEngine:
             subs = self._temp24h_sub_hours(h)
             missing_subs = [sh for sh in subs if not self.is_det_cached(run_id, "gust3h", sh)]
             if len(missing_subs) > 1:
-                with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(missing_subs))) as pool:
-                    list(pool.map(lambda sh: self.get_det_grid(run_id, "gust3h", sh, enforce_cache=False, cancel_event=cancel_event), missing_subs))
+                pool = concurrent.futures.ThreadPoolExecutor(max_workers=min(3, len(missing_subs)))
+                cancelled = False
+                futs = [pool.submit(self.get_det_grid, run_id, "gust3h", sh, False, cancel_event) for sh in missing_subs]
+                try:
+                    for fut in base_mod._iter_completed_cancellable(futs, cancel_event):
+                        fut.result()
+                except InterruptedError:
+                    cancelled = True
+                    for f in futs:
+                        f.cancel()
+                    raise
+                except Exception:
+                    for f in futs:
+                        f.cancel()
+                    raise
+                finally:
+                    base_mod._shutdown_pool(pool, cancel_event, cancelled)
                 if enforce_cache:
                     self.enforce_cache_limit(keep_run_id=run_id)
             arrs = [self.get_det_grid(run_id, "gust3h", sh, enforce_cache=enforce_cache, cancel_event=cancel_event) for sh in subs]
@@ -1293,17 +1439,22 @@ class AiconEngine:
         ck = "GUST_10M" if param == "gust3h" else AICON_PARAM_CONFIG[param]["cache_key"]
         path = self._det_path(run_id, ck, h)
         if path.exists():
-            arr = np.load(path)
-            self._put_det_mem(run_id, param, h, arr)
-            return arr
+            arr = base_mod._safe_load_npy(path)
+            if arr is not None:
+                self._put_det_mem(run_id, param, h, arr)
+                return arr
 
         lock = self._get_lock(f"aicon:det:{run_id}:{ck}:{h}")
         base_mod._acquire_lock_cancellable(lock, cancel_event)
         try:
+            mem = self._get_det_mem(run_id, param, h)
+            if mem is not None:
+                return mem
             if path.exists():
-                arr = np.load(path)
-                self._put_det_mem(run_id, param, h, arr)
-                return arr
+                arr = base_mod._safe_load_npy(path)
+                if arr is not None:
+                    self._put_det_mem(run_id, param, h, arr)
+                    return arr
 
             grid = self.ensure_grid_cache()
             if param == "t2m":
@@ -1314,11 +1465,19 @@ class AiconEngine:
                 arr = np.where(np.isfinite(raw) & (raw < 0.0), 0.0, raw).astype(np.float32)
             elif param == "pmsl":
                 if h == 0:
-                    # PMSL startet bei AICON ab +3h -> +0h barometrisch aus PS, HSURF & T_2M
-                    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
-                        fps = pool.submit(self._fetch_surface_raw, run_id, "PS", 0, cancel_event)
-                        ft2 = pool.submit(self._fetch_surface_raw, run_id, "T_2M", 0, cancel_event)
-                        ps0, t20 = fps.result(), ft2.result()
+                    t20_cached = (
+                        self.get_det_grid(run_id, "t2m", 0, enforce_cache=False, cancel_event=cancel_event)
+                        if self.is_det_cached(run_id, "t2m", 0)
+                        else None
+                    )
+                    if t20_cached is not None:
+                        ps0 = self._fetch_surface_raw(run_id, "PS", 0, cancel_event)
+                        t20 = (t20_cached + np.float32(273.15)).astype(np.float32)
+                    else:
+                        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+                            fps = pool.submit(self._fetch_surface_raw, run_id, "PS", 0, cancel_event)
+                            ft2 = pool.submit(self._fetch_surface_raw, run_id, "T_2M", 0, cancel_event)
+                            ps0, t20 = fps.result(), ft2.result()
                     hs = np.where(np.isfinite(grid["hsurf_grid"]), grid["hsurf_grid"], 0.0).astype(np.float32)
                     t_mean = np.maximum(np.float32(200.0), t20 + np.float32(0.00325) * hs)
                     arr = ((ps0 * np.exp((np.float32(9.80665) * hs) / (np.float32(287.05) * t_mean))) / np.float32(100.0)).astype(np.float32)
@@ -1332,7 +1491,7 @@ class AiconEngine:
                     u10, v10 = fu.result(), fv.result()
                 arr = (np.hypot(u10, v10) * np.float32(3.6)).astype(np.float32)
             elif param == "gust3h":
-                with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
+                with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
                     fu10 = pool.submit(self._fetch_surface_raw, run_id, "U_10M", h, cancel_event)
                     fv10 = pool.submit(self._fetch_surface_raw, run_id, "V_10M", h, cancel_event)
                     fu13 = pool.submit(self._fetch_level_raw, run_id, "U", 13, h, cancel_event)
@@ -1428,7 +1587,7 @@ class AiconEngine:
         with self._mem_lock:
             self._overlay_png_cache[okey] = result
             self._overlay_png_cache.move_to_end(okey)
-            while len(self._overlay_png_cache) > 48:
+            while len(self._overlay_png_cache) > 160:
                 self._overlay_png_cache.popitem(last=False)
         return result
 
@@ -1460,7 +1619,7 @@ class AiconEngine:
         with self._mem_lock:
             self._contour_png_cache[ckey] = png_out
             self._contour_png_cache.move_to_end(ckey)
-            while len(self._contour_png_cache) > 32:
+            while len(self._contour_png_cache) > 256:
                 self._contour_png_cache.popitem(last=False)
         return png_out
 
@@ -1557,7 +1716,7 @@ class AiconEngine:
         with self._mem_lock:
             self._overlay_png_cache[okey] = result
             self._overlay_png_cache.move_to_end(okey)
-            while len(self._overlay_png_cache) > 48:
+            while len(self._overlay_png_cache) > 160:
                 self._overlay_png_cache.popitem(last=False)
         return result
 
@@ -1628,7 +1787,7 @@ class AiconEngine:
         with self._mem_lock:
             self._contour_png_cache[ckey] = png_out
             self._contour_png_cache.move_to_end(ckey)
-            while len(self._contour_png_cache) > 32:
+            while len(self._contour_png_cache) > 256:
                 self._contour_png_cache.popitem(last=False)
         return png_out
 
@@ -1721,7 +1880,7 @@ class AiconEngine:
         fx0, fy0, fx1, fy1, is_full = eu_mod.eu_parse_bbox_fractions(bbox)
         rw, rh = eu_mod.eu_compute_output_size(fx0, fy0, fx1, fy1, out_w=out_w)
         bbox_key = "full" if is_full else (round(fx0, 4), round(fy0, 4), round(fx1, 4), round(fy1, 4))
-        runs_key = tuple(dict.fromkeys([run_id] + [str(r).strip() for r in ref_run_ids if str(r or "").strip()][:4]))
+        runs_key = tuple(list(dict.fromkeys([run_id] + [str(r).strip() for r in ref_run_ids if str(r or "").strip()]))[:5])
         okey = (
             run_id, "mean", runs_key, param, int(hour),
             round(float(vmin), 3) if vmin is not None else None,
@@ -1757,7 +1916,7 @@ class AiconEngine:
         with self._mem_lock:
             self._overlay_png_cache[okey] = result
             self._overlay_png_cache.move_to_end(okey)
-            while len(self._overlay_png_cache) > 48:
+            while len(self._overlay_png_cache) > 160:
                 self._overlay_png_cache.popitem(last=False)
         return result
 
@@ -1777,7 +1936,7 @@ class AiconEngine:
         fx0, fy0, fx1, fy1, is_full = eu_mod.eu_parse_bbox_fractions(bbox)
         rw, rh = eu_mod.eu_compute_output_size(fx0, fy0, fx1, fy1, out_w=out_w)
         bbox_key = "full" if is_full else (round(fx0, 4), round(fy0, 4), round(fx1, 4), round(fy1, 4))
-        runs_key = tuple(dict.fromkeys([run_id] + [str(r).strip() for r in ref_run_ids if str(r or "").strip()][:4]))
+        runs_key = tuple(list(dict.fromkeys([run_id] + [str(r).strip() for r in ref_run_ids if str(r or "").strip()]))[:5])
         ckey = ("mean", runs_key, param, int(hour), bbox_key, rw, rh, round(sc, 2))
         with self._mem_lock:
             hit = self._contour_png_cache.get(ckey)
@@ -1792,7 +1951,7 @@ class AiconEngine:
         with self._mem_lock:
             self._contour_png_cache[ckey] = png_out
             self._contour_png_cache.move_to_end(ckey)
-            while len(self._contour_png_cache) > 32:
+            while len(self._contour_png_cache) > 256:
                 self._contour_png_cache.popitem(last=False)
         return png_out
 
@@ -1871,7 +2030,7 @@ class AiconEngine:
         fx0, fy0, fx1, fy1, is_full = eu_mod.eu_parse_bbox_fractions(bbox)
         rw, rh = eu_mod.eu_compute_output_size(fx0, fy0, fx1, fy1, out_w=out_w)
         bbox_key = "full" if is_full else (round(fx0, 4), round(fy0, 4), round(fx1, 4), round(fy1, 4))
-        runs_key = tuple(dict.fromkeys([run_id] + [str(r).strip() for r in merge_run_ids if str(r or "").strip()][:4]))
+        runs_key = tuple(list(dict.fromkeys([run_id] + [str(r).strip() for r in merge_run_ids if str(r or "").strip()]))[:5])
         okey = (
             run_id, "merge", runs_key, param, int(hour),
             round(float(vmin), 3) if vmin is not None else None,
@@ -1907,7 +2066,7 @@ class AiconEngine:
         with self._mem_lock:
             self._overlay_png_cache[okey] = result
             self._overlay_png_cache.move_to_end(okey)
-            while len(self._overlay_png_cache) > 48:
+            while len(self._overlay_png_cache) > 160:
                 self._overlay_png_cache.popitem(last=False)
         return result
 
@@ -1927,7 +2086,7 @@ class AiconEngine:
         fx0, fy0, fx1, fy1, is_full = eu_mod.eu_parse_bbox_fractions(bbox)
         rw, rh = eu_mod.eu_compute_output_size(fx0, fy0, fx1, fy1, out_w=out_w)
         bbox_key = "full" if is_full else (round(fx0, 4), round(fy0, 4), round(fx1, 4), round(fy1, 4))
-        runs_key = tuple(dict.fromkeys([run_id] + [str(r).strip() for r in merge_run_ids if str(r or "").strip()][:4]))
+        runs_key = tuple(list(dict.fromkeys([run_id] + [str(r).strip() for r in merge_run_ids if str(r or "").strip()]))[:5])
         ckey = ("merge", runs_key, param, int(hour), bbox_key, rw, rh, round(sc, 2))
         with self._mem_lock:
             hit = self._contour_png_cache.get(ckey)
@@ -1942,7 +2101,7 @@ class AiconEngine:
         with self._mem_lock:
             self._contour_png_cache[ckey] = png_out
             self._contour_png_cache.move_to_end(ckey)
-            while len(self._contour_png_cache) > 32:
+            while len(self._contour_png_cache) > 256:
                 self._contour_png_cache.popitem(last=False)
         return png_out
 
@@ -2044,7 +2203,6 @@ class AiconEngine:
         snap_lon = float(AICON_LONS[cd])
         hsurf_val = grid["hsurf_grid"][rd, cd]
         fr_land_val = grid["fr_land_grid"][rd, cd]
-        is_valid_cell = bool(grid["det_valid"][rd, cd])
         decs = int(cfg.get("decimals", 1))
 
         nearest_city = None
@@ -2501,15 +2659,24 @@ class AiconEngine:
         def _expand(params_list: Sequence[str], step_h: int) -> List[Tuple[str, int]]:
             out: List[Tuple[str, int]] = []
             hrs = list(range(0, max_h + 1, step_h))
+            has_gust = any(p in ("gust6h", "gust24h") for p in params_list)
             for p in params_list:
+                if p == "wind10m" and has_gust:
+                    continue
                 if p in ("tmax24h", "tmin24h"):
                     out += [("t2m", h) for h in range(0, max_h + 1, 3)]
                 elif p in AICON_PREC_WINDOWS:
                     out += [("tot_prec", h) for h in hrs if h > 0]
                 elif p == "snow_prec" or p in AICON_SNOW_WINDOWS:
                     out += [("snow3h", h) for h in range(3, max_h + 1, 3)]
-                elif p in ("gust6h", "gust24h"):
+                elif p == "gust24h":
                     out += [("gust3h", h) for h in range(0, max_h + 1, 3)]
+                elif p == "gust6h":
+                    if step_h >= 6:
+                        g_hrs = sorted({sh for h in hrs for sh in ([0] if h == 0 else [max(0, h - 3), h])})
+                        out += [("gust3h", h) for h in g_hrs]
+                    else:
+                        out += [("gust3h", h) for h in range(0, max_h + 1, 3)]
                 elif p == "tot_prec":
                     out += [("tot_prec", h) for h in hrs if h > 0]
                 elif p in AICON_PARAM_CONFIG:
@@ -2558,42 +2725,44 @@ class AiconEngine:
 
         cancel_event = threading.Event()
         self._preload_cancel = cancel_event
-        self.preload_status = {
-            "running": True,
-            "cancelled": False,
-            "finished_ok": False,
-            "scope": scope,
-            "label": label,
-            "current_item": "Starte…",
-            "done": 0,
-            "total": len(tasks),
-            "skipped": 0,
-            "elapsed_s": 0.0,
-            "cache_mb": self.get_cache_mb(),
-            "max_cache_mb": MAX_CACHE_MB,
-            "error": "",
-        }
+        base_mod.register_protected_run(self.cache_dir.name, run_id)
+        self._update_status(
+            running=True,
+            cancelled=False,
+            finished_ok=False,
+            scope=scope,
+            label=label,
+            current_item="Starte…",
+            done=0,
+            total=len(tasks),
+            skipped=0,
+            elapsed_s=0.0,
+            cache_mb=self.get_cache_mb(),
+            max_cache_mb=MAX_CACHE_MB,
+            error="",
+        )
 
         def worker() -> None:
             t0 = time.time()
             try:
                 done = 0
                 skipped = 0
+                files_set = self._list_run_files(run_id)
                 to_fetch: List[Tuple[str, int]] = []
                 for p, h in tasks:
-                    if self.is_det_cached(run_id, p, h):
+                    if self.is_det_cached(run_id, p, h, files_set=files_set):
                         done += 1
                         skipped += 1
                     else:
                         to_fetch.append((p, h))
-                self.preload_status["done"] = done
-                self.preload_status["skipped"] = skipped
+                self._update_status(done=done, skipped=skipped)
 
                 snow_hrs = [h for p, h in to_fetch if p == "snow3h"]
-                other_tasks = [(p, h) for p, h in to_fetch if p != "snow3h"]
+                gust_tasks = [(p, h) for p, h in to_fetch if p == "gust3h"]
+                other_tasks = [(p, h) for p, h in to_fetch if p not in ("snow3h", "gust3h")]
 
                 if other_tasks and not cancel_event.is_set():
-                    self.preload_status["current_item"] = f"Oberflächenfelder ({len(other_tasks)})…"
+                    self._update_status(current_item=f"Oberflächenfelder ({len(other_tasks)})…")
                     pool = concurrent.futures.ThreadPoolExecutor(max_workers=min(DEFAULT_DOWNLOAD_WORKERS, len(other_tasks)))
                     cancelled = False
                     futs = {pool.submit(self.get_det_grid, run_id, p, h, False, cancel_event): (p, h) for p, h in other_tasks}
@@ -2604,12 +2773,49 @@ class AiconEngine:
                             done += 1
                             if done % 15 == 0:
                                 self.enforce_cache_limit(keep_run_id=run_id)
-                            self.preload_status["done"] = done
-                            self.preload_status["current_item"] = f"Det {p} +{h:03d}h"
-                            self.preload_status["elapsed_s"] = round(time.time() - t0, 1)
-                            self.preload_status["cache_mb"] = self.get_cache_mb()
+                            self._update_status(
+                                done=done,
+                                current_item=f"Det {p} +{h:03d}h",
+                                elapsed_s=round(time.time() - t0, 1),
+                                cache_mb=self.get_cache_mb(),
+                            )
                     except InterruptedError:
                         cancelled = True
+                        for f in futs:
+                            f.cancel()
+                        raise
+                    except Exception:
+                        for f in futs:
+                            f.cancel()
+                        raise
+                    finally:
+                        base_mod._shutdown_pool(pool, cancel_event, cancelled)
+                    self.enforce_cache_limit(keep_run_id=run_id)
+
+                if gust_tasks and not cancel_event.is_set():
+                    self._update_status(current_item=f"Böenfelder ({len(gust_tasks)})…")
+                    pool = concurrent.futures.ThreadPoolExecutor(max_workers=min(3, len(gust_tasks)))
+                    cancelled = False
+                    futs = {pool.submit(self.get_det_grid, run_id, p, h, False, cancel_event): (p, h) for p, h in gust_tasks}
+                    try:
+                        for fut in base_mod._iter_completed_cancellable(list(futs.keys()), cancel_event):
+                            p, h = futs[fut]
+                            fut.result()
+                            done += 1
+                            if done % 8 == 0:
+                                self.enforce_cache_limit(keep_run_id=run_id)
+                            self._update_status(
+                                done=done,
+                                current_item=f"Det {p} +{h:03d}h",
+                                elapsed_s=round(time.time() - t0, 1),
+                                cache_mb=self.get_cache_mb(),
+                            )
+                    except InterruptedError:
+                        cancelled = True
+                        for f in futs:
+                            f.cancel()
+                        raise
+                    except Exception:
                         for f in futs:
                             f.cancel()
                         raise
@@ -2618,47 +2824,54 @@ class AiconEngine:
                     self.enforce_cache_limit(keep_run_id=run_id)
 
                 if snow_hrs and not cancel_event.is_set():
-                    self.preload_status["current_item"] = f"Schneefall-Phase ({len(snow_hrs)} Blöcke)…"
+                    self._update_status(current_item=f"Schneefall-Phase ({len(snow_hrs)} Blöcke)…")
 
                     def _sn_cb(sh: int) -> None:
                         nonlocal done
                         done += 1
-                        self.preload_status["done"] = done
-                        self.preload_status["current_item"] = f"Schnee +{sh:03d}h"
-                        self.preload_status["elapsed_s"] = round(time.time() - t0, 1)
-                        self.preload_status["cache_mb"] = self.get_cache_mb()
+                        self._update_status(
+                            done=done,
+                            current_item=f"Schnee +{sh:03d}h",
+                            elapsed_s=round(time.time() - t0, 1),
+                            cache_mb=self.get_cache_mb(),
+                        )
 
                     self._ensure_snow_3h_hours(run_id, snow_hrs, enforce_cache=False, progress_cb=_sn_cb, cancel_event=cancel_event)
                     self.enforce_cache_limit(keep_run_id=run_id)
 
                 if cancel_event.is_set():
-                    self.preload_status["cancelled"] = True
-                    self.preload_status["current_item"] = "Abgebrochen."
+                    self._update_status(cancelled=True, current_item="Abgebrochen.")
                 else:
-                    self.preload_status["finished_ok"] = True
-                    self.preload_status["current_item"] = "Fertig."
+                    self._update_status(finished_ok=True, current_item="Fertig.")
             except InterruptedError:
-                self.preload_status["cancelled"] = True
-                self.preload_status["current_item"] = "Abgebrochen."
+                self._update_status(cancelled=True, current_item="Abgebrochen.")
             except Exception as exc:
-                self.preload_status["error"] = str(exc)
-                self.preload_status["current_item"] = f"Fehler: {exc}"
+                self._update_status(error=str(exc), current_item=f"Fehler: {exc}")
             finally:
-                self.preload_status["elapsed_s"] = round(time.time() - t0, 1)
-                self.preload_status["cache_mb"] = self.get_cache_mb()
-                self.preload_status["running"] = False
+                base_mod.unregister_protected_run(self.cache_dir.name, run_id)
+                self._update_status(
+                    elapsed_s=round(time.time() - t0, 1),
+                    cache_mb=self.get_cache_mb(),
+                    running=False,
+                )
                 self._preload_lock.release()
 
-        threading.Thread(target=worker, daemon=True).start()
-        return {"ok": True, "status": dict(self.preload_status)}
+        try:
+            threading.Thread(target=worker, daemon=True).start()
+        except Exception:
+            base_mod.unregister_protected_run(self.cache_dir.name, run_id)
+            self._update_status(running=False, error="Thread-Start fehlgeschlagen.")
+            self._preload_lock.release()
+            raise
+        return {"ok": True, "status": self._get_status_snapshot()}
 
     def cancel_preload_job(self) -> Dict[str, Any]:
         self._preload_cancel.set()
-        return {"ok": True, "status": dict(self.preload_status)}
+        return {"ok": True, "status": self._get_status_snapshot()}
 
     def get_preload_status(self, run_id: str) -> Dict[str, Any]:
         return {
-            "status": dict(self.preload_status),
+            "status": self._get_status_snapshot(),
             "cached": self.get_cache_summary(run_id),
             "cache_mb": self.get_cache_mb(),
             "max_cache_mb": MAX_CACHE_MB,

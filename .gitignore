@@ -5,6 +5,7 @@ Sichtweiten_MOS/output/
 # Persönliche lokale Dateien & Konfigurationen (nie in Git hochladen!)
 Sichtweiten_MOS/data/portal_notes.json
 Sichtweiten_MOS/data/cloud_sync_config.json
+Sichtweiten_MOS/data/cache_config.json
 
 # Python & macOS Artefakte
 __pycache__/

@@ -1605,7 +1605,7 @@
     panStartY: 0,
     mapExpanded: false,
     showMembers: Boolean(savedView && savedView.showMembers),
-    gustFast: localStorage.getItem("icon_gust_fast_mode") === "1",
+    gustFast: (() => { try { return localStorage.getItem("icon_gust_fast_mode") === "1"; } catch (_e) { return false; } })(),
     lastPointData: null,
     modalChartKind: null,
     compareActive: Boolean(savedView && savedView.compareActive),
@@ -1890,7 +1890,7 @@
         .map(hm => hm.hour);
       if (hrs.length > 0) return hrs;
     }
-    return [24, 48];
+    return IS_RUC ? [24] : [24, 48];
   }
 
   function snapHourToUtc00(hour) {
@@ -2013,7 +2013,8 @@
     }
     if (isGustParam(state.param) && state.mode !== "det" && state.stepHours !== 6) {
       setStepHours(6);
-      state.hour = Math.max(6, Math.min(48, Math.round(state.hour / 6) * 6));
+      const max6 = Math.floor(MAX_HOUR / 6) * 6;
+      state.hour = Math.max(6, Math.min(max6, Math.round(state.hour / 6) * 6));
     }
     syncModeButtons();
     syncTimeSliderRange();
@@ -3994,7 +3995,6 @@
         if (d.ts_skipped && canSkipTs && state.lastPointData) {
           d.timeseries = state.lastPointData.timeseries;
         }
-        state.lastPointTsKey = tsKey;
         if (state.compareActive && state.compareRuns.length) {
           const needProb = state.mode === "eps_prob";
           const cmpKey = [
@@ -4036,6 +4036,7 @@
         }
         if (reqId !== state.pointReqId) return;
         renderPointDetails(d);
+        state.lastPointTsKey = tsKey;
       } catch (_err) {}
   }
 
@@ -4822,7 +4823,11 @@
 
   document.getElementById("btnStartPreload").addEventListener("click", startPreload);
   document.getElementById("btnCancelPreload").addEventListener("click", async () => {
-    await fetch(`${API_PREFIX}/preload-cancel`, { method: "POST" });
+    await fetch(`${API_PREFIX}/preload-cancel`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "{}",
+    });
   });
   document.getElementById("btnClearOld").addEventListener("click", async () => {
     if (!state.meta) return;

@@ -384,16 +384,16 @@
         </button>
       `;
     }).join("");
-
-    listEl.querySelectorAll(".note-item").forEach(btn => {
-      btn.addEventListener("click", () => {
-        flushSave();
-        activeId = btn.dataset.id;
-        syncEditor();
-        renderList();
-      });
-    });
   }
+
+  listEl.addEventListener("click", ev => {
+    const btn = ev.target && ev.target.closest ? ev.target.closest(".note-item[data-id]") : null;
+    if (!btn) return;
+    flushSave();
+    activeId = btn.dataset.id;
+    syncEditor();
+    renderList();
+  });
 
   function syncEditor() {
     const n = getActiveNote();
@@ -419,19 +419,33 @@
     if (focusTitle) titleEl.focus();
   }
 
+  let saveInFlight = false;
+  let savePending = false;
+
   async function persistNotes() {
     try { localStorage.setItem(LS_KEY, JSON.stringify(notes)); } catch (_e) {}
+    if (saveInFlight) {
+      savePending = true;
+      return;
+    }
+    saveInFlight = true;
     try {
-      const resp = await fetch("/api/portal/notes", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ notes }),
-      });
-      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-      const now = new Date().toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" });
-      setSaveState("", `Gespeichert · ${now}`);
+      do {
+        savePending = false;
+        const snapshot = JSON.stringify({ notes });
+        const resp = await fetch("/api/portal/notes", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: snapshot,
+        });
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        const now = new Date().toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" });
+        setSaveState("", `Gespeichert · ${now}`);
+      } while (savePending);
     } catch (_e) {
       setSaveState("pending", "Lokal im Browser gespeichert");
+    } finally {
+      saveInFlight = false;
     }
   }
 

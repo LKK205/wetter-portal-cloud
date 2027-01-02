@@ -2606,7 +2606,6 @@
       if (d.ts_skipped && canSkipTs && state.lastPointData) {
         d.timeseries = state.lastPointData.timeseries;
       }
-      state.lastPointTsKey = tsKey;
       if (state.compareActive && state.compareRuns.length && state.compareMapMode !== "merge") {
         const needProb = state.mode === "eps_prob";
         const cmpKey = [
@@ -2645,6 +2644,7 @@
       }
       if (reqId !== state.pointReqId) return;
       renderPointDetails(d);
+      state.lastPointTsKey = tsKey;
     } catch (_e) {}
   }
 
@@ -3105,7 +3105,7 @@
       hideBanner(); renderPreloadStatus(res.status); startPolling();
     } catch (err) { showBanner(`❌ Preload-Fehler: ${escHtml(err.message || String(err))}`, "err"); }
   });
-  document.getElementById("btnCancelPreload").addEventListener("click", async () => { await fetch("/api/aifs/preload-cancel", { method: "POST" }); });
+  document.getElementById("btnCancelPreload").addEventListener("click", async () => { await fetch("/api/aifs/preload-cancel", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }); });
   document.getElementById("btnClearOld").addEventListener("click", async () => {
     if (!state.meta) return;
     try {
